@@ -1,0 +1,16 @@
+{
+  "source": "WHATSAPP",
+  "groupId": "grp_01",
+  "groupName": "IMPACTO - TESTE",
+  "senderId": "5511998888888@s.whatsapp.net",
+  "senderName": "Roberto Logística",
+  "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "id": "DOC-000008",
+  "originalFileName": "Inspecao_Equipamentos.xlsx",
+  "storedFileName": "original.xlsx",
+  "extension": "xlsx",
+  "sizeBytes": 71,
+  "sha256": "85d8998ddfd122635809b4090ce3dc900a552f9fbd9dac63c57dc31205569ba4",
+  "storagePath": "2026/09/18/DOC-000008",
+  "persistedAt": "2026-09-18T12:15:11.044Z"
+}

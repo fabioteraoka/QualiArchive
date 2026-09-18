@@ -1,0 +1,688 @@
+import express, { Request, Response } from 'express';
+import path from 'path';
+import multer from 'multer';
+import dotenv from 'dotenv';
+import { db } from './server/db';
+import { storage } from './server/storage';
+import { agent } from './server/agent';
+import { testRunner } from './server/testRunner';
+import { baileysConnector } from './server/baileysConnector';
+
+dotenv.config();
+
+const PORT = parseInt(process.env.PORT || '3000', 10);
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
+});
+
+async function startServer() {
+  const app = express();
+
+  app.use(express.json({ limit: '50mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+  // Request logger for API routes
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/documents') || req.path.startsWith('/groups') || req.path === '/health' || req.path === '/logs') {
+      console.log(`[API] ${req.method} ${req.path}`);
+    }
+    next();
+  });
+
+  // ==========================================
+  // SPECIFIED API ROUTES (Section 24)
+  // ==========================================
+
+  // 1. GET /health & /api/health
+  const handleHealth = (req: Request, res: Response) => {
+    const status = db.getAgentStatus();
+    res.json({
+      status: 'ok',
+      service: 'QualiArchive WhatsApp Capture Agent',
+      version: '1.0.0-poc',
+      uptimeSeconds: status.uptimeSeconds,
+      whatsappConnected: status.whatsappConnected,
+      monitoredGroupsCount: status.monitoredGroupsCount,
+      totalCaptured: status.totalCaptured,
+      timestamp: new Date().toISOString(),
+    });
+  };
+  app.get('/health', handleHealth);
+  app.get('/api/health', handleHealth);
+
+  // 2. GET /groups & /api/groups
+  const handleGetGroups = (req: Request, res: Response) => {
+    res.json(db.getGroups());
+  };
+  app.get('/groups', handleGetGroups);
+  app.get('/api/groups', handleGetGroups);
+
+  // POST /groups & /api/groups (Add new group to whitelist)
+  const handleAddGroup = (req: Request, res: Response) => {
+    const { name, description, jid } = req.body;
+    if (!name || typeof name !== 'string') {
+      res.status(400).json({ error: 'Nome do grupo é obrigatório.' });
+      return;
+    }
+    const created = db.addGroup(name, description, jid);
+    res.status(201).json(created);
+  };
+  app.post('/groups', handleAddGroup);
+  app.post('/api/groups', handleAddGroup);
+
+  // POST /groups/:id/toggle & /api/groups/:id/toggle (Toggle ATIVO / INATIVO)
+  const handleToggleGroup = (req: Request, res: Response) => {
+    const updated = db.toggleGroupStatus(req.params.id);
+    if (!updated) {
+      res.status(404).json({ error: 'Grupo não encontrado.' });
+      return;
+    }
+    res.json(updated);
+  };
+  app.post('/groups/:id/toggle', handleToggleGroup);
+  app.post('/api/groups/:id/toggle', handleToggleGroup);
+
+  // DELETE /groups/:id & /api/groups/:id (Real exclusion from whitelist - Parte 2)
+  const handleDeleteGroup = (req: Request, res: Response) => {
+    const idOrJid = req.params.id;
+    const result = db.deleteGroup(idOrJid);
+    if (!result.deleted) {
+      res.status(404).json({ error: 'Grupo não encontrado na lista autorizada.' });
+      return;
+    }
+    res.json({
+      success: true,
+      message: 'Grupo excluído da whitelist com sucesso. Documentos e logs anteriores foram preservados.',
+      group: result.group,
+    });
+  };
+  app.delete('/groups/:id', handleDeleteGroup);
+  app.delete('/api/groups/:id', handleDeleteGroup);
+
+  // PUT /groups/:id & /api/groups/:id (Edit friendly name & description - Parte 3)
+  const handleUpdateGroup = (req: Request, res: Response) => {
+    const idOrJid = req.params.id;
+    const { name, description } = req.body;
+    const updated = db.updateGroup(idOrJid, { name, description });
+    if (!updated) {
+      res.status(404).json({ error: 'Grupo não encontrado.' });
+      return;
+    }
+    res.json({
+      success: true,
+      message: 'Grupo atualizado com sucesso.',
+      group: updated,
+    });
+  };
+  app.put('/groups/:id', handleUpdateGroup);
+  app.put('/api/groups/:id', handleUpdateGroup);
+  app.patch('/api/groups/:id', handleUpdateGroup);
+
+  // GET /api/groups/:jid/metadata (Parte 1 - Item 9)
+  const handleGetGroupMetadata = async (req: Request, res: Response) => {
+    const jid = decodeURIComponent(req.params.jid);
+    const meta = await baileysConnector.fetchGroupMetadata(jid);
+    const existingGroup = db.getGroupByIdOrName(jid);
+    const detected = db.getDetectedGroups().find((d) => d.jid === jid);
+
+    const subject = meta?.subject || existingGroup?.name || detected?.name || 'Nome indisponível';
+
+    res.json({
+      jid,
+      name: subject,
+      subject,
+      description: meta?.description || existingGroup?.description,
+      participantsCount: meta?.participantsCount,
+      owner: meta?.owner,
+      lastMessageAt: detected?.lastMessageAt || null,
+      messageCount: detected?.messageCount || 0,
+      authorized: Boolean(existingGroup && existingGroup.status === 'ATIVO'),
+      active: Boolean(existingGroup && existingGroup.status === 'ATIVO'),
+      online: Boolean(meta),
+    });
+  };
+  app.get('/groups/:jid/metadata', handleGetGroupMetadata);
+  app.get('/api/groups/:jid/metadata', handleGetGroupMetadata);
+
+  // POST /api/groups/:jid/refresh-name (Parte 1 - Item 10)
+  const handleRefreshGroupName = async (req: Request, res: Response) => {
+    const jid = decodeURIComponent(req.params.jid);
+    const meta = await baileysConnector.fetchGroupMetadata(jid);
+
+    if (meta && meta.subject) {
+      const existingGroup = db.getGroupByIdOrName(jid);
+      res.json({
+        success: true,
+        message: `Nome atualizado com sucesso para '${meta.subject}'.`,
+        name: meta.subject,
+        subject: meta.subject,
+        group: existingGroup,
+        participantsCount: meta.participantsCount,
+      });
+      return;
+    }
+
+    const currentName = db.getGroupByIdOrName(jid)?.name || db.getDetectedGroups().find(d => d.jid === jid)?.name || 'Nome indisponível';
+    res.json({
+      success: false,
+      message: 'Não foi possível consultar os metadados no WhatsApp. Verifique se o WhatsApp está conectado.',
+      name: currentName,
+      subject: currentName,
+    });
+  };
+  app.post('/groups/:jid/refresh-name', handleRefreshGroupName);
+  app.post('/api/groups/:jid/refresh-name', handleRefreshGroupName);
+
+  // 3. GET /documents & /api/documents
+  const handleGetDocuments = (req: Request, res: Response) => {
+    res.json(db.getAllDocuments());
+  };
+  app.get('/documents', handleGetDocuments);
+  app.get('/api/documents', handleGetDocuments);
+
+  // 4. GET /documents/:id & /api/documents/:id
+  const handleGetDocById = (req: Request, res: Response) => {
+    const doc = db.getDocumentById(req.params.id);
+    if (!doc) {
+      res.status(404).json({ error: 'Documento não encontrado.' });
+      return;
+    }
+    res.json(doc);
+  };
+  app.get('/documents/:id', handleGetDocById);
+  app.get('/api/documents/:id', handleGetDocById);
+
+  // 5. GET /documents/:id/file & /api/documents/:id/file (Download/Stream original file intact)
+  const handleGetDocFile = (req: Request, res: Response) => {
+    const doc = db.getDocumentById(req.params.id);
+    if (!doc) {
+      res.status(404).json({ error: 'Documento não encontrado.' });
+      return;
+    }
+
+    if (doc.status === 'ERRO' || !doc.storagePath) {
+      res.status(404).json({ error: 'Arquivo indisponível ou em estado de erro.' });
+      return;
+    }
+
+    const fileData = storage.getStoredFile(
+      doc.storagePath,
+      doc.storedFileName || doc.internalFileName || 'original.bin'
+    );
+    if (!fileData) {
+      res.status(404).json({ error: 'Arquivo físico não localizado no storage.' });
+      return;
+    }
+
+    // Set headers for download / viewing with original file name
+    res.setHeader('Content-Type', doc.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Length', fileData.buffer.length);
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${encodeURIComponent(doc.originalFileName)}"`
+    );
+    res.send(fileData.buffer);
+  };
+  app.get('/documents/:id/file', handleGetDocFile);
+  app.get('/api/documents/:id/file', handleGetDocFile);
+
+  // 6. GET /logs & /api/logs (Section 18)
+  const handleGetLogs = (req: Request, res: Response) => {
+    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 100;
+    res.json(db.getLogs(limit));
+  };
+  app.get('/logs', handleGetLogs);
+  app.get('/api/logs', handleGetLogs);
+
+  // ==========================================
+  // EXTENDED OPERATIONAL API ROUTES FOR POC
+  // ==========================================
+
+  // Agent Status
+  app.get('/api/status', (req: Request, res: Response) => {
+    const baseStatus = db.getAgentStatus();
+    const baileysStatus = baileysConnector.getStatus();
+    res.json({
+      ...baseStatus,
+      whatsappConnected: baileysStatus.status === 'CONECTADO',
+      baileys: baileysStatus,
+    });
+  });
+
+  // ==========================================
+  // BAILEYS LOCAL DIRECT CONNECTOR API (Item 1, 2, 3, 4, 5, 6)
+  // ==========================================
+
+  // GET /api/baileys/status
+  app.get('/api/baileys/status', (req: Request, res: Response) => {
+    res.json(baileysConnector.getStatus());
+  });
+
+  // POST /api/baileys/connect (Starts Baileys & generates QR code)
+  app.post('/api/baileys/connect', async (req: Request, res: Response) => {
+    baileysConnector.connect().catch((err) => {
+      console.error('Error starting Baileys connector:', err);
+    });
+    res.json({
+      message: 'Iniciando conector local Baileys...',
+      status: baileysConnector.getStatus(),
+    });
+  });
+
+  // POST /api/baileys/disconnect
+  app.post('/api/baileys/disconnect', async (req: Request, res: Response) => {
+    await baileysConnector.disconnect();
+    res.json({
+      message: 'Conexão Baileys desconectada.',
+      status: baileysConnector.getStatus(),
+    });
+  });
+
+  // POST /api/baileys/logout (Clears local session so new QR code can be scanned)
+  app.post('/api/baileys/logout', async (req: Request, res: Response) => {
+    await baileysConnector.logout();
+    res.json({
+      message: 'Sessão WhatsApp desconectada e credenciais limpas.',
+      status: baileysConnector.getStatus(),
+    });
+  });
+
+  // GET /api/baileys/detected-groups
+  app.get('/api/baileys/detected-groups', (req: Request, res: Response) => {
+    res.json(db.getDetectedGroups());
+  });
+
+  // POST /api/baileys/authorize-group (Authorizes detected group with 1 click)
+  app.post('/api/baileys/authorize-group', (req: Request, res: Response) => {
+    const { jid, name } = req.body;
+    if (!jid || typeof jid !== 'string') {
+      res.status(400).json({ error: 'JID do grupo é obrigatório.' });
+      return;
+    }
+    const group = db.authorizeDetectedGroup(jid, name);
+    res.json({
+      success: true,
+      message: `Grupo ${group.name} autorizado com sucesso.`,
+      group,
+    });
+  });
+
+  // Restart Agent (Section 20 & Test 12)
+  app.post('/api/agent/restart', (req: Request, res: Response) => {
+    const result = db.restartAgent();
+    res.json({
+      message: 'Agente reiniciado com sucesso. Dados preservados.',
+      ...result,
+      status: db.getAgentStatus(),
+    });
+  });
+
+  // Direct manual capture / simulation with file upload
+  app.post('/api/documents/capture', upload.single('file'), async (req: Request, res: Response) => {
+    try {
+      if (!req.file) {
+        res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+        return;
+      }
+
+      const { groupId, groupName, senderId, senderName } = req.body;
+      const originalFileName = req.file.originalname || 'documento_sem_nome.bin';
+      const mimeType = req.file.mimetype || 'application/octet-stream';
+
+      const result = await agent.processIncomingAttachment({
+        groupId: groupId || 'grp_01',
+        groupName: groupName || 'IMPACTO - TESTE',
+        senderId: senderId || '5511999990000@s.whatsapp.net',
+        senderName: senderName || 'Colaborador WhatsApp',
+        fileName: originalFileName,
+        mimeType,
+        fileBuffer: req.file.buffer,
+      });
+
+      if (!result.success) {
+        res.status(result.reason === 'GRUPO_NAO_AUTORIZADO' ? 403 : 500).json(result);
+        return;
+      }
+
+      res.status(201).json(result);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // Retry document processing (Section 19)
+  app.post('/api/documents/:id/retry', async (req: Request, res: Response) => {
+    const doc = await agent.retryDocument(req.params.id);
+    if (!doc) {
+      res.status(404).json({ error: 'Documento não encontrado ou não está em status de ERRO.' });
+      return;
+    }
+    res.json(doc);
+  });
+
+  // Test Suite API (Section 25)
+  app.get('/api/tests', (req: Request, res: Response) => {
+    res.json(testRunner.getTestDefinitions());
+  });
+
+  app.post('/api/tests/:id/run', async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id, 10);
+    const result = await testRunner.runSingleTest(id);
+    res.json(result);
+  });
+
+  app.post('/api/tests/run-all', async (req: Request, res: Response) => {
+    const definitions = testRunner.getTestDefinitions();
+    const results = [];
+    for (const test of definitions) {
+      const resItem = await testRunner.runSingleTest(test.id);
+      results.push(resItem);
+    }
+    res.json(results);
+  });
+
+  // Diagnostic Mode API (Item 23) - Exposes operational status without ANY secrets
+  const handleDiagnostic = async (req: Request, res: Response) => {
+    const status = db.getAgentStatus();
+    const evoUrl = process.env.EVOLUTION_API_URL
+      ? process.env.EVOLUTION_API_URL.replace(/\/+$/, '')
+      : null;
+    const instance = process.env.EVOLUTION_INSTANCE_NAME || null;
+    const hasKey = Boolean(process.env.EVOLUTION_API_KEY);
+    const webhookSecretConfigured = Boolean(
+      process.env.WHATSAPP_WEBHOOK_SECRET || process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+    );
+
+    let reachable = false;
+    if (evoUrl && hasKey) {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 2500);
+        const pingRes = await fetch(`${evoUrl}/instance/fetchInstances`, {
+          method: 'GET',
+          headers: { apikey: process.env.EVOLUTION_API_KEY! },
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+        reachable = pingRes.ok;
+      } catch {
+        reachable = false;
+      }
+    }
+
+    const logs = db.getLogs(50);
+    const lastWebhookLog = logs.find(
+      (l) =>
+        l.step.includes('WEBHOOK') ||
+        l.step.includes('GRUPO') ||
+        l.step.includes('ANEXO') ||
+        l.step.includes('MENSAGEM')
+    );
+    const lastErrorLog = logs.find((l) => l.level === 'ERROR' || l.step === 'ERRO');
+
+    res.json({
+      serverStatus: 'ONLINE',
+      serverUptimeSeconds: status.uptimeSeconds,
+      nodeVersion: process.version,
+      evolutionApiConfigured: Boolean(evoUrl && hasKey),
+      evolutionApiUrl: evoUrl,
+      evolutionInstanceName: instance,
+      evolutionApiReachable: reachable,
+      webhookEndpoint: '/api/webhook/whatsapp',
+      webhookSecretConfigured,
+      lastEventReceived: lastWebhookLog
+        ? {
+            timestamp: lastWebhookLog.timestamp,
+            step: lastWebhookLog.step,
+            groupJid: lastWebhookLog.groupId || null,
+            message: lastWebhookLog.message,
+          }
+        : null,
+      lastError: lastErrorLog ? lastErrorLog.message : null,
+    });
+  };
+  app.get('/api/diagnostic', handleDiagnostic);
+  app.get('/diagnostic', handleDiagnostic);
+
+  // Helper: Download media from Evolution API if not in base64 payload
+  async function fetchMediaFromEvolution(
+    messageData: unknown,
+    instanceName?: string
+  ): Promise<{ buffer: Buffer; mimeType?: string } | null> {
+    const baseUrl = process.env.EVOLUTION_API_URL;
+    const apiKey = process.env.EVOLUTION_API_KEY;
+    const instance = instanceName || process.env.EVOLUTION_INSTANCE_NAME || 'impacto-qualiarchive';
+
+    if (!baseUrl || !apiKey) return null;
+
+    try {
+      const cleanUrl = baseUrl.replace(/\/+$/, '');
+      const res = await fetch(`${cleanUrl}/chat/getBase64FromMediaMessage/${encodeURIComponent(instance)}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': apiKey,
+        },
+        body: JSON.stringify({
+          message: messageData,
+          convertToMp4: false,
+        }),
+      });
+
+      if (res.ok) {
+        const json = (await res.json()) as { base64?: string; mimetype?: string };
+        if (json?.base64) {
+          return {
+            buffer: Buffer.from(json.base64, 'base64'),
+            mimeType: json.mimetype,
+          };
+        }
+      }
+    } catch (err: unknown) {
+      // NEVER log tokens or sensitive data
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      console.error('[Evolution API] Media download error:', errorMsg);
+    }
+    return null;
+  }
+
+  // Webhook receiver for real WhatsApp Gateways (Evolution API / Baileys)
+  app.post('/api/webhook/whatsapp', async (req: Request, res: Response) => {
+    // 1. Validate secret token if configured in environment (NEVER logging tokens)
+    const webhookSecret = process.env.WHATSAPP_WEBHOOK_SECRET || process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
+    if (webhookSecret) {
+      const incomingToken =
+        (req.headers['apikey'] as string) ||
+        (req.headers['x-api-key'] as string) ||
+        (req.headers['x-webhook-token'] as string) ||
+        (req.query.token as string);
+
+      if (!incomingToken || incomingToken !== webhookSecret) {
+        db.addLog({
+          step: 'WEBHOOK_EVENT',
+          message: 'Tentativa de webhook rejeitada: token de autenticação ausente ou inválido.',
+          level: 'WARN',
+        });
+        res.status(401).json({ error: 'Não autorizado. Token de webhook inválido.' });
+        return;
+      }
+    }
+
+    const payload = req.body || {};
+
+    // 2. Log: Webhook recebido
+    db.addLog({
+      step: 'WEBHOOK_RECEBIDO',
+      message: 'Webhook recebido com sucesso do gateway WhatsApp.',
+      level: 'INFO',
+    });
+
+    const data = payload.data || payload;
+    const msg = data.message || {};
+    const key = data.key || {};
+    const remoteJid: string = key.remoteJid || data.remoteJid || data.sender || '';
+    const pushName: string = data.pushName || data.senderName || 'Remetente';
+    const senderId: string = key.participant || data.participant || remoteJid;
+
+    // Handle system events (like connection.update, qrcode.updated, etc.)
+    if (!remoteJid) {
+      if (payload.event) {
+        db.addLog({
+          step: 'WEBHOOK_EVENT',
+          message: `Evento de status do gateway recebido: ${payload.event}`,
+          level: 'INFO',
+        });
+      }
+      res.json({ received: true });
+      return;
+    }
+
+    // 3. Log: Grupo identificado
+    db.addLog({
+      step: 'GRUPO_IDENTIFICADO',
+      message: `Grupo / Remetente identificado no webhook: ${remoteJid}`,
+      level: 'INFO',
+      groupId: remoteJid,
+    });
+
+    // 4. Requirement 9: Validar o grupo pela lista branca antes de baixar ou salvar qualquer arquivo
+    const authCheck = db.isGroupAuthorized(remoteJid);
+    if (!authCheck.authorized) {
+      db.addLog({
+        step: 'GRUPO_REJEITADO',
+        message: `Grupo '${remoteJid}' REJEITADO: Não consta na lista branca autorizada ou está inativo. Download cancelado e anexo descartado.`,
+        level: 'WARN',
+        groupId: remoteJid,
+      });
+      res.json({ received: true, status: 'REJECTED_UNAUTHORIZED_GROUP' });
+      return;
+    }
+
+    // Log: Grupo autorizado
+    db.addLog({
+      step: 'GRUPO_AUTORIZADO',
+      message: `Grupo '${authCheck.group?.name || remoteJid}' AUTORIZADO para monitoramento.`,
+      level: 'INFO',
+      groupId: remoteJid,
+      groupName: authCheck.group?.name,
+    });
+
+    // 5. Requirement 10: Receber um evento real de texto sem criar documento
+    const docMsg =
+      msg.documentMessage ||
+      msg.documentWithCaptionMessage?.message?.documentMessage ||
+      msg.imageMessage ||
+      msg.audioMessage ||
+      msg.videoMessage;
+
+    const hasBase64 = Boolean(data.base64 || payload.base64 || data.mediaBuffer);
+
+    if (!docMsg && !hasBase64) {
+      db.addLog({
+        step: 'MENSAGEM_TEXTO',
+        message: `Mensagem de texto simples recebida no grupo '${authCheck.group?.name || remoteJid}'. Sem anexos. Descartada sem gerar documento.`,
+        level: 'INFO',
+        groupId: remoteJid,
+        groupName: authCheck.group?.name,
+      });
+      res.json({ received: true, status: 'IGNORED_TEXT_ONLY' });
+      return;
+    }
+
+    // 6. Requirement 11: Anexo identificado & download de documento/imagem
+    const isDoc = Boolean(msg.documentMessage || msg.documentWithCaptionMessage?.message?.documentMessage);
+    const isImg = Boolean(msg.imageMessage);
+    const fileName =
+      docMsg?.fileName ||
+      docMsg?.title ||
+      (isImg ? `IMG_${Date.now()}.jpg` : isDoc ? `DOC_${Date.now()}.pdf` : 'anexo.bin');
+    const mimeType =
+      docMsg?.mimetype || (isImg ? 'image/jpeg' : isDoc ? 'application/pdf' : 'application/octet-stream');
+
+    db.addLog({
+      step: 'ANEXO_IDENTIFICADO',
+      message: `Anexo identificado: ${fileName} (${mimeType})`,
+      level: 'INFO',
+      groupId: remoteJid,
+      groupName: authCheck.group?.name,
+    });
+
+    db.addLog({
+      step: 'DOWNLOAD_INICIADO',
+      message: `Iniciando download do anexo '${fileName}'...`,
+      level: 'INFO',
+      groupId: remoteJid,
+    });
+
+    let buffer: Buffer | null = null;
+    if (data.base64 || payload.base64) {
+      buffer = Buffer.from(data.base64 || payload.base64, 'base64');
+    } else if (data.mediaBuffer) {
+      buffer = Buffer.from(data.mediaBuffer, 'base64');
+    } else {
+      // Baixar da Evolution API se configurada
+      const mediaResult = await fetchMediaFromEvolution(
+        msg,
+        payload.instance || process.env.EVOLUTION_INSTANCE_NAME
+      );
+      if (mediaResult?.buffer) {
+        buffer = mediaResult.buffer;
+      }
+    }
+
+    if (!buffer || buffer.length === 0) {
+      db.addLog({
+        step: 'ERRO',
+        message: `Falha ao obter buffer binário do anexo '${fileName}'. Verifique a configuração do webhook.base64 ou EVOLUTION_API_KEY.`,
+        level: 'ERROR',
+        groupId: remoteJid,
+      });
+      res.status(422).json({ error: 'Buffer do arquivo não pôde ser recuperado.' });
+      return;
+    }
+
+    // Process attachment preserving original bytes, calculating hash, registering metadata
+    const result = await agent.processIncomingAttachment({
+      groupId: authCheck.group?.id || remoteJid,
+      groupName: authCheck.group?.name || remoteJid,
+      senderId,
+      senderName: pushName,
+      fileName,
+      mimeType,
+      fileBuffer: buffer,
+      whatsappMessageId: key.id || undefined,
+      mediaId: docMsg?.fileSha256 || docMsg?.url || key.id || undefined,
+    });
+
+    res.json({ received: true, result });
+  });
+
+  // ==========================================
+  // VITE MIDDLEWARE / STATIC ASSETS
+  // ==========================================
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (req: Request, res: Response) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[QualiArchive POC] Server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[QualiArchive POC] Fatal startup error:', err);
+  process.exit(1);
+});

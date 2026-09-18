@@ -1,0 +1,16 @@
+{
+  "source": "WHATSAPP",
+  "groupId": "grp_01",
+  "groupName": "IMPACTO - TESTE",
+  "senderId": "5511998885555@s.whatsapp.net",
+  "senderName": "Lucas Manutenção",
+  "mimeType": "image/jpeg",
+  "id": "DOC-000005",
+  "originalFileName": "IMG_Inclinada_OS_4587.jpg",
+  "storedFileName": "original.jpg",
+  "extension": "jpg",
+  "sizeBytes": 188,
+  "sha256": "285bd02ecab2585077dccc84f0f52f4562cd55b8f007be26e872ffd53a3871ac",
+  "storagePath": "2026/09/18/DOC-000005",
+  "persistedAt": "2026-09-18T12:15:11.043Z"
+}

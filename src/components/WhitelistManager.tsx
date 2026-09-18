@@ -1,0 +1,632 @@
+import React, { useState } from 'react';
+import {
+  ShieldCheck,
+  Plus,
+  CheckCircle2,
+  XCircle,
+  Power,
+  Trash2,
+  Edit3,
+  RefreshCw,
+  AlertTriangle,
+  Copy,
+  Check,
+  Info,
+} from 'lucide-react';
+import { WhitelistGroup } from '../types';
+
+interface WhitelistManagerProps {
+  groups: WhitelistGroup[];
+  onToggleStatus: (groupId: string) => void;
+  onAddGroup: (name: string, description: string, jid?: string) => void;
+  onDeleteGroup?: (groupId: string) => Promise<boolean>;
+  onUpdateGroup?: (groupId: string, data: { name: string; description: string }) => Promise<boolean>;
+  onRefreshName?: (jid: string) => Promise<string | null>;
+}
+
+export const WhitelistManager: React.FC<WhitelistManagerProps> = ({
+  groups,
+  onToggleStatus,
+  onAddGroup,
+  onDeleteGroup,
+  onUpdateGroup,
+  onRefreshName,
+}) => {
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupJid, setNewGroupJid] = useState('');
+  const [newGroupDesc, setNewGroupDesc] = useState('');
+
+  // Modal State for Deletion (Parte 2)
+  const [deletingGroup, setDeletingGroup] = useState<WhitelistGroup | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Modal State for Editing (Parte 3)
+  const [editingGroup, setEditingGroup] = useState<WhitelistGroup | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // Refresh Name State (Parte 1)
+  const [refreshingJid, setRefreshingJid] = useState<string | null>(null);
+  const [copiedJid, setCopiedJid] = useState<string | null>(null);
+
+  const showFeedback = (message: string, type: 'success' | 'error' = 'success') => {
+    setNotification({ type, message });
+    setTimeout(() => {
+      setNotification(null);
+    }, 4000);
+  };
+
+  const handleSubmitAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGroupName.trim()) return;
+    onAddGroup(newGroupName.trim(), newGroupDesc.trim(), newGroupJid.trim() || undefined);
+    setNewGroupName('');
+    setNewGroupJid('');
+    setNewGroupDesc('');
+    setShowAddForm(false);
+    showFeedback('Novo grupo adicionado à lista autorizada com sucesso.');
+  };
+
+  const handleOpenEdit = (group: WhitelistGroup) => {
+    setEditingGroup(group);
+    setEditName(group.name);
+    setEditDesc(group.description || '');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingGroup || !editName.trim()) return;
+    setIsSavingEdit(true);
+
+    if (onUpdateGroup) {
+      const ok = await onUpdateGroup(editingGroup.id, {
+        name: editName.trim(),
+        description: editDesc.trim(),
+      });
+      if (ok) {
+        showFeedback(`Grupo '${editName.trim()}' atualizado com sucesso.`);
+        setEditingGroup(null);
+      } else {
+        showFeedback('Falha ao atualizar grupo.', 'error');
+      }
+    } else {
+      // Fallback direct API call
+      try {
+        const res = await fetch(`/api/groups/${editingGroup.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: editName.trim(), description: editDesc.trim() }),
+        });
+        if (res.ok) {
+          showFeedback(`Grupo '${editName.trim()}' atualizado com sucesso.`);
+          setEditingGroup(null);
+          window.location.reload();
+        }
+      } catch (err) {
+        showFeedback('Erro ao salvar alterações.', 'error');
+      }
+    }
+    setIsSavingEdit(false);
+  };
+
+  const handleSyncRealNameInEdit = async () => {
+    if (!editingGroup) return;
+    setRefreshingJid(editingGroup.jid);
+    try {
+      if (onRefreshName) {
+        const newName = await onRefreshName(editingGroup.jid);
+        if (newName) {
+          setEditName(newName);
+          showFeedback(`Nome real sincronizado: "${newName}"`);
+        } else {
+          showFeedback('Não foi possível obter o nome do WhatsApp. Verifique a conexão do Baileys.', 'error');
+        }
+      } else {
+        const res = await fetch(`/api/groups/${encodeURIComponent(editingGroup.jid)}/refresh-name`, {
+          method: 'POST',
+        });
+        const data = await res.json();
+        if (data.success && data.name) {
+          setEditName(data.name);
+          showFeedback(`Nome real sincronizado: "${data.name}"`);
+        } else {
+          showFeedback(data.message || 'Nome indisponível no momento.', 'error');
+        }
+      }
+    } catch {
+      showFeedback('Erro ao conectar ao WhatsApp.', 'error');
+    } finally {
+      setRefreshingJid(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingGroup) return;
+    setIsDeleting(true);
+
+    try {
+      if (onDeleteGroup) {
+        const success = await onDeleteGroup(deletingGroup.id);
+        if (success) {
+          showFeedback('Grupo excluído da whitelist. Documentos anteriores permanecem intactos.');
+          setDeletingGroup(null);
+        } else {
+          showFeedback('Falha ao excluir grupo da lista autorizada.', 'error');
+        }
+      } else {
+        const res = await fetch(`/api/groups/${deletingGroup.id}`, {
+          method: 'DELETE',
+        });
+        if (res.ok) {
+          showFeedback('Grupo excluído da whitelist. Documentos anteriores permanecem intactos.');
+          setDeletingGroup(null);
+          window.location.reload();
+        } else {
+          showFeedback('Falha ao excluir grupo.', 'error');
+        }
+      }
+    } catch (err) {
+      showFeedback('Erro na exclusão do grupo.', 'error');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleRefreshNameDirect = async (group: WhitelistGroup) => {
+    setRefreshingJid(group.jid);
+    try {
+      if (onRefreshName) {
+        const updatedName = await onRefreshName(group.jid);
+        if (updatedName) {
+          showFeedback(`Nome do grupo atualizado: "${updatedName}"`);
+        } else {
+          showFeedback('Nome indisponível. Certifique-se de que o WhatsApp está conectado.', 'error');
+        }
+      } else {
+        const res = await fetch(`/api/groups/${encodeURIComponent(group.jid)}/refresh-name`, {
+          method: 'POST',
+        });
+        const data = await res.json();
+        if (data.success && data.name) {
+          showFeedback(`Nome atualizado para: "${data.name}"`);
+          window.location.reload();
+        } else {
+          showFeedback(data.message || 'Nome indisponível.', 'error');
+        }
+      }
+    } catch {
+      showFeedback('Falha ao sincronizar com o WhatsApp.', 'error');
+    } finally {
+      setRefreshingJid(null);
+    }
+  };
+
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedJid(text);
+    setTimeout(() => setCopiedJid(null), 2000);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Toast Notification */}
+      {notification && (
+        <div
+          className={`p-3 rounded-lg text-xs font-semibold flex items-center justify-between shadow-md transition-all ${
+            notification.type === 'success'
+              ? 'bg-emerald-600 text-white'
+              : 'bg-rose-600 text-white'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {notification.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4" />
+            ) : (
+              <AlertTriangle className="w-4 h-4" />
+            )}
+            <span>{notification.message}</span>
+          </div>
+          <button
+            onClick={() => setNotification(null)}
+            className="text-white/80 hover:text-white text-xs cursor-pointer ml-4"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Header card with rules */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-emerald-600" />
+              <h2 className="text-base font-bold text-slate-900">Lista Branca de Grupos (Whitelist)</h2>
+            </div>
+            <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">
+              O QualiArchive opera com filtro estrito de autorização. Somente arquivos enviados em grupos{' '}
+              <strong className="text-slate-800">ATIVOS</strong> na Whitelist são baixados e custodiados.
+              A exclusão de um grupo impede novas capturas sem jamais apagar arquivos já arquivados.
+            </p>
+          </div>
+
+          <button
+            onClick={() => setShowAddForm(!showAddForm)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {showAddForm ? 'Cancelar' : 'Cadastrar Grupo Manual'}
+          </button>
+        </div>
+
+        {/* Add Group Form */}
+        {showAddForm && (
+          <form onSubmit={handleSubmitAdd} className="mt-4 p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+            <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Cadastrar Novo Grupo na Lista Branca
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nome do Grupo *
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: OBRA - REFORMA LESTE"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  required
+                  className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  JID do Grupo no WhatsApp (Opcional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: 120363024829384729@g.us"
+                  value={newGroupJid}
+                  onChange={(e) => setNewGroupJid(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-900 font-mono text-[11px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Finalidade / Observação
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: Grupo de fiscalização e ensaios técnicos"
+                  value={newGroupDesc}
+                  onChange={(e) => setNewGroupDesc(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-800 bg-white border border-slate-300 rounded-lg"
+              >
+                Descartar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-xs"
+              >
+                Autorizar Grupo
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Groups Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {groups.map((group) => {
+          const isActive = group.status === 'ATIVO';
+          const isRefreshingThis = refreshingJid === group.jid;
+          return (
+            <div
+              key={group.id}
+              className={`bg-white border rounded-xl p-4 shadow-xs transition-all relative flex flex-col justify-between ${
+                isActive ? 'border-emerald-300 ring-1 ring-emerald-400/20' : 'border-slate-200 opacity-80'
+              }`}
+            >
+              <div>
+                {/* Status Ribbon and Top Actions */}
+                <div className="flex items-center justify-between mb-3 gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider ${
+                      isActive
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                        : 'bg-slate-100 text-slate-600 border border-slate-200'
+                    }`}
+                  >
+                    {isActive ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                    [{group.status}]
+                  </span>
+
+                  <div className="flex items-center gap-1">
+                    {/* Toggle Power */}
+                    <button
+                      onClick={() => onToggleStatus(group.id)}
+                      title={isActive ? 'Pausar monitoramento deste grupo' : 'Reativar monitoramento'}
+                      className={`p-1.5 rounded-lg border transition-colors cursor-pointer text-xs font-semibold flex items-center gap-1 ${
+                        isActive
+                          ? 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
+                          : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200'
+                      }`}
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                    </button>
+
+                    {/* Edit Button (Parte 3) */}
+                    <button
+                      onClick={() => handleOpenEdit(group)}
+                      title="Editar nome amigável e detalhes"
+                      className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 text-blue-600" />
+                    </button>
+
+                    {/* Red Delete Button (Parte 2) */}
+                    <button
+                      onClick={() => setDeletingGroup(group)}
+                      title="Excluir grupo da whitelist"
+                      className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Group Name & Real WhatsApp Sync */}
+                <div className="space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 leading-snug break-words" title={group.name}>
+                      {group.name}
+                    </h3>
+
+                    <button
+                      onClick={() => handleRefreshNameDirect(group)}
+                      disabled={isRefreshingThis}
+                      title="Consultar nome oficial em tempo real no WhatsApp"
+                      className="p-1 rounded text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer shrink-0"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingThis ? 'animate-spin text-emerald-600' : ''}`} />
+                    </button>
+                  </div>
+
+                  <p className="text-xs text-slate-500 min-h-[32px] line-clamp-2 leading-relaxed">
+                    {group.description || 'Grupo cadastrado na whitelist do QualiArchive'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Group JID and Captured Stats */}
+              <div className="mt-4 pt-3 border-t border-slate-100 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Arquivos Capturados:</span>
+                  <span className="font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded">
+                    {group.capturedCount}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between bg-slate-50 p-1.5 rounded border border-slate-200/80 text-[10px] text-slate-600 font-mono">
+                  <span className="truncate max-w-[210px] select-all" title={group.jid}>
+                    JID: {group.jid}
+                  </span>
+                  <button
+                    onClick={() => copyToClipboard(group.jid)}
+                    className="p-0.5 text-slate-400 hover:text-slate-700 transition-colors"
+                    title="Copiar JID"
+                  >
+                    {copiedJid === group.jid ? (
+                      <Check className="w-3 h-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {groups.length === 0 && (
+        <div className="bg-white border border-dashed border-slate-300 rounded-xl p-8 text-center text-slate-500 text-xs">
+          Nenhum grupo cadastrado na Whitelist. Conecte o WhatsApp para detectar grupos automaticamente ou cadastre manualmente.
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL DE EXCLUSÃO REAL (PARTE 2)                                          */}
+      {/* ========================================================================= */}
+      {deletingGroup && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 shadow-xl space-y-4 animate-in fade-in zoom-in duration-150">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-slate-900">
+                  Excluir Grupo da Whitelist?
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  <strong>“Excluir este grupo da lista autorizada? Os arquivos e documentos já capturados não serão apagados.”</strong>
+                </p>
+              </div>
+            </div>
+
+            {/* Target Group Details */}
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-medium">Nome:</span>
+                <span className="font-bold text-slate-900">{deletingGroup.name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-medium">JID:</span>
+                <span className="font-mono text-[11px] text-slate-700">{deletingGroup.jid}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-medium">Documentos custodiados:</span>
+                <span className="font-bold text-emerald-700">{deletingGroup.capturedCount} arquivos</span>
+              </div>
+            </div>
+
+            {/* Safety Guarantees Notice */}
+            <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-[11px] text-emerald-900 space-y-1">
+              <div className="font-bold flex items-center gap-1 text-emerald-800">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                Garantias de Custódia e Integridade:
+              </div>
+              <ul className="list-disc list-inside space-y-0.5 text-emerald-800/90 pl-1">
+                <li>Todos os arquivos brutos em <code className="font-mono text-[10px]">./storage/</code> permanecem intactos.</li>
+                <li>Nenhum documento, log ou hash SHA-256 será excluído.</li>
+                <li>Novas mensagens enviadas neste grupo serão rejeitadas na entrada.</li>
+              </ul>
+            </div>
+
+            {/* Modal Actions */}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeletingGroup(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm transition-colors cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeleting ? 'Excluindo...' : 'Excluir da Whitelist'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL DE EDIÇÃO (PARTE 3)                                                 */}
+      {/* ========================================================================= */}
+      {editingGroup && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEdit}
+            className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 shadow-xl space-y-4 animate-in fade-in zoom-in duration-150"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Edit3 className="w-4 h-4 text-blue-600" />
+                <h3 className="text-sm font-bold text-slate-900">Editar Grupo na Whitelist</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingGroup(null)}
+                className="text-slate-400 hover:text-slate-600 text-xs"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Read-Only JID Field (Parte 3) */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium text-slate-700">
+                  JID do Grupo (WhatsApp Identificador Único)
+                </label>
+                <span className="text-[10px] font-bold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200">
+                  Somente Leitura
+                </span>
+              </div>
+              <input
+                type="text"
+                value={editingGroup.jid}
+                disabled
+                readOnly
+                className="w-full px-3 py-2 text-xs font-mono bg-slate-100 border border-slate-300 rounded-lg text-slate-600 cursor-not-allowed select-all"
+              />
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                O JID é o identificador mestre imutável do grupo no protocolo WhatsApp.
+              </p>
+            </div>
+
+            {/* Friendly Name with WhatsApp Refresh Button */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium text-slate-700">
+                  Nome Amigável / Descritivo *
+                </label>
+                <button
+                  type="button"
+                  onClick={handleSyncRealNameInEdit}
+                  disabled={refreshingJid === editingGroup.jid}
+                  className="text-[11px] text-emerald-700 hover:text-emerald-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  title="Buscar o nome exato registrado no WhatsApp agora"
+                >
+                  <RefreshCw className={`w-3 h-3 ${refreshingJid === editingGroup.jid ? 'animate-spin' : ''}`} />
+                  <span>Atualizar Nome Real do WhatsApp</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                required
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900"
+              />
+            </div>
+
+            {/* Description / Finality */}
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Finalidade / Observação Operacional
+              </label>
+              <textarea
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                rows={3}
+                placeholder="Ex: Grupo de ensaios de rompimento de concreto da obra"
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900"
+              />
+            </div>
+
+            {/* Actions */}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEditingGroup(null)}
+                className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-800 bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingEdit || !editName.trim()}
+                className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors cursor-pointer"
+              >
+                {isSavingEdit ? 'Salvando...' : 'Salvar Alterações'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

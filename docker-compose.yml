@@ -1,0 +1,20 @@
+services:
+  qualiarchive:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: qualiarchive-app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - EVOLUTION_API_URL=${EVOLUTION_API_URL:-http://evolution-api:8080}
+      - EVOLUTION_API_KEY=${EVOLUTION_API_KEY}
+      - EVOLUTION_INSTANCE_NAME=${EVOLUTION_INSTANCE_NAME:-impacto-qualiarchive}
+      - WHATSAPP_WEBHOOK_SECRET=${WHATSAPP_WEBHOOK_SECRET}
+      - APP_URL=${APP_URL:-http://localhost:3000}
+    volumes:
+      - ./storage:/app/storage
+      - ./data:/app/data

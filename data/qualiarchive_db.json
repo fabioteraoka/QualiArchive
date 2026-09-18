@@ -1,0 +1,2230 @@
+{
+  "counter": 17,
+  "documents": [
+    {
+      "id": "DOC-000001",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511998881111@s.whatsapp.net",
+      "senderName": "Carlos Engenharia",
+      "originalFileName": "OS_Manutencao_01.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 475,
+      "sha256": "02a50becb07c271dea7ef6e8acefe12433040170f87687fba5c39c8225fe34e7",
+      "receivedAt": "2026-09-18T12:15:11.039Z",
+      "capturedAt": "2026-09-18T12:15:11.040Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000001",
+      "createdAt": "2026-09-18T12:15:11.040Z",
+      "pageCount": 1,
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000002",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511998882222@s.whatsapp.net",
+      "senderName": "João Operador",
+      "originalFileName": "Livro_Bordo_3paginas.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 522,
+      "sha256": "f96749cebaa8d846844e17f0e2221dc35c02f514381c78e98e87976c668b9c79",
+      "receivedAt": "2026-09-18T12:15:11.041Z",
+      "capturedAt": "2026-09-18T12:15:11.041Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000002",
+      "createdAt": "2026-09-18T12:15:11.041Z",
+      "pageCount": 3,
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000003",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511998883333@s.whatsapp.net",
+      "senderName": "Marcos Fiscal",
+      "originalFileName": "IMG_9283_Nitido.jpg",
+      "storedFileName": "original.jpg",
+      "mimeType": "image/jpeg",
+      "extension": "jpg",
+      "sizeBytes": 185,
+      "sha256": "9edcb7e3b824c518a8fa40067904f57b9a4b4e596cc6759b3898f24b8e4b8a22",
+      "receivedAt": "2026-09-18T12:15:11.042Z",
+      "capturedAt": "2026-09-18T12:15:11.042Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000003",
+      "createdAt": "2026-09-18T12:15:11.042Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000004",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511998884444@s.whatsapp.net",
+      "senderName": "Equipe Campo 02",
+      "originalFileName": "IMG_Desfocada_LivroBordo.jpg",
+      "storedFileName": "original.jpg",
+      "mimeType": "image/jpeg",
+      "extension": "jpg",
+      "sizeBytes": 188,
+      "sha256": "8cc358c1482d5f0742fa9c702bfb00c1396f7471fc8b36be3bb1bbad2e189e6f",
+      "receivedAt": "2026-09-18T12:15:11.042Z",
+      "capturedAt": "2026-09-18T12:15:11.042Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000004",
+      "createdAt": "2026-09-18T12:15:11.042Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000005",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511998885555@s.whatsapp.net",
+      "senderName": "Lucas Manutenção",
+      "originalFileName": "IMG_Inclinada_OS_4587.jpg",
+      "storedFileName": "original.jpg",
+      "mimeType": "image/jpeg",
+      "extension": "jpg",
+      "sizeBytes": 188,
+      "sha256": "285bd02ecab2585077dccc84f0f52f4562cd55b8f007be26e872ffd53a3871ac",
+      "receivedAt": "2026-09-18T12:15:11.043Z",
+      "capturedAt": "2026-09-18T12:15:11.043Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000005",
+      "createdAt": "2026-09-18T12:15:11.043Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000006",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511998886666@s.whatsapp.net",
+      "senderName": "Engenharia Impacto",
+      "originalFileName": "Diagrama_Manutencao.png",
+      "storedFileName": "original.png",
+      "mimeType": "image/png",
+      "extension": "png",
+      "sizeBytes": 67,
+      "sha256": "ebf4f635a17d10d6eb46ba680b70142419aa3220f228001a036d311a22ee9d2a",
+      "receivedAt": "2026-09-18T12:15:11.043Z",
+      "capturedAt": "2026-09-18T12:15:11.043Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000006",
+      "createdAt": "2026-09-18T12:15:11.043Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000007",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511998887777@s.whatsapp.net",
+      "senderName": "Amanda Qualidade",
+      "originalFileName": "Relatorio_Tecnico_Turbina.docx",
+      "storedFileName": "original.docx",
+      "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "extension": "docx",
+      "sizeBytes": 71,
+      "sha256": "9d7716b0e4b5b6166204b11785bb887412f828e2fcd4a708f106579c1e8c6d47",
+      "receivedAt": "2026-09-18T12:15:11.044Z",
+      "capturedAt": "2026-09-18T12:15:11.044Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000007",
+      "createdAt": "2026-09-18T12:15:11.044Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000008",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511998888888@s.whatsapp.net",
+      "senderName": "Roberto Logística",
+      "originalFileName": "Inspecao_Equipamentos.xlsx",
+      "storedFileName": "original.xlsx",
+      "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "extension": "xlsx",
+      "sizeBytes": 71,
+      "sha256": "85d8998ddfd122635809b4090ce3dc900a552f9fbd9dac63c57dc31205569ba4",
+      "receivedAt": "2026-09-18T12:15:11.044Z",
+      "capturedAt": "2026-09-18T12:15:11.045Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000008",
+      "createdAt": "2026-09-18T12:15:11.045Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000009",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511998889999@s.whatsapp.net",
+      "senderName": "Carlos Reenvio",
+      "originalFileName": "OS_Manutencao_01_Reenviada.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 475,
+      "sha256": "02a50becb07c271dea7ef6e8acefe12433040170f87687fba5c39c8225fe34e7",
+      "receivedAt": "2026-09-18T12:15:11.045Z",
+      "capturedAt": "2026-09-18T12:15:11.051Z",
+      "status": "DUPLICADO",
+      "duplicateOf": "DOC-000001",
+      "storagePath": "2026/09/18/DOC-000009",
+      "createdAt": "2026-09-18T12:15:11.051Z",
+      "pageCount": 1,
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000010",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511999990001@s.whatsapp.net",
+      "senderName": "Operador 1",
+      "originalFileName": "Burst_Doc_A.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 21,
+      "sha256": "873716c856a6fdf20c81ce7119ba509317ad98b96ad47d20a3285b8e90228222",
+      "receivedAt": "2026-09-18T12:15:11.052Z",
+      "capturedAt": "2026-09-18T12:15:11.052Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000010",
+      "createdAt": "2026-09-18T12:15:11.052Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000011",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511999990002@s.whatsapp.net",
+      "senderName": "Operador 2",
+      "originalFileName": "Burst_Doc_B.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 21,
+      "sha256": "a8b7f13e81187aba186455316d1210ff4a17ffc05e9714453965ca6fbb64e4fb",
+      "receivedAt": "2026-09-18T12:15:11.052Z",
+      "capturedAt": "2026-09-18T12:15:11.052Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000011",
+      "createdAt": "2026-09-18T12:15:11.052Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000012",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511999990003@s.whatsapp.net",
+      "senderName": "Operador 3",
+      "originalFileName": "Burst_Doc_C.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 21,
+      "sha256": "1f3e238c63d93eff66d8be8dc1d8300908e9297ac2428129ba6d8d088985c0a5",
+      "receivedAt": "2026-09-18T12:15:11.053Z",
+      "capturedAt": "2026-09-18T12:15:11.053Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000012",
+      "createdAt": "2026-09-18T12:15:11.053Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000013",
+      "source": "WHATSAPP",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511999991234@s.whatsapp.net",
+      "senderName": "João Técnico - Equipe Campo",
+      "originalFileName": "eymnv.jpg",
+      "storedFileName": "original.jpg",
+      "mimeType": "image/jpeg",
+      "extension": "jpg",
+      "sizeBytes": 548899,
+      "sha256": "89d3ee5acbea36721b1425bd9142ca71d569e313589a35b376d962e76ffa0f8b",
+      "receivedAt": "2026-09-18T12:25:11.408Z",
+      "capturedAt": "2026-09-18T12:25:11.410Z",
+      "status": "CAPTURADO",
+      "duplicateOf": null,
+      "storagePath": "2026/09/18/DOC-000013",
+      "createdAt": "2026-09-18T12:25:11.410Z",
+      "retryCount": 0,
+      "errorMessage": null
+    },
+    {
+      "id": "DOC-000014",
+      "source": "WHATSAPP_EVOLUTION_API",
+      "whatsappMessageId": null,
+      "mediaId": null,
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B",
+      "senderId": "5511999990000@s.whatsapp.net",
+      "senderName": "Engenheiro Carlos",
+      "originalFileName": "relatorio_ciclo_vida.pdf",
+      "internalFileName": "original.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 67,
+      "sha256": "667ca1698569e1335aab4fde7209a895d8026b0403d3a2e48f3ae153b2a9a1f1",
+      "receivedAt": "2026-09-18T14:19:34.661Z",
+      "capturedAt": "2026-09-18T14:19:34.662Z",
+      "status": "CAPTURADO",
+      "storagePath": "2026/09/18/DOC-000014",
+      "retryCount": 0,
+      "lastError": null,
+      "errorMessage": null,
+      "duplicateDetected": false,
+      "duplicateOf": null,
+      "createdAt": "2026-09-18T14:19:34.662Z"
+    },
+    {
+      "id": "DOC-000015",
+      "source": "WHATSAPP_EVOLUTION_API",
+      "whatsappMessageId": null,
+      "mediaId": null,
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B",
+      "senderId": "5511999990000@s.whatsapp.net",
+      "senderName": "Engenheiro Carlos",
+      "originalFileName": "relatorio_ciclo_vida.pdf",
+      "internalFileName": "original.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 67,
+      "sha256": "667ca1698569e1335aab4fde7209a895d8026b0403d3a2e48f3ae153b2a9a1f1",
+      "receivedAt": "2026-09-18T14:19:52.972Z",
+      "capturedAt": "2026-09-18T14:19:52.973Z",
+      "status": "DUPLICADO",
+      "storagePath": "2026/09/18/DOC-000015",
+      "retryCount": 0,
+      "lastError": null,
+      "errorMessage": null,
+      "duplicateDetected": true,
+      "duplicateOf": "DOC-000014",
+      "createdAt": "2026-09-18T14:19:52.973Z"
+    },
+    {
+      "id": "DOC-000016",
+      "source": "WHATSAPP_EVOLUTION_API",
+      "whatsappMessageId": null,
+      "mediaId": null,
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B",
+      "senderId": "5511999990000@s.whatsapp.net",
+      "senderName": "Engenheiro Carlos",
+      "originalFileName": "relatorio_ciclo_vida.pdf",
+      "internalFileName": "original.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 67,
+      "sha256": "667ca1698569e1335aab4fde7209a895d8026b0403d3a2e48f3ae153b2a9a1f1",
+      "receivedAt": "2026-09-18T14:20:15.756Z",
+      "capturedAt": "2026-09-18T14:20:15.756Z",
+      "status": "DUPLICADO",
+      "storagePath": "2026/09/18/DOC-000016",
+      "retryCount": 0,
+      "lastError": null,
+      "errorMessage": null,
+      "duplicateDetected": true,
+      "duplicateOf": "DOC-000014",
+      "createdAt": "2026-09-18T14:20:15.756Z"
+    },
+    {
+      "id": "DOC-000017",
+      "source": "WHATSAPP_EVOLUTION_API",
+      "whatsappMessageId": null,
+      "mediaId": null,
+      "groupId": "grp_mu71pv1t",
+      "groupName": "OBRA LESTE - BLOCO B",
+      "senderId": "5511999990000@s.whatsapp.net",
+      "senderName": "Engenheiro Carlos",
+      "originalFileName": "relatorio_ciclo_vida.pdf",
+      "internalFileName": "original.pdf",
+      "storedFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 67,
+      "sha256": "667ca1698569e1335aab4fde7209a895d8026b0403d3a2e48f3ae153b2a9a1f1",
+      "receivedAt": "2026-09-18T14:20:29.690Z",
+      "capturedAt": "2026-09-18T14:20:29.691Z",
+      "status": "DUPLICADO",
+      "storagePath": "2026/09/18/DOC-000017",
+      "retryCount": 0,
+      "lastError": null,
+      "errorMessage": null,
+      "duplicateDetected": true,
+      "duplicateOf": "DOC-000014",
+      "createdAt": "2026-09-18T14:20:29.691Z"
+    }
+  ],
+  "groups": [
+    {
+      "id": "grp_01",
+      "jid": "120363024829384729@g.us",
+      "name": "IMPACTO - TESTE",
+      "status": "INATIVO",
+      "description": "Grupo principal de homologação e testes de campo",
+      "capturedCount": 13,
+      "createdAt": "2026-09-18T12:14:43.615Z",
+      "updatedAt": "2026-09-18T13:01:34.337Z"
+    },
+    {
+      "id": "grp_02",
+      "jid": "120363024829384730@g.us",
+      "name": "IMPACTO - MANUTENÇÃO",
+      "status": "INATIVO",
+      "description": "Grupo operacional das equipes técnicas de manutenção de campo",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T12:14:43.615Z",
+      "updatedAt": "2026-09-18T13:01:35.223Z"
+    },
+    {
+      "id": "grp_03",
+      "jid": "120363024829384731@g.us",
+      "name": "IMPACTO - QUALIDADE",
+      "status": "INATIVO",
+      "description": "Grupo de auditoria e registros do SGQ / QualiGest",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T12:14:43.615Z",
+      "updatedAt": "2026-09-18T13:01:35.918Z"
+    },
+    {
+      "id": "grp_mu6ynbxh",
+      "jid": "120363999999999999@g.us",
+      "name": "OBRA - REFORMA LESTE",
+      "status": "INATIVO",
+      "description": "Grupo detectado automaticamente pelo Baileys e autorizado pelo operador",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T12:54:32.741Z",
+      "updatedAt": "2026-09-18T13:01:34.048Z"
+    },
+    {
+      "id": "grp_mu6yw95o",
+      "jid": "1789736489052@g.us",
+      "name": "Aviation - VCP - PCP",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:01:29.052Z",
+      "updatedAt": "2026-09-18T13:01:29.052Z"
+    },
+    {
+      "id": "grp_mu6yyl19",
+      "jid": "1789736597757@g.us",
+      "name": "Base REC - Impacto & EAA",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:03:17.757Z",
+      "updatedAt": "2026-09-18T13:03:17.757Z"
+    },
+    {
+      "id": "grp_mu6yz72a",
+      "jid": "1789736626306@g.us",
+      "name": "PCP ATLAS MAO",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:03:46.306Z",
+      "updatedAt": "2026-09-18T13:03:46.306Z"
+    },
+    {
+      "id": "grp_mu6yzsh7",
+      "jid": "1789736654059@g.us",
+      "name": "Aviation - REC - PCP",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:04:14.059Z",
+      "updatedAt": "2026-09-18T13:04:14.059Z"
+    },
+    {
+      "id": "grp_mu6z0555",
+      "jid": "1789736670473@g.us",
+      "name": "Aviation - CNF - PCP",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:04:30.473Z",
+      "updatedAt": "2026-09-18T13:04:30.473Z"
+    },
+    {
+      "id": "grp_mu6z0job",
+      "jid": "1789736689307@g.us",
+      "name": "IMPACTO - FAA ATLAS",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:04:49.307Z",
+      "updatedAt": "2026-09-18T13:04:49.308Z"
+    },
+    {
+      "id": "grp_mu6z0tvj",
+      "jid": "1789736702527@g.us",
+      "name": "Cabin Care EAA-Impacto",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:05:02.527Z",
+      "updatedAt": "2026-09-18T13:05:02.527Z"
+    },
+    {
+      "id": "grp_mu6z1688",
+      "jid": "1789736718536@g.us",
+      "name": "CMA MCC / VCP IMPACTO",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:05:18.536Z",
+      "updatedAt": "2026-09-18T13:05:18.536Z"
+    },
+    {
+      "id": "grp_mu6z1jsx",
+      "jid": "1789736736129@g.us",
+      "name": "PCP ATLAS GIG",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:05:36.129Z",
+      "updatedAt": "2026-09-18T13:05:36.129Z"
+    },
+    {
+      "id": "grp_mu6z1yzz",
+      "jid": "1789736755823@g.us",
+      "name": "Mecânicos - CNF IMPACTO",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:05:55.823Z",
+      "updatedAt": "2026-09-18T13:05:55.823Z"
+    },
+    {
+      "id": "grp_mu6z2eu7",
+      "jid": "1789736776351@g.us",
+      "name": "Kalittaair  VCP",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:06:16.351Z",
+      "updatedAt": "2026-09-18T13:06:16.351Z"
+    },
+    {
+      "id": "grp_mu70va0t",
+      "jid": "1789739802749@g.us",
+      "name": "Eu, eu mesmo",
+      "status": "ATIVO",
+      "description": "Grupo autorizado manualmente no QualiArchive",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:56:42.749Z",
+      "updatedAt": "2026-09-18T13:56:42.749Z"
+    },
+    {
+      "id": "grp_mu70x82x",
+      "jid": "120363390960509590@g.us",
+      "name": "Grupo 12036339096050...",
+      "status": "ATIVO",
+      "description": "Grupo detectado automaticamente pelo Baileys e autorizado pelo operador",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T13:58:13.545Z",
+      "updatedAt": "2026-09-18T13:58:13.545Z"
+    },
+    {
+      "id": "grp_mu71aurh",
+      "jid": "5511995548049-1584717432@g.us",
+      "name": "Grupo 5511995548049-...",
+      "status": "ATIVO",
+      "description": "Grupo detectado automaticamente pelo Baileys e autorizado pelo operador",
+      "capturedCount": 0,
+      "createdAt": "2026-09-18T14:08:49.469Z",
+      "updatedAt": "2026-09-18T14:08:49.469Z"
+    }
+  ],
+  "logs": [
+    {
+      "id": "log_1789733711039_wtgz",
+      "timestamp": "2026-09-18T12:15:11.039Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Carlos Engenharia no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Carlos Engenharia",
+        "fileName": "OS_Manutencao_01.pdf"
+      }
+    },
+    {
+      "id": "log_1789733711039_56oi",
+      "timestamp": "2026-09-18T12:15:11.039Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: OS_Manutencao_01.pdf (application/pdf)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711039_zqeh",
+      "timestamp": "2026-09-18T12:15:11.039Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'OS_Manutencao_01.pdf'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711039_naaj",
+      "timestamp": "2026-09-18T12:15:11.039Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.5 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711039_pj47",
+      "timestamp": "2026-09-18T12:15:11.039Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 02a50becb07c271dea7ef6e8acefe12433040170f87687fba5c39c8225fe34e7",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711040_zxi6",
+      "timestamp": "2026-09-18T12:15:11.040Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000001/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000001"
+    },
+    {
+      "id": "log_1789733711041_j5ua",
+      "timestamp": "2026-09-18T12:15:11.041Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000001 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000001"
+    },
+    {
+      "id": "log_1789733711041_iy46",
+      "timestamp": "2026-09-18T12:15:11.041Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente João Operador no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "João Operador",
+        "fileName": "Livro_Bordo_3paginas.pdf"
+      }
+    },
+    {
+      "id": "log_1789733711041_3hj5",
+      "timestamp": "2026-09-18T12:15:11.041Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Livro_Bordo_3paginas.pdf (application/pdf)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711041_oigu",
+      "timestamp": "2026-09-18T12:15:11.041Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'Livro_Bordo_3paginas.pdf'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711041_9ie1",
+      "timestamp": "2026-09-18T12:15:11.041Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.5 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711041_4nxo",
+      "timestamp": "2026-09-18T12:15:11.041Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: f96749cebaa8d846844e17f0e2221dc35c02f514381c78e98e87976c668b9c79",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711041_373q",
+      "timestamp": "2026-09-18T12:15:11.041Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000002/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000002"
+    },
+    {
+      "id": "log_1789733711041_l0wc",
+      "timestamp": "2026-09-18T12:15:11.041Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000002 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000002"
+    },
+    {
+      "id": "log_1789733711042_t0if",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Marcos Fiscal no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Marcos Fiscal",
+        "fileName": "IMG_9283_Nitido.jpg"
+      }
+    },
+    {
+      "id": "log_1789733711042_rqm8",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: IMG_9283_Nitido.jpg (image/jpeg)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711042_7f07",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'IMG_9283_Nitido.jpg'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711042_2hnh",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.2 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711042_zn2w",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 9edcb7e3b824c518a8fa40067904f57b9a4b4e596cc6759b3898f24b8e4b8a22",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711042_1vi5",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000003/original.jpg",
+      "level": "SUCCESS",
+      "documentId": "DOC-000003"
+    },
+    {
+      "id": "log_1789733711042_jaxb",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000003 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000003"
+    },
+    {
+      "id": "log_1789733711042_45ng",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Equipe Campo 02 no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Equipe Campo 02",
+        "fileName": "IMG_Desfocada_LivroBordo.jpg"
+      }
+    },
+    {
+      "id": "log_1789733711042_5za8",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: IMG_Desfocada_LivroBordo.jpg (image/jpeg)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711042_w5o4",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'IMG_Desfocada_LivroBordo.jpg'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711042_ic4f",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.2 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711042_9fj3",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 8cc358c1482d5f0742fa9c702bfb00c1396f7471fc8b36be3bb1bbad2e189e6f",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711042_5nu7",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000004/original.jpg",
+      "level": "SUCCESS",
+      "documentId": "DOC-000004"
+    },
+    {
+      "id": "log_1789733711042_g4uo",
+      "timestamp": "2026-09-18T12:15:11.042Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000004 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000004"
+    },
+    {
+      "id": "log_1789733711043_7dx7",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Lucas Manutenção no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Lucas Manutenção",
+        "fileName": "IMG_Inclinada_OS_4587.jpg"
+      }
+    },
+    {
+      "id": "log_1789733711043_eusi",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: IMG_Inclinada_OS_4587.jpg (image/jpeg)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711043_78lu",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'IMG_Inclinada_OS_4587.jpg'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711043_9mbb",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.2 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711043_2w2i",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 285bd02ecab2585077dccc84f0f52f4562cd55b8f007be26e872ffd53a3871ac",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711043_5qsy",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000005/original.jpg",
+      "level": "SUCCESS",
+      "documentId": "DOC-000005"
+    },
+    {
+      "id": "log_1789733711043_e96i",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000005 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000005"
+    },
+    {
+      "id": "log_1789733711043_4axg",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Engenharia Impacto no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Engenharia Impacto",
+        "fileName": "Diagrama_Manutencao.png"
+      }
+    },
+    {
+      "id": "log_1789733711043_gowg",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Diagrama_Manutencao.png (image/png)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711043_yuu1",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'Diagrama_Manutencao.png'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711043_t45l",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.1 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711043_pz9b",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: ebf4f635a17d10d6eb46ba680b70142419aa3220f228001a036d311a22ee9d2a",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711043_4xr4",
+      "timestamp": "2026-09-18T12:15:11.043Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000006/original.png",
+      "level": "SUCCESS",
+      "documentId": "DOC-000006"
+    },
+    {
+      "id": "log_1789733711044_p90b",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000006 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000006"
+    },
+    {
+      "id": "log_1789733711044_y3dr",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Amanda Qualidade no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Amanda Qualidade",
+        "fileName": "Relatorio_Tecnico_Turbina.docx"
+      }
+    },
+    {
+      "id": "log_1789733711044_2aew",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Relatorio_Tecnico_Turbina.docx (application/vnd.openxmlformats-officedocument.wordprocessingml.document)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711044_1ocr",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'Relatorio_Tecnico_Turbina.docx'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711044_87sq",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.1 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711044_ew2z",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 9d7716b0e4b5b6166204b11785bb887412f828e2fcd4a708f106579c1e8c6d47",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711044_h417",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000007/original.docx",
+      "level": "SUCCESS",
+      "documentId": "DOC-000007"
+    },
+    {
+      "id": "log_1789733711044_zo29",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000007 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000007"
+    },
+    {
+      "id": "log_1789733711044_hcpa",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Roberto Logística no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Roberto Logística",
+        "fileName": "Inspecao_Equipamentos.xlsx"
+      }
+    },
+    {
+      "id": "log_1789733711044_yuzr",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Inspecao_Equipamentos.xlsx (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711044_uqsd",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'Inspecao_Equipamentos.xlsx'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711044_zll4",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.1 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711044_jncu",
+      "timestamp": "2026-09-18T12:15:11.044Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 85d8998ddfd122635809b4090ce3dc900a552f9fbd9dac63c57dc31205569ba4",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711045_mydr",
+      "timestamp": "2026-09-18T12:15:11.045Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000008/original.xlsx",
+      "level": "SUCCESS",
+      "documentId": "DOC-000008"
+    },
+    {
+      "id": "log_1789733711045_bucg",
+      "timestamp": "2026-09-18T12:15:11.045Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000008 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000008"
+    },
+    {
+      "id": "log_1789733711045_38yf",
+      "timestamp": "2026-09-18T12:15:11.045Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Carlos Reenvio no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Carlos Reenvio",
+        "fileName": "OS_Manutencao_01_Reenviada.pdf"
+      }
+    },
+    {
+      "id": "log_1789733711045_zlew",
+      "timestamp": "2026-09-18T12:15:11.045Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: OS_Manutencao_01_Reenviada.pdf (application/pdf)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711045_5qba",
+      "timestamp": "2026-09-18T12:15:11.045Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'OS_Manutencao_01_Reenviada.pdf'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711045_s5ou",
+      "timestamp": "2026-09-18T12:15:11.045Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.5 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711045_82w7",
+      "timestamp": "2026-09-18T12:15:11.045Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 02a50becb07c271dea7ef6e8acefe12433040170f87687fba5c39c8225fe34e7",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711051_tizj",
+      "timestamp": "2026-09-18T12:15:11.051Z",
+      "timeFormatted": "12:15:11",
+      "step": "DUPLICIDADE_DETECTADA",
+      "message": "ATENÇÃO: DUPLICIDADE DETECTADA. Arquivo idêntico ao documento anterior DOC-000001 (Recebido em 18/09/2026, 12:15:11). Preservando novo registro sem sobrescrever.",
+      "level": "WARN",
+      "documentId": "DOC-000001"
+    },
+    {
+      "id": "log_1789733711051_7fx9",
+      "timestamp": "2026-09-18T12:15:11.051Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000009/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000009"
+    },
+    {
+      "id": "log_1789733711051_ffwb",
+      "timestamp": "2026-09-18T12:15:11.051Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000009 registrados no banco. STATUS: DUPLICADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000009"
+    },
+    {
+      "id": "log_1789733711052_3yu1",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Desconhecido no grupo 'GRUPO NÃO AUTORIZADO - EXTERNO'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grupo_externo_999",
+        "groupName": "GRUPO NÃO AUTORIZADO - EXTERNO",
+        "sender": "Desconhecido",
+        "fileName": "Documento_Grupo_Externo.pdf"
+      }
+    },
+    {
+      "id": "log_1789733711052_vhbs",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "VALIDACAO_GRUPO",
+      "message": "Arquivo 'Documento_Grupo_Externo.pdf' REJEITADO: O grupo 'GRUPO NÃO AUTORIZADO - EXTERNO' NÃO está na lista branca autorizada ou está inativo.",
+      "level": "WARN",
+      "groupId": "grupo_externo_999",
+      "groupName": "GRUPO NÃO AUTORIZADO - EXTERNO"
+    },
+    {
+      "id": "log_1789733711052_tczb",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Operador 1 no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Operador 1",
+        "fileName": "Burst_Doc_A.pdf"
+      }
+    },
+    {
+      "id": "log_1789733711052_56b8",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Burst_Doc_A.pdf (application/pdf)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711052_dpli",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'Burst_Doc_A.pdf'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711052_cuo4",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.0 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711052_ruga",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 873716c856a6fdf20c81ce7119ba509317ad98b96ad47d20a3285b8e90228222",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711052_i9sy",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000010/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000010"
+    },
+    {
+      "id": "log_1789733711052_do6d",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000010 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000010"
+    },
+    {
+      "id": "log_1789733711052_gk9w",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Operador 2 no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Operador 2",
+        "fileName": "Burst_Doc_B.pdf"
+      }
+    },
+    {
+      "id": "log_1789733711052_e1cd",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Burst_Doc_B.pdf (application/pdf)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711052_w9l8",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'Burst_Doc_B.pdf'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711052_eq5d",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.0 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711052_tacv",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: a8b7f13e81187aba186455316d1210ff4a17ffc05e9714453965ca6fbb64e4fb",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711052_0mxe",
+      "timestamp": "2026-09-18T12:15:11.052Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000011/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000011"
+    },
+    {
+      "id": "log_1789733711053_0o0f",
+      "timestamp": "2026-09-18T12:15:11.053Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000011 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000011"
+    },
+    {
+      "id": "log_1789733711053_9c58",
+      "timestamp": "2026-09-18T12:15:11.053Z",
+      "timeFormatted": "12:15:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente Operador 3 no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "Operador 3",
+        "fileName": "Burst_Doc_C.pdf"
+      }
+    },
+    {
+      "id": "log_1789733711053_zbrq",
+      "timestamp": "2026-09-18T12:15:11.053Z",
+      "timeFormatted": "12:15:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Burst_Doc_C.pdf (application/pdf)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789733711053_yk6d",
+      "timestamp": "2026-09-18T12:15:11.053Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'Burst_Doc_C.pdf'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711053_l5q1",
+      "timestamp": "2026-09-18T12:15:11.053Z",
+      "timeFormatted": "12:15:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.0 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711053_ngxe",
+      "timestamp": "2026-09-18T12:15:11.053Z",
+      "timeFormatted": "12:15:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 1f3e238c63d93eff66d8be8dc1d8300908e9297ac2428129ba6d8d088985c0a5",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789733711053_xa1y",
+      "timestamp": "2026-09-18T12:15:11.053Z",
+      "timeFormatted": "12:15:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000012/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000012"
+    },
+    {
+      "id": "log_1789733711053_35yc",
+      "timestamp": "2026-09-18T12:15:11.053Z",
+      "timeFormatted": "12:15:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000012 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000012"
+    },
+    {
+      "id": "log_1789733711054_uq3c",
+      "timestamp": "2026-09-18T12:15:11.054Z",
+      "timeFormatted": "12:15:11",
+      "step": "RESTART",
+      "message": "Agente QualiArchive reiniciado com sucesso. Base de dados e arquivos preservados intactos.",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789734311408_9y7m",
+      "timestamp": "2026-09-18T12:25:11.408Z",
+      "timeFormatted": "12:25:11",
+      "step": "RECEBIMENTO",
+      "message": "Mensagem com anexo recebida do remetente João Técnico - Equipe Campo no grupo 'IMPACTO - TESTE'",
+      "level": "INFO",
+      "details": {
+        "groupId": "grp_01",
+        "groupName": "IMPACTO - TESTE",
+        "sender": "João Técnico - Equipe Campo",
+        "fileName": "eymnv.jpg"
+      }
+    },
+    {
+      "id": "log_1789734311408_nvbj",
+      "timestamp": "2026-09-18T12:25:11.408Z",
+      "timeFormatted": "12:25:11",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: eymnv.jpg (image/jpeg)",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789734311408_fw01",
+      "timestamp": "2026-09-18T12:25:11.408Z",
+      "timeFormatted": "12:25:11",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download do anexo 'eymnv.jpg'...",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789734311408_gv0w",
+      "timestamp": "2026-09-18T12:25:11.408Z",
+      "timeFormatted": "12:25:11",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (536.0 KB).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789734311409_w153",
+      "timestamp": "2026-09-18T12:25:11.409Z",
+      "timeFormatted": "12:25:11",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 89d3ee5acbea36721b1425bd9142ca71d569e313589a35b376d962e76ffa0f8b",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789734311410_jq9n",
+      "timestamp": "2026-09-18T12:25:11.410Z",
+      "timeFormatted": "12:25:11",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000013/original.jpg",
+      "level": "SUCCESS",
+      "documentId": "DOC-000013"
+    },
+    {
+      "id": "log_1789734311410_ngr6",
+      "timestamp": "2026-09-18T12:25:11.410Z",
+      "timeFormatted": "12:25:11",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000013 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000013"
+    },
+    {
+      "id": "log_1789735041270_b4ga",
+      "timestamp": "2026-09-18T12:37:21.270Z",
+      "timeFormatted": "12:37:21",
+      "step": "WEBHOOK_EVENT",
+      "message": "Tentativa de webhook rejeitada: token de autenticação ausente ou inválido.",
+      "level": "WARN"
+    },
+    {
+      "id": "log_1789735042970_uujm",
+      "timestamp": "2026-09-18T12:37:22.970Z",
+      "timeFormatted": "12:37:22",
+      "step": "WEBHOOK_RECEBIDO",
+      "message": "Webhook recebido com sucesso do gateway WhatsApp.",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789735042970_xi0e",
+      "timestamp": "2026-09-18T12:37:22.970Z",
+      "timeFormatted": "12:37:22",
+      "step": "GRUPO_IDENTIFICADO",
+      "message": "Grupo / Remetente identificado no webhook: 120363024829384729@g.us",
+      "level": "INFO",
+      "groupId": "120363024829384729@g.us"
+    },
+    {
+      "id": "log_1789735042970_w5y4",
+      "timestamp": "2026-09-18T12:37:22.970Z",
+      "timeFormatted": "12:37:22",
+      "step": "GRUPO_AUTORIZADO",
+      "message": "Grupo 'IMPACTO - TESTE' AUTORIZADO para monitoramento.",
+      "level": "INFO",
+      "groupId": "120363024829384729@g.us",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789735042970_9unn",
+      "timestamp": "2026-09-18T12:37:22.970Z",
+      "timeFormatted": "12:37:22",
+      "step": "MENSAGEM_TEXTO",
+      "message": "Mensagem de texto simples recebida no grupo 'IMPACTO - TESTE'. Sem anexos. Descartada sem gerar documento.",
+      "level": "INFO",
+      "groupId": "120363024829384729@g.us",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789736397691_my54",
+      "timestamp": "2026-09-18T12:59:57.691Z",
+      "timeFormatted": "12:59:57",
+      "step": "DESCONEXAO_WHATSAPP",
+      "message": "Sessão WhatsApp desconectada (Código: 515).",
+      "level": "WARN"
+    },
+    {
+      "id": "log_1789736402460_mi13",
+      "timestamp": "2026-09-18T13:00:02.460Z",
+      "timeFormatted": "13:00:02",
+      "step": "CONEXAO_WHATSAPP_ESTABELECIDA",
+      "message": "WhatsApp conectado com sucesso via Baileys local. Número: 5511996043603",
+      "level": "SUCCESS"
+    },
+    {
+      "id": "log_1789736461530_y465",
+      "timestamp": "2026-09-18T13:01:01.530Z",
+      "timeFormatted": "13:01:01",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789736626022_smcj",
+      "timestamp": "2026-09-18T13:03:46.022Z",
+      "timeFormatted": "13:03:46",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363390960509590@g.us' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363390960509590@g.us"
+    },
+    {
+      "id": "log_1789736677696_phcz",
+      "timestamp": "2026-09-18T13:04:37.696Z",
+      "timeFormatted": "13:04:37",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo 'status@broadcast' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "status@broadcast"
+    },
+    {
+      "id": "log_1789736727131_il33",
+      "timestamp": "2026-09-18T13:05:27.131Z",
+      "timeFormatted": "13:05:27",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789736965667_nk87",
+      "timestamp": "2026-09-18T13:09:25.667Z",
+      "timeFormatted": "13:09:25",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo 'status@broadcast' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "status@broadcast"
+    },
+    {
+      "id": "log_1789737018878_j9hz",
+      "timestamp": "2026-09-18T13:10:18.878Z",
+      "timeFormatted": "13:10:18",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo 'status@broadcast' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "status@broadcast"
+    },
+    {
+      "id": "log_1789737022548_fq72",
+      "timestamp": "2026-09-18T13:10:22.548Z",
+      "timeFormatted": "13:10:22",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363182014488363@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363182014488363@newsletter"
+    },
+    {
+      "id": "log_1789737034698_ucgv",
+      "timestamp": "2026-09-18T13:10:34.698Z",
+      "timeFormatted": "13:10:34",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789737196104_qo8x",
+      "timestamp": "2026-09-18T13:13:16.104Z",
+      "timeFormatted": "13:13:16",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363182014488363@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363182014488363@newsletter"
+    },
+    {
+      "id": "log_1789737342391_3jeh",
+      "timestamp": "2026-09-18T13:15:42.391Z",
+      "timeFormatted": "13:15:42",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789737368542_xxa6",
+      "timestamp": "2026-09-18T13:16:08.542Z",
+      "timeFormatted": "13:16:08",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '119348635107572@lid' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "119348635107572@lid"
+    },
+    {
+      "id": "log_1789737375444_h3cc",
+      "timestamp": "2026-09-18T13:16:15.444Z",
+      "timeFormatted": "13:16:15",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '119348635107572@lid' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "119348635107572@lid"
+    },
+    {
+      "id": "log_1789737433296_msi1",
+      "timestamp": "2026-09-18T13:17:13.296Z",
+      "timeFormatted": "13:17:13",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '119348635107572@lid' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "119348635107572@lid"
+    },
+    {
+      "id": "log_1789737586975_pp84",
+      "timestamp": "2026-09-18T13:19:46.975Z",
+      "timeFormatted": "13:19:46",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363182014488363@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363182014488363@newsletter"
+    },
+    {
+      "id": "log_1789737631257_9x9k",
+      "timestamp": "2026-09-18T13:20:31.257Z",
+      "timeFormatted": "13:20:31",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789737899314_39nh",
+      "timestamp": "2026-09-18T13:24:59.314Z",
+      "timeFormatted": "13:24:59",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '119348635107572@lid' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "119348635107572@lid"
+    },
+    {
+      "id": "log_1789737910055_s307",
+      "timestamp": "2026-09-18T13:25:10.055Z",
+      "timeFormatted": "13:25:10",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '119348635107572@lid' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "119348635107572@lid"
+    },
+    {
+      "id": "log_1789737914755_70oh",
+      "timestamp": "2026-09-18T13:25:14.755Z",
+      "timeFormatted": "13:25:14",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '119348635107572@lid' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "119348635107572@lid"
+    },
+    {
+      "id": "log_1789737926175_9kgx",
+      "timestamp": "2026-09-18T13:25:26.175Z",
+      "timeFormatted": "13:25:26",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789737930015_3pg5",
+      "timestamp": "2026-09-18T13:25:30.015Z",
+      "timeFormatted": "13:25:30",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '119348635107572@lid' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "119348635107572@lid"
+    },
+    {
+      "id": "log_1789737935090_lttp",
+      "timestamp": "2026-09-18T13:25:35.090Z",
+      "timeFormatted": "13:25:35",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '119348635107572@lid' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "119348635107572@lid"
+    },
+    {
+      "id": "log_1789738209448_wtdh",
+      "timestamp": "2026-09-18T13:30:09.448Z",
+      "timeFormatted": "13:30:09",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo 'status@broadcast' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "status@broadcast"
+    },
+    {
+      "id": "log_1789738233454_b0du",
+      "timestamp": "2026-09-18T13:30:33.454Z",
+      "timeFormatted": "13:30:33",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789738375092_s7e3",
+      "timestamp": "2026-09-18T13:32:55.092Z",
+      "timeFormatted": "13:32:55",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363390960509590@g.us' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363390960509590@g.us"
+    },
+    {
+      "id": "log_1789738533850_h4zw",
+      "timestamp": "2026-09-18T13:35:33.850Z",
+      "timeFormatted": "13:35:33",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789738962324_cx8a",
+      "timestamp": "2026-09-18T13:42:42.324Z",
+      "timeFormatted": "13:42:42",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo 'status@broadcast' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "status@broadcast"
+    },
+    {
+      "id": "log_1789739132509_vlh1",
+      "timestamp": "2026-09-18T13:45:32.509Z",
+      "timeFormatted": "13:45:32",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789739257824_vdv2",
+      "timestamp": "2026-09-18T13:47:37.824Z",
+      "timeFormatted": "13:47:37",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '256173492142313@lid' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "256173492142313@lid"
+    },
+    {
+      "id": "log_1789739430920_xfwz",
+      "timestamp": "2026-09-18T13:50:30.920Z",
+      "timeFormatted": "13:50:30",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789739728883_wgdi",
+      "timestamp": "2026-09-18T13:55:28.883Z",
+      "timeFormatted": "13:55:28",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789740046442_tg50",
+      "timestamp": "2026-09-18T14:00:46.442Z",
+      "timeFormatted": "14:00:46",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789740332121_84b5",
+      "timestamp": "2026-09-18T14:05:32.121Z",
+      "timeFormatted": "14:05:32",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789740358626_9ck6",
+      "timestamp": "2026-09-18T14:05:58.626Z",
+      "timeFormatted": "14:05:58",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '5511995548049-1584717432@g.us' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "5511995548049-1584717432@g.us"
+    },
+    {
+      "id": "log_1789740634759_hcvn",
+      "timestamp": "2026-09-18T14:10:34.759Z",
+      "timeFormatted": "14:10:34",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789740948380_st35",
+      "timestamp": "2026-09-18T14:15:48.380Z",
+      "timeFormatted": "14:15:48",
+      "step": "GRUPO_REJEITADO",
+      "message": "Mensagem de grupo '120363337605066160@newsletter' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.",
+      "level": "WARN",
+      "groupId": "120363337605066160@newsletter"
+    },
+    {
+      "id": "log_1789741174661_m56y",
+      "timestamp": "2026-09-18T14:19:34.661Z",
+      "timeFormatted": "14:19:34",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: relatorio_ciclo_vida.pdf (application/pdf) de Engenheiro Carlos",
+      "level": "INFO",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741174661_hlwe",
+      "timestamp": "2026-09-18T14:19:34.661Z",
+      "timeFormatted": "14:19:34",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download e decodificação do anexo 'relatorio_ciclo_vida.pdf'...",
+      "level": "INFO",
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741174661_w4rf",
+      "timestamp": "2026-09-18T14:19:34.661Z",
+      "timeFormatted": "14:19:34",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.1 KB). Bytes originais preservados.",
+      "level": "INFO",
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741174661_snwc",
+      "timestamp": "2026-09-18T14:19:34.661Z",
+      "timeFormatted": "14:19:34",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 667ca1698569e1335aab4fde7209a895d8026b0403d3a2e48f3ae153b2a9a1f1",
+      "level": "INFO",
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741174662_fhtv",
+      "timestamp": "2026-09-18T14:19:34.662Z",
+      "timeFormatted": "14:19:34",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000014/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000014",
+      "groupId": "grp_mu71o5fv"
+    },
+    {
+      "id": "log_1789741174662_a25d",
+      "timestamp": "2026-09-18T14:19:34.662Z",
+      "timeFormatted": "14:19:34",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000014 registrados no banco. STATUS: CAPTURADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000014",
+      "groupId": "grp_mu71o5fv"
+    },
+    {
+      "id": "log_1789741174667_54ar",
+      "timestamp": "2026-09-18T14:19:34.667Z",
+      "timeFormatted": "14:19:34",
+      "step": "GRUPO_ATUALIZADO",
+      "message": "Cadastro do grupo 'OBRA LESTE - BLOCO B (NOME EDITADO)' (120363024829384799@g.us) atualizado na whitelist.",
+      "level": "INFO",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B (NOME EDITADO)"
+    },
+    {
+      "id": "log_1789741174673_usyc",
+      "timestamp": "2026-09-18T14:19:34.673Z",
+      "timeFormatted": "14:19:34",
+      "step": "GRUPO_EXCLUIDO_WHITELIST",
+      "message": "Grupo 'OBRA LESTE - BLOCO B (NOME EDITADO)' (120363024829384799@g.us) foi excluído da lista autorizada. Documentos e arquivos capturados anteriormente permanecem intactos no storage.",
+      "level": "WARN",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B (NOME EDITADO)"
+    },
+    {
+      "id": "log_1789741192972_3l0b",
+      "timestamp": "2026-09-18T14:19:52.972Z",
+      "timeFormatted": "14:19:52",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: relatorio_ciclo_vida.pdf (application/pdf) de Engenheiro Carlos",
+      "level": "INFO",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741192972_06zk",
+      "timestamp": "2026-09-18T14:19:52.972Z",
+      "timeFormatted": "14:19:52",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download e decodificação do anexo 'relatorio_ciclo_vida.pdf'...",
+      "level": "INFO",
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741192972_t0rt",
+      "timestamp": "2026-09-18T14:19:52.972Z",
+      "timeFormatted": "14:19:52",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.1 KB). Bytes originais preservados.",
+      "level": "INFO",
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741192972_jrcj",
+      "timestamp": "2026-09-18T14:19:52.972Z",
+      "timeFormatted": "14:19:52",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 667ca1698569e1335aab4fde7209a895d8026b0403d3a2e48f3ae153b2a9a1f1",
+      "level": "INFO",
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741192972_xp2e",
+      "timestamp": "2026-09-18T14:19:52.972Z",
+      "timeFormatted": "14:19:52",
+      "step": "DUPLICIDADE_DETECTADA",
+      "message": "Duplicidade detectada: Arquivo possui mesmo hash SHA-256 do documento DOC-000014. Preservando novo registro sem sobrescrever o anterior.",
+      "level": "WARN",
+      "documentId": "DOC-000014",
+      "groupId": "grp_mu71o5fv"
+    },
+    {
+      "id": "log_1789741192973_oy6u",
+      "timestamp": "2026-09-18T14:19:52.973Z",
+      "timeFormatted": "14:19:52",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000015/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000015",
+      "groupId": "grp_mu71o5fv"
+    },
+    {
+      "id": "log_1789741192973_l8fn",
+      "timestamp": "2026-09-18T14:19:52.973Z",
+      "timeFormatted": "14:19:52",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000015 registrados no banco. STATUS: DUPLICADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000015",
+      "groupId": "grp_mu71o5fv"
+    },
+    {
+      "id": "log_1789741215756_a4dc",
+      "timestamp": "2026-09-18T14:20:15.756Z",
+      "timeFormatted": "14:20:15",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: relatorio_ciclo_vida.pdf (application/pdf) de Engenheiro Carlos",
+      "level": "INFO",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741215756_n3l4",
+      "timestamp": "2026-09-18T14:20:15.756Z",
+      "timeFormatted": "14:20:15",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download e decodificação do anexo 'relatorio_ciclo_vida.pdf'...",
+      "level": "INFO",
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741215756_q8pu",
+      "timestamp": "2026-09-18T14:20:15.756Z",
+      "timeFormatted": "14:20:15",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.1 KB). Bytes originais preservados.",
+      "level": "INFO",
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741215756_a565",
+      "timestamp": "2026-09-18T14:20:15.756Z",
+      "timeFormatted": "14:20:15",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 667ca1698569e1335aab4fde7209a895d8026b0403d3a2e48f3ae153b2a9a1f1",
+      "level": "INFO",
+      "groupId": "grp_mu71o5fv",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741215756_ygo7",
+      "timestamp": "2026-09-18T14:20:15.756Z",
+      "timeFormatted": "14:20:15",
+      "step": "DUPLICIDADE_DETECTADA",
+      "message": "Duplicidade detectada: Arquivo possui mesmo hash SHA-256 do documento DOC-000014. Preservando novo registro sem sobrescrever o anterior.",
+      "level": "WARN",
+      "documentId": "DOC-000014",
+      "groupId": "grp_mu71o5fv"
+    },
+    {
+      "id": "log_1789741215756_fhsn",
+      "timestamp": "2026-09-18T14:20:15.756Z",
+      "timeFormatted": "14:20:15",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000016/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000016",
+      "groupId": "grp_mu71o5fv"
+    },
+    {
+      "id": "log_1789741215757_cp83",
+      "timestamp": "2026-09-18T14:20:15.757Z",
+      "timeFormatted": "14:20:15",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000016 registrados no banco. STATUS: DUPLICADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000016",
+      "groupId": "grp_mu71o5fv"
+    },
+    {
+      "id": "log_1789741215762_0pvh",
+      "timestamp": "2026-09-18T14:20:15.762Z",
+      "timeFormatted": "14:20:15",
+      "step": "GRUPO_ATUALIZADO",
+      "message": "Cadastro do grupo 'OBRA LESTE - BLOCO B (NOME EDITADO)' (120363024829384799@g.us) atualizado na whitelist.",
+      "level": "INFO",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B (NOME EDITADO)"
+    },
+    {
+      "id": "log_1789741215768_lx6v",
+      "timestamp": "2026-09-18T14:20:15.767Z",
+      "timeFormatted": "14:20:15",
+      "step": "GRUPO_EXCLUIDO_WHITELIST",
+      "message": "Grupo 'OBRA LESTE - BLOCO B (NOME EDITADO)' (120363024829384799@g.us) foi excluído da lista autorizada. Documentos e arquivos capturados anteriormente permanecem intactos no storage.",
+      "level": "WARN",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B (NOME EDITADO)"
+    },
+    {
+      "id": "log_1789741229690_z6d9",
+      "timestamp": "2026-09-18T14:20:29.690Z",
+      "timeFormatted": "14:20:29",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: relatorio_ciclo_vida.pdf (application/pdf) de Engenheiro Carlos",
+      "level": "INFO",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741229690_2v2k",
+      "timestamp": "2026-09-18T14:20:29.690Z",
+      "timeFormatted": "14:20:29",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download e decodificação do anexo 'relatorio_ciclo_vida.pdf'...",
+      "level": "INFO",
+      "groupId": "grp_mu71pv1t",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741229690_wh2e",
+      "timestamp": "2026-09-18T14:20:29.690Z",
+      "timeFormatted": "14:20:29",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.1 KB). Bytes originais preservados.",
+      "level": "INFO",
+      "groupId": "grp_mu71pv1t",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741229690_i9p2",
+      "timestamp": "2026-09-18T14:20:29.690Z",
+      "timeFormatted": "14:20:29",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 calculado: 667ca1698569e1335aab4fde7209a895d8026b0403d3a2e48f3ae153b2a9a1f1",
+      "level": "INFO",
+      "groupId": "grp_mu71pv1t",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741229690_bijh",
+      "timestamp": "2026-09-18T14:20:29.690Z",
+      "timeFormatted": "14:20:29",
+      "step": "DUPLICIDADE_DETECTADA",
+      "message": "Duplicidade detectada: Arquivo possui mesmo hash SHA-256 do documento DOC-000014. Preservando novo registro sem sobrescrever o anterior.",
+      "level": "WARN",
+      "documentId": "DOC-000014",
+      "groupId": "grp_mu71pv1t"
+    },
+    {
+      "id": "log_1789741229690_tlau",
+      "timestamp": "2026-09-18T14:20:29.690Z",
+      "timeFormatted": "14:20:29",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo armazenado intacto em: 2026/09/18/DOC-000017/original.pdf",
+      "level": "SUCCESS",
+      "documentId": "DOC-000017",
+      "groupId": "grp_mu71pv1t"
+    },
+    {
+      "id": "log_1789741229691_vzt2",
+      "timestamp": "2026-09-18T14:20:29.691Z",
+      "timeFormatted": "14:20:29",
+      "step": "METADADOS_REGISTRADOS",
+      "message": "Metadados do documento DOC-000017 registrados no banco. STATUS: DUPLICADO",
+      "level": "SUCCESS",
+      "documentId": "DOC-000017",
+      "groupId": "grp_mu71pv1t"
+    },
+    {
+      "id": "log_1789741229696_ydkq",
+      "timestamp": "2026-09-18T14:20:29.696Z",
+      "timeFormatted": "14:20:29",
+      "step": "GRUPO_ATUALIZADO",
+      "message": "Cadastro do grupo 'OBRA LESTE - BLOCO B (NOME EDITADO)' (120363024829384799@g.us) atualizado na whitelist.",
+      "level": "INFO",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B (NOME EDITADO)"
+    },
+    {
+      "id": "log_1789741229700_xrjl",
+      "timestamp": "2026-09-18T14:20:29.700Z",
+      "timeFormatted": "14:20:29",
+      "step": "GRUPO_EXCLUIDO_WHITELIST",
+      "message": "Grupo 'OBRA LESTE - BLOCO B (NOME EDITADO)' (120363024829384799@g.us) foi excluído da lista autorizada. Documentos e arquivos capturados anteriormente permanecem intactos no storage.",
+      "level": "WARN",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B (NOME EDITADO)"
+    },
+    {
+      "id": "log_1789741229714_vo09",
+      "timestamp": "2026-09-18T14:20:29.714Z",
+      "timeFormatted": "14:20:29",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: documento_bloqueado.pdf (application/pdf) de Invasor / Grupo Excluído",
+      "level": "INFO",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B"
+    },
+    {
+      "id": "log_1789741229714_zbyw",
+      "timestamp": "2026-09-18T14:20:29.714Z",
+      "timeFormatted": "14:20:29",
+      "step": "GRUPO_REJEITADO",
+      "message": "Grupo 'OBRA LESTE - BLOCO B' REJEITADO: Não consta na lista branca autorizada ou está inativo. Download cancelado e anexo descartado.",
+      "level": "WARN",
+      "groupId": "120363024829384799@g.us",
+      "groupName": "OBRA LESTE - BLOCO B"
+    }
+  ],
+  "agentStartedAt": "2026-09-18T12:15:11.054Z",
+  "detectedGroups": [
+    {
+      "jid": "5511995548049-1584717432@g.us",
+      "name": "Grupo 5511995548049-...",
+      "lastMessageAt": "2026-09-18T14:05:58.626Z",
+      "lastSenderName": "GC",
+      "messageCount": 1,
+      "isAuthorized": false
+    },
+    {
+      "jid": "120363390960509590@g.us",
+      "name": "Grupo 12036339096050...",
+      "lastMessageAt": "2026-09-18T13:32:55.092Z",
+      "lastSenderName": "impacto",
+      "messageCount": 2,
+      "isAuthorized": false
+    }
+  ]
+}

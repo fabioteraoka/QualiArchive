@@ -1,0 +1,16 @@
+{
+  "source": "WHATSAPP",
+  "groupId": "grp_01",
+  "groupName": "IMPACTO - TESTE",
+  "senderId": "5511998886666@s.whatsapp.net",
+  "senderName": "Engenharia Impacto",
+  "mimeType": "image/png",
+  "id": "DOC-000006",
+  "originalFileName": "Diagrama_Manutencao.png",
+  "storedFileName": "original.png",
+  "extension": "png",
+  "sizeBytes": 67,
+  "sha256": "ebf4f635a17d10d6eb46ba680b70142419aa3220f228001a036d311a22ee9d2a",
+  "storagePath": "2026/09/18/DOC-000006",
+  "persistedAt": "2026-09-18T12:15:11.043Z"
+}

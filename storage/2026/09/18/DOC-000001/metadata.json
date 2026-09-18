@@ -1,0 +1,17 @@
+{
+  "source": "WHATSAPP",
+  "groupId": "grp_01",
+  "groupName": "IMPACTO - TESTE",
+  "senderId": "5511998881111@s.whatsapp.net",
+  "senderName": "Carlos Engenharia",
+  "mimeType": "application/pdf",
+  "pageCount": 1,
+  "id": "DOC-000001",
+  "originalFileName": "OS_Manutencao_01.pdf",
+  "storedFileName": "original.pdf",
+  "extension": "pdf",
+  "sizeBytes": 475,
+  "sha256": "02a50becb07c271dea7ef6e8acefe12433040170f87687fba5c39c8225fe34e7",
+  "storagePath": "2026/09/18/DOC-000001",
+  "persistedAt": "2026-09-18T12:15:11.040Z"
+}

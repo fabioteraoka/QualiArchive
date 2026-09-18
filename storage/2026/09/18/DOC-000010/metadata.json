@@ -1,0 +1,16 @@
+{
+  "source": "WHATSAPP",
+  "groupId": "grp_01",
+  "groupName": "IMPACTO - TESTE",
+  "senderId": "5511999990001@s.whatsapp.net",
+  "senderName": "Operador 1",
+  "mimeType": "application/pdf",
+  "id": "DOC-000010",
+  "originalFileName": "Burst_Doc_A.pdf",
+  "storedFileName": "original.pdf",
+  "extension": "pdf",
+  "sizeBytes": 21,
+  "sha256": "873716c856a6fdf20c81ce7119ba509317ad98b96ad47d20a3285b8e90228222",
+  "storagePath": "2026/09/18/DOC-000010",
+  "persistedAt": "2026-09-18T12:15:11.052Z"
+}
