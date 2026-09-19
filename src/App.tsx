@@ -10,6 +10,7 @@ import { TestRunnerPanel } from './components/TestRunnerPanel';
 import { UploadSimulatorModal } from './components/UploadSimulatorModal';
 import { TechnicalAnalysisView } from './components/TechnicalAnalysisView';
 import { BaileysLocalManager } from './components/BaileysLocalManager';
+import { ExportsManager } from './components/ExportsManager';
 import { DocumentRecord, WhitelistGroup, CaptureLogEntry, AgentStatusInfo } from './types';
 import { ShieldCheck, RefreshCw, FileText, ArrowRight } from 'lucide-react';
 
@@ -289,6 +290,14 @@ export default function App() {
               onRefresh={fetchData}
             />
           </div>
+        )}
+
+        {/* TAB: EXPORTAÇÕES MENSAIS */}
+        {activeTab === 'exports' && (
+          <ExportsManager
+            firebaseStatus={status?.firebase}
+            onRefreshDocs={fetchData}
+          />
         )}
 
         {/* TAB 3: GRUPOS AUTORIZADOS */}

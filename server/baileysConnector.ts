@@ -12,8 +12,9 @@ import fs from 'fs';
 import { db } from './db';
 import { agent } from './agent';
 import { BaileysStatusInfo, DetectedGroup } from '../src/types';
+import { resolveConfigPath } from './pathUtils';
 
-const AUTH_DIR = path.join(process.cwd(), 'data', 'baileys_auth');
+const AUTH_DIR = resolveConfigPath(process.env.BAILEYS_AUTH_PATH, 'data/baileys_auth');
 
 class BaileysConnector {
   private sock: WASocket | null = null;
@@ -31,6 +32,10 @@ class BaileysConnector {
     if (!fs.existsSync(AUTH_DIR)) {
       fs.mkdirSync(AUTH_DIR, { recursive: true });
     }
+  }
+
+  public getAuthDir(): string {
+    return AUTH_DIR;
   }
 
   public getStatus(): BaileysStatusInfo {

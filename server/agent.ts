@@ -1,6 +1,6 @@
 import { db } from './db';
 import { storage } from './storage';
-import { DocumentRecord, DocumentStatus } from '../src/types';
+import { DocumentRecord, DocumentStatus, IdentificationStatus, IdentificationMethod } from '../src/types';
 
 export interface IncomingWhatsAppPayload {
   groupId: string;
@@ -24,7 +24,94 @@ export interface CaptureResult {
 
 export class WhatsAppCaptureAgent {
   /**
-   * Main capture pipeline fulfilling strict non-destructive preservation
+   * Deterministic initial document classifier:
+   * Extracts initial document type and document number strictly by file name / metadata pattern.
+   * NEVER runs OCR or sends documents to AI.
+   */
+  private classifyInitialMetadata(fileName: string): {
+    documentType: string;
+    documentNumber: string | null;
+    identificationStatus: IdentificationStatus;
+    identificationMethod: IdentificationMethod;
+    identificationConfidence: number;
+  } {
+    const lower = fileName.toLowerCase();
+
+    // Ordem de Serviço (OS)
+    const osMatch = fileName.match(/(?:OS|ORDEM[_\s-]?SERVICO)[_\s-]?([A-Z0-9_-]+)/i);
+    if (osMatch) {
+      return {
+        documentType: 'ORDEM_SERVICO',
+        documentNumber: osMatch[1] || null,
+        identificationStatus: 'IDENTIFICADO',
+        identificationMethod: 'PADRAO_NOME_ARQUIVO',
+        identificationConfidence: 0.85,
+      };
+    }
+
+    // Relatório de Campo ou Diário
+    if (lower.includes('relatorio') || lower.includes('rdo') || lower.includes('diario')) {
+      const relMatch = fileName.match(/(?:RELATORIO|RDO|DIARIO)[_\s-]?([A-Z0-9_-]+)/i);
+      return {
+        documentType: 'RELATORIO_CAMPO',
+        documentNumber: relMatch ? relMatch[1] : null,
+        identificationStatus: 'IDENTIFICADO',
+        identificationMethod: 'PADRAO_NOME_ARQUIVO',
+        identificationConfidence: 0.8,
+      };
+    }
+
+    // Livro de Bordo
+    if (lower.includes('livro') || lower.includes('bordo')) {
+      const lbMatch = fileName.match(/(?:LIVRO|BORDO)[_\s-]?([A-Z0-9_-]+)/i);
+      return {
+        documentType: 'LIVRO_BORDO',
+        documentNumber: lbMatch ? lbMatch[1] : null,
+        identificationStatus: 'IDENTIFICADO',
+        identificationMethod: 'PADRAO_NOME_ARQUIVO',
+        identificationConfidence: 0.85,
+      };
+    }
+
+    // Fotos de Campo
+    if (['jpg', 'jpeg', 'png', 'webp'].some((ext) => lower.endsWith('.' + ext))) {
+      return {
+        documentType: 'FOTO_CAMPO',
+        documentNumber: null,
+        identificationStatus: 'IDENTIFICADO',
+        identificationMethod: 'REGRAS_METADADOS',
+        identificationConfidence: 0.7,
+      };
+    }
+
+    // Planilhas
+    if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv')) {
+      return {
+        documentType: 'PLANILHA_MEDICAO',
+        documentNumber: null,
+        identificationStatus: 'IDENTIFICADO',
+        identificationMethod: 'REGRAS_METADADOS',
+        identificationConfidence: 0.75,
+      };
+    }
+
+    // Documento Geral
+    return {
+      documentType: 'DOCUMENTO_GERAL',
+      documentNumber: null,
+      identificationStatus: 'PENDENTE',
+      identificationMethod: 'NAO_APLICADO',
+      identificationConfidence: 0.0,
+    };
+  }
+
+  /**
+   * Main capture pipeline fulfilling strict non-destructive preservation:
+   * 1. Check whitelist
+   * 2. Calculate SHA-256 BEFORE registering document
+   * 3. Save original untouched file to Cloud Storage for Firebase and local mirror
+   * 4. Register in Cloud Firestore documents collection
+   * 5. Never alter original file, never OCR, never AI
    */
   public async processIncomingAttachment(payload: IncomingWhatsAppPayload): Promise<CaptureResult> {
     const receivedTime = payload.receivedAt || new Date().toISOString();
@@ -83,11 +170,11 @@ export class WhatsAppCaptureAgent {
         groupName: authorizedGroup.name,
       });
 
-      // 5. Calculate SHA-256 (no OCR, no resize, no compression, no alteration)
+      // 5. Calculate SHA-256 BEFORE registering document (Item 3 & 4)
       const sha256 = storage.computeSha256(buffer);
       db.addLog({
         step: 'HASH_CALCULADO',
-        message: `SHA-256 calculado: ${sha256}`,
+        message: `SHA-256 gerado antes do registro: ${sha256}`,
         level: 'INFO',
         groupId: authorizedGroup.id,
         groupName: authorizedGroup.name,
@@ -124,145 +211,163 @@ export class WhatsAppCaptureAgent {
         pageCount = storage.countPdfPages(buffer);
       }
 
-      // 8. Store file strictly preserving original bytes in private storage
-      const storageResult = storage.saveOriginalFile(docId, payload.fileName, buffer, {
-        source: 'WHATSAPP_EVOLUTION_API',
+      // 8. Initial Classification (strictly metadata/filename based, NO OCR, NO AI)
+      const classification = this.classifyInitialMetadata(payload.fileName);
+
+      // 9. Store file strictly preserving original bytes in Cloud Storage for Firebase and local mirror
+      const storageResult = await storage.saveOriginalFile(docId, payload.fileName, buffer, {
+        source: 'WHATSAPP',
         whatsappMessageId: payload.whatsappMessageId || null,
-        mediaId: payload.mediaId || null,
+        whatsappMediaId: payload.mediaId || null,
         groupId: authorizedGroup.id,
         groupName: authorizedGroup.name,
         senderId: payload.senderId,
         senderName: payload.senderName,
         mimeType: payload.mimeType,
         pageCount,
+        documentType: classification.documentType,
+        documentNumber: classification.documentNumber,
+        identificationStatus: classification.identificationStatus,
       });
 
       db.addLog({
         step: 'ARQUIVO_ARMAZENADO',
-        message: `Arquivo armazenado intacto em: ${storageResult.storagePath}/${storageResult.storedFileName}`,
+        message: `Arquivo original gravado em '${storageResult.storagePath}'. Bytes intactos. Metadados metadata.json criados no diretório do storage.`,
         level: 'SUCCESS',
         documentId: docId,
         groupId: authorizedGroup.id,
+        groupName: authorizedGroup.name,
       });
 
-      // 9. Register Document in Database with complete metadata
-      const capturedAt = new Date().toISOString();
-      const documentRecord: DocumentRecord = {
+      // 10. Register Document in Firestore & local database
+      const docRecord: DocumentRecord = {
         id: docId,
-        source: 'WHATSAPP_EVOLUTION_API',
+        source: 'WHATSAPP',
         whatsappMessageId: payload.whatsappMessageId || null,
-        mediaId: payload.mediaId || null,
+        whatsappMediaId: payload.mediaId || null,
         groupId: authorizedGroup.id,
         groupName: authorizedGroup.name,
         senderId: payload.senderId,
         senderName: payload.senderName,
         originalFileName: payload.fileName,
-        internalFileName: storageResult.storedFileName,
         storedFileName: storageResult.storedFileName,
+        internalFileName: storageResult.storedFileName,
         mimeType: payload.mimeType || 'application/octet-stream',
         extension: storageResult.extension,
         sizeBytes: storageResult.sizeBytes,
-        sha256: storageResult.sha256,
+        sha256,
         receivedAt: receivedTime,
-        capturedAt,
+        capturedAt: new Date().toISOString(),
         status,
         storagePath: storageResult.storagePath,
         retryCount: 0,
-        lastError: null,
-        errorMessage: null,
         duplicateDetected,
         duplicateOf,
-        createdAt: capturedAt,
+        documentType: classification.documentType,
+        documentNumber: classification.documentNumber,
+        identificationStatus: classification.identificationStatus,
+        identificationMethod: classification.identificationMethod,
+        identificationConfidence: classification.identificationConfidence,
+        createdAt: new Date().toISOString(),
         pageCount,
+        syncedToFirebase: storageResult.uploadedToCloud,
       };
 
-      db.insertDocument(documentRecord);
+      await db.insertDocument(docRecord);
 
       db.addLog({
-        step: 'METADADOS_REGISTRADOS',
-        message: `Metadados do documento ${docId} registrados no banco. STATUS: ${status}`,
+        step: 'DOCUMENTO_REGISTRADO',
+        message: `Documento ${docId} registrado com sucesso no Cloud Firestore com status '${status}'. Tipo: ${classification.documentType} | Hash: ${sha256.substring(0, 10)}...`,
         level: 'SUCCESS',
         documentId: docId,
         groupId: authorizedGroup.id,
+        groupName: authorizedGroup.name,
       });
 
       return {
         success: true,
-        document: documentRecord,
+        document: docRecord,
       };
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
-      const docId = db.getNextDocumentId();
 
-      db.addLog({
-        step: 'ERRO',
-        message: `Erro ao capturar anexo '${payload.fileName}': ${errorMsg}`,
-        level: 'ERROR',
-        documentId: docId,
-        groupId: authorizedGroup.id,
-      });
-
-      // Record error document to prevent silent loss
-      const errorRecord: DocumentRecord = {
-        id: docId,
-        source: 'WHATSAPP_EVOLUTION_API',
+      const errDocId = db.getNextDocumentId();
+      const errRecord: DocumentRecord = {
+        id: errDocId,
+        source: 'WHATSAPP',
         whatsappMessageId: payload.whatsappMessageId || null,
-        mediaId: payload.mediaId || null,
+        whatsappMediaId: payload.mediaId || null,
         groupId: authorizedGroup.id,
         groupName: authorizedGroup.name,
         senderId: payload.senderId,
         senderName: payload.senderName,
         originalFileName: payload.fileName,
-        internalFileName: 'error.bin',
         storedFileName: 'error.bin',
+        internalFileName: 'error.bin',
         mimeType: payload.mimeType || 'application/octet-stream',
-        extension: 'bin',
-        sizeBytes: 0,
-        sha256: '',
+        extension: payload.fileName.split('.').pop() || 'bin',
+        sizeBytes: payload.fileBuffer ? payload.fileBuffer.length : 0,
+        sha256: payload.fileBuffer ? storage.computeSha256(payload.fileBuffer) : 'ERRO_BUFFER',
         receivedAt: receivedTime,
         capturedAt: null,
         status: 'ERRO',
         storagePath: '',
         retryCount: 0,
         lastError: errorMsg,
-        errorMessage: errorMsg,
         duplicateDetected: false,
-        duplicateOf: null,
+        documentType: 'NAO_CLASSIFICADO',
+        documentNumber: null,
+        identificationStatus: 'NAO_IDENTIFICADO',
+        identificationMethod: 'NAO_APLICADO',
+        identificationConfidence: 0.0,
         createdAt: new Date().toISOString(),
       };
-      db.insertDocument(errorRecord);
+
+      await db.insertDocument(errRecord);
+
+      db.addLog({
+        step: 'ERRO_CAPTURA',
+        message: `Falha na captura do anexo '${payload.fileName}': ${errorMsg}. Registrado como erro para retry.`,
+        level: 'ERROR',
+        documentId: errDocId,
+        groupId: authorizedGroup.id,
+        groupName: authorizedGroup.name,
+      });
 
       return {
         success: false,
         reason: 'FALHA_PROCESSAMENTO',
         error: errorMsg,
-        document: errorRecord,
+        document: errRecord,
       };
     }
   }
 
   /**
-   * Retry processing an error document
+   * Retry mechanism for documents in ERRO state
    */
   public async retryDocument(docId: string): Promise<DocumentRecord | null> {
     const doc = db.getDocumentById(docId);
-    if (!doc || (doc.status !== 'ERRO' && doc.status !== 'PENDENTE')) return null;
+    if (!doc || doc.status !== 'ERRO') {
+      return null;
+    }
 
     db.addLog({
-      step: 'RETRY',
-      message: `Tentativa de reprocessamento para o documento ${docId} (Tentativa #${doc.retryCount + 1})`,
+      step: 'RETRY_INICIADO',
+      message: `Iniciando reprocessamento manual do documento ${docId} (tentativa ${(doc.retryCount || 0) + 1})...`,
       level: 'INFO',
       documentId: docId,
       groupId: doc.groupId,
+      groupName: doc.groupName,
     });
 
-    doc.retryCount += 1;
-    doc.status = 'PENDENTE';
-    doc.lastError = 'Tentativa de reprocessamento agendada. Aguardando reaquisição de dados do gateway.';
-    doc.errorMessage = doc.lastError;
-    db.updateDocument(docId, doc);
+    const updated = await db.updateDocument(docId, {
+      retryCount: (doc.retryCount || 0) + 1,
+      lastError: null,
+      status: 'RECEBIDO',
+    });
 
-    return doc;
+    return updated || null;
   }
 }
 

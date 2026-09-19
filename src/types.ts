@@ -6,33 +6,55 @@ export type DocumentStatus =
   | 'PENDENTE'
   | 'DUPLICADO';
 
+export type IdentificationStatus =
+  | 'PENDENTE'
+  | 'IDENTIFICADO'
+  | 'REVISAO_MANUAL'
+  | 'NAO_IDENTIFICADO';
+
+export type IdentificationMethod =
+  | 'REGRAS_METADADOS'
+  | 'PADRAO_NOME_ARQUIVO'
+  | 'MANUAL'
+  | 'NAO_APLICADO';
+
 export interface DocumentRecord {
   id: string; // e.g. DOC-000001
   source: 'WHATSAPP_EVOLUTION_API' | 'WHATSAPP';
-  whatsappMessageId?: string | null;
-  mediaId?: string | null;
   groupId: string;
   groupName: string;
   senderId: string;
   senderName: string;
+  whatsappMessageId?: string | null;
+  whatsappMediaId?: string | null;
   originalFileName: string;
-  internalFileName: string;
-  storedFileName?: string; // backwards compatibility alias
+  storedFileName: string;
   mimeType: string;
   extension: string;
   sizeBytes: number;
   sha256: string;
   receivedAt: string; // ISO String
   capturedAt: string | null; // ISO String
+  storagePath: string; // documents/YYYY/MM/<groupId>/DOC-XXXXXX/original.ext
   status: DocumentStatus;
-  storagePath: string;
-  retryCount: number;
-  lastError?: string | null;
-  errorMessage?: string | null; // backwards compatibility alias
-  duplicateDetected: boolean;
   duplicateOf?: string | null; // ID of first document with same hash
-  createdAt: string;
+  duplicateDetected?: boolean;
+  
+  // Classificação Documental inicial (sem OCR ou IA)
+  documentType: string; // e.g. 'ORDEM_SERVICO', 'RELATORIO', 'FOTO_CAMPO', 'OUTROS', 'NAO_CLASSIFICADO'
+  documentNumber: string | null; // e.g. 'OS-2024-912' ou null
+  identificationStatus: IdentificationStatus;
+  identificationMethod: IdentificationMethod;
+  identificationConfidence: number; // 0.0 a 1.0 (ex: 0.0 padrão, 1.0 se manual)
+  
+  createdAt: string; // ISO String
+  
+  // Compatibilidade e metadados auxiliares
+  internalFileName?: string;
+  retryCount?: number;
+  lastError?: string | null;
   pageCount?: number;
+  syncedToFirebase?: boolean;
 }
 
 export interface WhitelistGroup {
@@ -61,6 +83,54 @@ export interface CaptureLogEntry {
   details?: Record<string, unknown>;
 }
 
+export interface ExportPackageRecord {
+  id: string; // EXP-YYYY-MM-XXXX
+  year: number;
+  month: number;
+  periodFormatted: string; // YYYY/MM
+  totalDocuments: number;
+  totalSizeBytes: number;
+  zipStoragePath: string;
+  zipFileName: string;
+  zipSizeBytes: number;
+  checksumSha256: string;
+  generatedAt: string;
+  status: 'CONCLUIDO' | 'PROCESSANDO' | 'ERRO';
+  validation: {
+    documentsValidated: number;
+    hashesMatched: number;
+    allMatch: boolean;
+    validatedAt: string;
+  };
+  summary: {
+    typesCount: Record<string, number>;
+    groupsCount: Record<string, number>;
+  };
+}
+
+export interface FirebaseConnectionStatus {
+  storageMode: 'LOCAL' | 'FIREBASE' | 'local' | 'firebase';
+  firebaseStatus?: 'DESATIVADO' | 'OPERACIONAL' | 'INDISPONIVEL' | 'ERRO_PERMISSAO';
+  storageLocal?: 'ATIVO' | 'STANDBY' | 'FALHA';
+  initialized: boolean;
+  projectId: string | null;
+  storageBucket: string | null;
+  firestoreConnected: boolean;
+  storageConnected: boolean;
+  authMode: 'SERVICE_ACCOUNT' | 'APPLET_CONFIG' | 'EMULATOR_LOCAL' | 'OFFLINE';
+  lastError?: string | null;
+  lastSyncError?: string | null;
+  firestoreStatus?: 'OPERACIONAL' | 'INDISPONIVEL' | 'DESATIVADO' | 'DESATIVADO_LOCAL' | 'ERRO_PERMISSAO';
+  storageStatus?: 'OPERACIONAL' | 'INDISPONIVEL' | 'DESATIVADO' | 'DESATIVADO_LOCAL' | 'BUCKET_INEXISTENTE';
+  localFallbackStatus?: 'ATIVO' | 'STANDBY' | 'FALHA';
+  collections: {
+    documentsCount: number;
+    groupsCount: number;
+    logsCount: number;
+    exportsCount: number;
+  };
+}
+
 export interface AgentStatusInfo {
   whatsappConnected: boolean;
   connectionMethod: 'GATEWAY_WEB' | 'CLOUD_API_MOCK' | 'WEBHOOK';
@@ -74,6 +144,7 @@ export interface AgentStatusInfo {
   uptimeSeconds: number;
   startedAt: string;
   baileys?: BaileysStatusInfo;
+  firebase?: FirebaseConnectionStatus;
 }
 
 export interface DetectedGroup {
@@ -101,8 +172,18 @@ export interface DiagnosticInfo {
   serverStatus: 'ONLINE' | 'DEGRADED' | 'OFFLINE';
   serverUptimeSeconds: number;
   nodeVersion: string;
+  storageMode: 'LOCAL' | 'FIREBASE' | 'local' | 'firebase';
+  firebaseStatus: 'DESATIVADO' | 'OPERACIONAL' | 'INDISPONIVEL' | 'ERRO_PERMISSAO';
+  storageLocalStatus: 'ATIVO' | 'STANDBY' | 'FALHA';
+  statusFirestore: 'OPERACIONAL' | 'INDISPONIVEL' | 'DESATIVADO' | 'DESATIVADO_LOCAL' | 'ERRO_PERMISSAO';
+  statusStorage: 'OPERACIONAL' | 'INDISPONIVEL' | 'DESATIVADO' | 'DESATIVADO_LOCAL' | 'BUCKET_INEXISTENTE';
+  statusLocalFallback: 'ATIVO' | 'STANDBY' | 'FALHA';
+  lastSyncError: string | null;
+  localStoragePath: string;
+  localDatabasePath: string;
+  localBaileysPath: string;
   evolutionApiConfigured: boolean;
-  evolutionApiUrl: string | null; // URL only, NO keys
+  evolutionApiUrl: string | null;
   evolutionInstanceName: string | null;
   evolutionApiReachable: boolean;
   webhookEndpoint: string;

@@ -1,0 +1,74 @@
+{
+  "entities": {
+    "DocumentRecord": {
+      "collection": "documents",
+      "fields": {
+        "id": { "type": "string", "description": "Identificador único do documento (ex: DOC-YYYYMM-XXXXXX)" },
+        "source": { "type": "string", "description": "Canal de origem (sempre WHATSAPP)" },
+        "groupId": { "type": "string", "description": "JID do grupo de origem" },
+        "groupName": { "type": "string", "description": "Nome do grupo" },
+        "senderId": { "type": "string", "description": "JID ou número do remetente" },
+        "senderName": { "type": "string", "description": "Nome de exibição do remetente" },
+        "whatsappMessageId": { "type": "string", "description": "ID da mensagem original no WhatsApp" },
+        "whatsappMediaId": { "type": "string", "description": "ID da mídia WhatsApp se disponível" },
+        "originalFileName": { "type": "string", "description": "Nome original do arquivo preservado" },
+        "storedFileName": { "type": "string", "description": "Nome do arquivo no storage" },
+        "mimeType": { "type": "string", "description": "Tipo MIME exato do arquivo" },
+        "extension": { "type": "string", "description": "Extensão do arquivo sem ponto" },
+        "sizeBytes": { "type": "number", "description": "Tamanho exato em bytes" },
+        "sha256": { "type": "string", "description": "Hash criptográfico SHA-256 gerado antes do registro" },
+        "receivedAt": { "type": "string", "description": "Data e hora de recebimento ISO 8601" },
+        "capturedAt": { "type": "string", "description": "Data e hora de captura pelo agente ISO 8601" },
+        "storagePath": { "type": "string", "description": "Caminho no Cloud Storage documents/YYYY/MM/<groupId>/<docId>/original.ext" },
+        "status": { "type": "string", "description": "Status de custódia (CAPTURADO, DUPLICADO, ERRO)" },
+        "duplicateOf": { "type": "string", "description": "ID do documento original em caso de duplicidade" },
+        "documentType": { "type": "string", "description": "Tipo documental identificado deterministicamente sem OCR" },
+        "documentNumber": { "type": "string", "description": "Número do documento se extraído da nomenclatura" },
+        "identificationStatus": { "type": "string", "description": "Status da identificação (IDENTIFICADO, NAO_IDENTIFICADO)" },
+        "identificationMethod": { "type": "string", "description": "Método de identificação (METADADOS_NOME_ARQUIVO)" },
+        "identificationConfidence": { "type": "string", "description": "Grau de confiança da identificação" },
+        "createdAt": { "type": "string", "description": "Timestamp de criação no banco" }
+      }
+    },
+    "WhitelistGroup": {
+      "collection": "groups",
+      "fields": {
+        "id": { "type": "string", "description": "JID do grupo WhatsApp" },
+        "name": { "type": "string", "description": "Nome ou assunto do grupo" },
+        "active": { "type": "boolean", "description": "Se o monitoramento está ativo" },
+        "authorizedAt": { "type": "string", "description": "Data de autorização ISO 8601" },
+        "description": { "type": "string", "description": "Descrição ou observação da obra/projeto" },
+        "capturedCount": { "type": "number", "description": "Contagem de arquivos capturados" }
+      }
+    },
+    "CaptureLog": {
+      "collection": "logs",
+      "fields": {
+        "id": { "type": "string", "description": "Identificador do log" },
+        "timestamp": { "type": "string", "description": "Timestamp ISO 8601" },
+        "level": { "type": "string", "description": "Nível de severidade (INFO, WARN, ERROR)" },
+        "event": { "type": "string", "description": "Código do evento de auditoria" },
+        "groupId": { "type": "string", "description": "Grupo relacionado" },
+        "groupName": { "type": "string", "description": "Nome do grupo" },
+        "details": { "type": "string", "description": "Descrição detalhada" },
+        "documentId": { "type": "string", "description": "ID do documento relacionado" },
+        "sha256": { "type": "string", "description": "Hash SHA-256 se aplicável" }
+      }
+    },
+    "ExportPackage": {
+      "collection": "exports",
+      "fields": {
+        "id": { "type": "string", "description": "ID do pacote de exportação" },
+        "year": { "type": "number", "description": "Ano de referência" },
+        "month": { "type": "number", "description": "Mês de referência" },
+        "packageFileName": { "type": "string", "description": "Nome do arquivo ZIP gerado" },
+        "storagePath": { "type": "string", "description": "Caminho no Cloud Storage" },
+        "documentCount": { "type": "number", "description": "Quantidade de documentos incluídos" },
+        "zipSizeBytes": { "type": "number", "description": "Tamanho em bytes do ZIP" },
+        "checksumSha256": { "type": "string", "description": "Hash SHA-256 do pacote ZIP" },
+        "generatedAt": { "type": "string", "description": "Data de geração ISO 8601" },
+        "status": { "type": "string", "description": "Status do pacote (CONCLUIDO, PROCESSANDO, ERRO)" }
+      }
+    }
+  }
+}

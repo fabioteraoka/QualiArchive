@@ -27,11 +27,20 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
+  const [typeFilter, setTypeFilter] = useState<string>('ALL');
 
   const uniqueGroups = useMemo(() => {
     const set = new Set<string>();
     documents.forEach((d) => {
       if (d.groupName) set.add(d.groupName);
+    });
+    return Array.from(set);
+  }, [documents]);
+
+  const uniqueTypes = useMemo(() => {
+    const set = new Set<string>();
+    documents.forEach((d) => {
+      if (d.documentType) set.add(d.documentType);
     });
     return Array.from(set);
   }, [documents]);
@@ -43,14 +52,16 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
         doc.originalFileName.toLowerCase().includes(searchTerm.toLowerCase()) ||
         doc.senderName.toLowerCase().includes(searchTerm.toLowerCase()) ||
         doc.groupName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (doc.documentNumber && doc.documentNumber.toLowerCase().includes(searchTerm.toLowerCase())) ||
         doc.sha256.toLowerCase().includes(searchTerm.toLowerCase());
 
       const matchesStatus = statusFilter === 'ALL' || doc.status === statusFilter;
       const matchesGroup = groupFilter === 'ALL' || doc.groupName === groupFilter;
+      const matchesType = typeFilter === 'ALL' || doc.documentType === typeFilter;
 
-      return matchesSearch && matchesStatus && matchesGroup;
+      return matchesSearch && matchesStatus && matchesGroup && matchesType;
     });
-  }, [documents, searchTerm, statusFilter, groupFilter]);
+  }, [documents, searchTerm, statusFilter, groupFilter, typeFilter]);
 
   const formatFileSize = (bytes: number): string => {
     if (bytes === 0) return '0 B';
@@ -176,6 +187,21 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
               </option>
             ))}
           </select>
+
+          {/* Filter Document Type */}
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            aria-label="Filtrar por Tipo Documental"
+            className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          >
+            <option value="ALL">Todos os Tipos Documentais</option>
+            {uniqueTypes.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -253,7 +279,7 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
                     <div className="text-[10px] text-slate-400 truncate max-w-[140px]">{doc.senderId}</div>
                   </td>
 
-                  {/* File Name */}
+                  {/* File Name & Document Classification */}
                   <td className="px-4 py-3.5">
                     <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 max-w-[260px] truncate" title={doc.originalFileName}>
                       <span className="truncate">{doc.originalFileName}</span>
@@ -263,8 +289,15 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] font-mono text-slate-400 mt-0.5 truncate max-w-[200px]" title={doc.sha256}>
-                      SHA: {doc.sha256 ? `${doc.sha256.substring(0, 16)}...` : 'N/A'}
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <span className="text-[10px] font-mono text-slate-400 truncate max-w-[160px]" title={doc.sha256}>
+                        SHA: {doc.sha256 ? `${doc.sha256.substring(0, 12)}...` : 'N/A'}
+                      </span>
+                      {doc.documentType && (
+                        <span className="text-[9px] px-1 py-0.2 rounded bg-slate-100 font-semibold text-slate-600 uppercase border border-slate-200">
+                          {doc.documentType} {doc.documentNumber ? `(#${doc.documentNumber})` : ''}
+                        </span>
+                      )}
                     </div>
                   </td>
 

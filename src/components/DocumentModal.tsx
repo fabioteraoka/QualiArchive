@@ -13,6 +13,9 @@ import {
   HardDrive,
   User,
   Hash,
+  Tag,
+  Cloud,
+  CheckCircle2,
 } from 'lucide-react';
 import { DocumentRecord } from '../types';
 
@@ -171,6 +174,40 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                 Path: /{document.storagePath}
               </p>
             </div>
+
+            {/* Document Type & Identification Status */}
+            <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3">
+              <span className="text-slate-500 font-medium flex items-center gap-1.5 mb-1">
+                <Tag className="w-3.5 h-3.5 text-slate-400" />
+                Classificação & Tipo Documental
+              </span>
+              <p className="font-bold text-slate-900">
+                {document.documentType} {document.documentNumber ? `(#${document.documentNumber})` : ''}
+              </p>
+              <div className="flex items-center gap-2 mt-1">
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold border border-emerald-200">
+                  {document.identificationStatus}
+                </span>
+                <span className="text-[10px] text-slate-500">
+                  Método: {document.identificationMethod}
+                </span>
+              </div>
+            </div>
+
+            {/* Cloud Storage & Firestore Sync */}
+            <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3">
+              <span className="text-slate-500 font-medium flex items-center gap-1.5 mb-1">
+                <Cloud className="w-3.5 h-3.5 text-slate-400" />
+                Sincronização Cloud Storage & Firestore
+              </span>
+              <div className="flex items-center gap-1.5 text-emerald-700 font-bold text-xs mt-0.5">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Metadados no Cloud Firestore</span>
+              </div>
+              <p className="text-[10px] text-slate-500 mt-1">
+                Arquivo físico original mantido separado no Cloud Storage (nunca no Firestore).
+              </p>
+            </div>
           </div>
 
           {/* SHA-256 Box */}
@@ -203,7 +240,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               <div className="text-center py-8 text-rose-600">
                 <AlertTriangle className="w-8 h-8 mx-auto mb-2 opacity-80" />
                 <p className="font-medium text-xs">Arquivo em estado de erro durante a captura.</p>
-                <p className="text-[11px] text-slate-500 mt-1">{document.errorMessage}</p>
+                <p className="text-[11px] text-slate-500 mt-1">{document.lastError || 'Falha no processamento do anexo.'}</p>
               </div>
             ) : isImage ? (
               <div className="flex flex-col items-center justify-center bg-white border border-slate-200 rounded-lg p-3 overflow-hidden">

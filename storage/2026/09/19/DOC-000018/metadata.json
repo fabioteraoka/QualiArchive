@@ -1,0 +1,23 @@
+{
+  "source": "WHATSAPP",
+  "whatsappMessageId": null,
+  "whatsappMediaId": null,
+  "groupId": "grp_01",
+  "groupName": "IMPACTO - TESTE",
+  "senderId": "5511998881111@s.whatsapp.net",
+  "senderName": "Carlos Engenharia",
+  "mimeType": "application/pdf",
+  "pageCount": 1,
+  "documentType": "ORDEM_SERVICO",
+  "documentNumber": "Manutencao_01",
+  "identificationStatus": "IDENTIFICADO",
+  "id": "DOC-000018",
+  "originalFileName": "OS_Manutencao_01.pdf",
+  "storedFileName": "original.pdf",
+  "extension": "pdf",
+  "sizeBytes": 475,
+  "sha256": "02a50becb07c271dea7ef6e8acefe12433040170f87687fba5c39c8225fe34e7",
+  "storagePath": "documents/2026/09/grp_01/DOC-000018/original.pdf",
+  "localFolder": "2026/09/19/DOC-000018",
+  "persistedAt": "2026-09-19T11:59:48.276Z"
+}

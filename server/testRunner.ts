@@ -244,6 +244,12 @@ export class TestRunnerService {
     const test: MandatoryTestCase = { ...def, status: 'RUNNING' };
     const now = new Date().toISOString();
 
+    // Ensure authorized test group exists and is active for testing
+    const testGrp = db.getGroupByIdOrName('grp_01');
+    if (testGrp && testGrp.status !== 'ATIVO') {
+      await db.updateGroup('grp_01', { status: 'ATIVO' });
+    }
+
     try {
       switch (testId) {
         case 1: {

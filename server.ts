@@ -1,5 +1,6 @@
 import express, { Request, Response } from 'express';
 import path from 'path';
+import fs from 'fs';
 import multer from 'multer';
 import dotenv from 'dotenv';
 import { db } from './server/db';
@@ -7,6 +8,9 @@ import { storage } from './server/storage';
 import { agent } from './server/agent';
 import { testRunner } from './server/testRunner';
 import { baileysConnector } from './server/baileysConnector';
+import { apiV1Router } from './server/apiV1';
+import { exportService } from './server/exportService';
+import { firebaseService } from './server/firebase';
 
 dotenv.config();
 
@@ -84,9 +88,9 @@ async function startServer() {
   app.post('/api/groups/:id/toggle', handleToggleGroup);
 
   // DELETE /groups/:id & /api/groups/:id (Real exclusion from whitelist - Parte 2)
-  const handleDeleteGroup = (req: Request, res: Response) => {
+  const handleDeleteGroup = async (req: Request, res: Response) => {
     const idOrJid = req.params.id;
-    const result = db.deleteGroup(idOrJid);
+    const result = await db.deleteGroup(idOrJid);
     if (!result.deleted) {
       res.status(404).json({ error: 'Grupo não encontrado na lista autorizada.' });
       return;
@@ -194,7 +198,7 @@ async function startServer() {
   app.get('/api/documents/:id', handleGetDocById);
 
   // 5. GET /documents/:id/file & /api/documents/:id/file (Download/Stream original file intact)
-  const handleGetDocFile = (req: Request, res: Response) => {
+  const handleGetDocFile = async (req: Request, res: Response) => {
     const doc = db.getDocumentById(req.params.id);
     if (!doc) {
       res.status(404).json({ error: 'Documento não encontrado.' });
@@ -206,9 +210,10 @@ async function startServer() {
       return;
     }
 
-    const fileData = storage.getStoredFile(
+    const fileData = await storage.getStoredFile(
       doc.storagePath,
-      doc.storedFileName || doc.internalFileName || 'original.bin'
+      doc.storedFileName || doc.internalFileName || 'original.bin',
+      doc.id
     );
     if (!fileData) {
       res.status(404).json({ error: 'Arquivo físico não localizado no storage.' });
@@ -234,6 +239,36 @@ async function startServer() {
   };
   app.get('/logs', handleGetLogs);
   app.get('/api/logs', handleGetLogs);
+
+  // ==========================================
+  // VERSIONED REST API v1 (Enterprise Integration)
+  // GET /api/v1/documents
+  // GET /api/v1/documents/:id
+  // GET /api/v1/documents/:id/download
+  // GET /api/v1/groups
+  // GET /api/v1/logs
+  // GET /api/v1/exports
+  // POST /api/v1/exports
+  // ==========================================
+  app.use('/api/v1', apiV1Router);
+
+  // Download export package zip
+  app.get('/api/exports/:id/download', (req: Request, res: Response) => {
+    const exp = db.getExportById(req.params.id);
+    if (!exp) {
+      res.status(404).json({ error: 'Pacote de exportação não encontrado.' });
+      return;
+    }
+    const exportsDir = path.join(process.cwd(), 'data', 'exports');
+    const files = fs.readdirSync(exportsDir);
+    const targetFile = files.find(f => f.startsWith(exp.id));
+    if (!targetFile) {
+      res.status(404).json({ error: 'Arquivo ZIP não encontrado no disco local.' });
+      return;
+    }
+    const fullPath = path.join(exportsDir, targetFile);
+    res.download(fullPath, exp.zipFileName);
+  });
 
   // ==========================================
   // EXTENDED OPERATIONAL API ROUTES FOR POC
@@ -422,10 +457,23 @@ async function startServer() {
     );
     const lastErrorLog = logs.find((l) => l.level === 'ERROR' || l.step === 'ERRO');
 
+    const fbStatus = firebaseService.getStatus();
+    const isLocalMode = firebaseService.getStorageMode() === 'local';
+
     res.json({
       serverStatus: 'ONLINE',
       serverUptimeSeconds: status.uptimeSeconds,
       nodeVersion: process.version,
+      storageMode: isLocalMode ? 'LOCAL' : 'FIREBASE',
+      firebaseStatus: isLocalMode ? 'DESATIVADO' : (fbStatus.initialized ? 'OPERACIONAL' : 'INDISPONIVEL'),
+      storageLocalStatus: 'ATIVO',
+      statusFirestore: isLocalMode ? 'DESATIVADO' : (fbStatus.firestoreStatus || 'INDISPONIVEL'),
+      statusStorage: isLocalMode ? 'DESATIVADO' : (fbStatus.storageStatus || 'INDISPONIVEL'),
+      statusLocalFallback: 'ATIVO',
+      lastSyncError: isLocalMode ? null : firebaseService.getLastSyncError(),
+      localStoragePath: storage.getBaseDir(),
+      localDatabasePath: db.getDbFilePath(),
+      localBaileysPath: baileysConnector.getAuthDir(),
       evolutionApiConfigured: Boolean(evoUrl && hasKey),
       evolutionApiUrl: evoUrl,
       evolutionInstanceName: instance,

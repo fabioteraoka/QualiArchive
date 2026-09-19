@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldCheck, Radio, Server, FileText, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Radio, Server, HardDrive, FileText, CheckCircle2 } from 'lucide-react';
 import { AgentStatusInfo } from '../types';
 
 interface NavbarProps {
@@ -61,6 +61,14 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="font-bold text-blue-400">ATIVO</span>
             </div>
 
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-800 border border-slate-700">
+              <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-slate-300 font-medium">Storage:</span>
+              <span className="font-mono font-bold text-emerald-400 uppercase">
+                {status?.firebase?.storageMode || 'LOCAL'}
+              </span>
+            </div>
+
             <button
               onClick={onRestartAgent}
               disabled={restarting}
@@ -89,9 +97,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             { id: 'overview', label: 'Painel de Captura' },
             { id: 'baileys', label: 'WhatsApp Real (Baileys Local)', badge: status?.baileys?.status === 'CONECTADO' ? 'CONECTADO' : (status?.baileys?.status === 'AGUARDANDO_SCAN' ? 'QR' : undefined) },
             { id: 'documents', label: 'Arquivos Capturados', badge: status?.totalCaptured },
+            { id: 'exports', label: 'Exportações Mensais (ZIP)', badge: status?.firebase?.collections?.exportsCount },
             { id: 'groups', label: 'Grupos Autorizados', badge: status?.monitoredGroupsCount },
             { id: 'logs', label: 'Log de Captura' },
-            { id: 'diagnostic', label: 'Diagnóstico' },
+            { id: 'diagnostic', label: 'Diagnóstico & Firebase' },
             { id: 'testLab', label: 'Laboratório de Testes (1 a 12)' },
             { id: 'techAnalysis', label: 'Análise Técnica WhatsApp' },
           ].map((tab) => {
