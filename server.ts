@@ -2,7 +2,6 @@ import express, { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 import multer from 'multer';
-import dotenv from 'dotenv';
 import { db } from './server/db';
 import { storage } from './server/storage';
 import { agent } from './server/agent';
@@ -11,8 +10,6 @@ import { baileysConnector } from './server/baileysConnector';
 import { apiV1Router } from './server/apiV1';
 import { exportService } from './server/exportService';
 import { firebaseService } from './server/firebase';
-
-dotenv.config();
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const upload = multer({
@@ -726,7 +723,9 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
+    const storageMode = firebaseService.getStorageMode().toUpperCase();
     console.log(`[QualiArchive POC] Server running on http://0.0.0.0:${PORT}`);
+    console.log(`[QualiArchive POC] STORAGE_MODE=${storageMode} Firebase=${storageMode === 'LOCAL' ? 'DESATIVADO' : 'ATIVO'} Storage local=ATIVO`);
   });
 }
 
