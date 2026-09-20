@@ -1,4 +1,11 @@
-import { DocumentRecord } from '../../src/types';
+import {
+  DocumentRecord,
+  WhitelistGroup,
+  CaptureLogEntry,
+  AgentStatusInfo,
+  DetectedGroup,
+  ExportPackageRecord,
+} from '../../src/types';
 
 export interface StorageSaveResult {
   storagePath: string;
@@ -15,6 +22,7 @@ export interface StorageAdapter {
   getBaseDir(): string;
   computeSha256(buffer: Buffer): string;
   countPdfPages(buffer: Buffer): number | undefined;
+  getStoragePath(date: Date, groupId: string, docId: string, extension: string): string;
   saveFile(
     fileBuffer: Buffer,
     originalFileName: string,
@@ -27,6 +35,11 @@ export interface StorageAdapter {
     fileBuffer: Buffer,
     documentMetadata: Partial<DocumentRecord>
   ): Promise<StorageSaveResult>;
+  saveExportFile?(
+    zipStoragePath: string,
+    zipBuffer: Buffer,
+    metadata?: Record<string, any>
+  ): Promise<void>;
   getStoredFile(
     storagePath: string,
     storedFileName: string,
@@ -35,4 +48,49 @@ export interface StorageAdapter {
   deletePhysicalFile(
     storagePath: string
   ): Promise<{ success: boolean; cloudDeleted: boolean; localDeleted: boolean }>;
+}
+
+export interface DatabaseAdapter {
+  readonly mode: 'local' | 'firebase';
+  getNextDocumentId(): string;
+  getAllDocuments(): DocumentRecord[];
+  getDocumentById(id: string): DocumentRecord | undefined;
+  findDocumentByHash(hash: string): DocumentRecord | undefined;
+  queryDocuments(filters: {
+    groupId?: string;
+    month?: string;
+    date?: string;
+    sha256?: string;
+    documentType?: string;
+    documentNumber?: string;
+    status?: string;
+  }): DocumentRecord[];
+  insertDocument(doc: DocumentRecord): Promise<void>;
+  updateDocument(id: string, updates: Partial<DocumentRecord>): Promise<DocumentRecord | undefined>;
+  deleteDocument(id: string): Promise<boolean>;
+  deleteDocumentMetadata(id: string): Promise<{ deleted: boolean; document?: DocumentRecord }>;
+  getGroups(): WhitelistGroup[];
+  getGroupByIdOrName(idOrName: string): WhitelistGroup | undefined;
+  isGroupAuthorized(groupIdOrName: string): { authorized: boolean; group?: WhitelistGroup; reason?: string };
+  addGroup(name: string, description?: string, jid?: string): Promise<WhitelistGroup> | WhitelistGroup;
+  toggleGroup(idOrJid: string): Promise<WhitelistGroup | undefined>;
+  toggleGroupStatus(idOrJid: string): WhitelistGroup | undefined;
+  deleteGroup(idOrJid: string): Promise<{ deleted: boolean; group?: WhitelistGroup }>;
+  updateGroup(
+    idOrJid: string,
+    updates: { name?: string; description?: string; status?: 'ATIVO' | 'INATIVO' }
+  ): Promise<WhitelistGroup | undefined>;
+  updateGroupNameByJid(jid: string, name: string): void;
+  recordDetectedGroup(jid: string, name: string, senderName?: string): void;
+  getDetectedGroups(): DetectedGroup[];
+  authorizeDetectedGroup(jid: string, customName?: string): Promise<WhitelistGroup>;
+  getExports(): ExportPackageRecord[];
+  getExportById(id: string): ExportPackageRecord | undefined;
+  insertExport(exp: ExportPackageRecord): Promise<void>;
+  getLogs(limit?: number): CaptureLogEntry[];
+  addLog(entry: Omit<CaptureLogEntry, 'id' | 'timestamp' | 'timeFormatted'>): CaptureLogEntry;
+  getAgentStatus(): AgentStatusInfo;
+  restartAgent(): { previousStartedAt: string; newStartedAt: string };
+  getDbFilePath(): string;
+  clearTestArtifacts?(): void;
 }

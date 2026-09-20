@@ -176,4 +176,12 @@ export class LocalStorageAdapter implements StorageAdapter {
 
     return { success: localDeleted, cloudDeleted: false, localDeleted };
   }
+
+  public async saveExportFile(
+    _zipStoragePath: string,
+    _zipBuffer: Buffer,
+    _metadata?: Record<string, any>
+  ): Promise<void> {
+    // No modo local, o ZIP gerado já se encontra no diretório local de exports.
+  }
 }

@@ -1,0 +1,21 @@
+{
+  "source": "WHATSAPP",
+  "whatsappMessageId": null,
+  "whatsappMediaId": null,
+  "groupId": "grp_01",
+  "groupName": "IMPACTO - TESTE",
+  "senderId": "5511999990000@s.whatsapp.net",
+  "senderName": "Colaborador WhatsApp",
+  "mimeType": "application/pdf",
+  "documentType": "DOCUMENTO_GERAL",
+  "documentNumber": null,
+  "identificationStatus": "PENDENTE",
+  "id": "DOC-000021",
+  "originalFileName": "documento_integridade.pdf",
+  "storedFileName": "original.pdf",
+  "sha256": "ab83c6d832aba843e2c96e93278f216d75eef4af5e10b2f6fb810b17b9fb944f",
+  "sizeBytes": 66,
+  "extension": "pdf",
+  "storagePath": "documents/2026/09/grp_01/DOC-000021/original.pdf",
+  "persistedAt": "2026-09-20T11:42:32.781Z"
+}

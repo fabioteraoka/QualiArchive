@@ -10,6 +10,7 @@ import {
   FirebaseConnectionStatus,
 } from '../../src/types';
 import { resolveConfigPath } from '../pathUtils';
+import { DatabaseAdapter } from './interfaces';
 
 const DB_FILE = resolveConfigPath(process.env.DATABASE_PATH, 'data/qualiarchive_db.json');
 const DATA_DIR = path.dirname(DB_FILE);
@@ -57,7 +58,7 @@ export const INITIAL_GROUPS: WhitelistGroup[] = [
   },
 ];
 
-export class LocalDatabaseAdapter {
+export class LocalDatabaseAdapter implements DatabaseAdapter {
   public readonly mode: 'local' | 'firebase' = 'local';
   protected data: DatabaseSchema;
   private saveTimeout: NodeJS.Timeout | null = null;
@@ -107,14 +108,30 @@ export class LocalDatabaseAdapter {
     return defaultData;
   }
 
+  /**
+   * Persistência atômica no disco:
+   * Grava primeiro em um arquivo temporário único e executa renameSync atômico.
+   * Evita arquivos truncados ou corrupção de JSON em caso de encerramento do processo.
+   */
   public persistSync(data: DatabaseSchema) {
+    let tempFile: string | null = null;
     try {
       if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
       }
-      fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), 'utf-8');
+      const randomSuffix = Math.random().toString(36).substring(2, 8);
+      tempFile = `${DB_FILE}.tmp.${Date.now()}_${randomSuffix}`;
+      fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf-8');
+      fs.renameSync(tempFile, DB_FILE);
     } catch (err) {
-      console.error('Failed to write database file:', err);
+      if (tempFile && fs.existsSync(tempFile)) {
+        try {
+          fs.unlinkSync(tempFile);
+        } catch {
+          // ignore cleanup error
+        }
+      }
+      console.error('Failed to write database file atomically:', err);
     }
   }
 

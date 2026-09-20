@@ -232,22 +232,18 @@ estritamente independentes.
     const zipSizeBytes = zipBuffer.length;
     const zipStoragePath = `exports/${year}/${monthPadded}/${zipFileName}`;
 
-    // Upload ZIP to Cloud Storage for Firebase if available and configured
-    const storageMode = (process.env.STORAGE_MODE || 'local').trim().toLowerCase();
-    if (storageMode === 'firebase') {
-      try {
-        const { firebaseService } = await import('./firebase');
-        if (firebaseService.isAvailable()) {
-          await firebaseService.uploadToStorage(zipStoragePath, zipBuffer, 'application/zip', {
-            exportId,
-            year: String(year),
-            month: monthPadded,
-            sha256: zipSha256,
-          });
-        }
-      } catch (err) {
-        console.warn('[ExportService] Warning uploading export ZIP to Cloud Storage:', err);
+    // Upload ZIP via StorageAdapter se suportado pelo adapter configurado
+    try {
+      if (storage.saveExportFile) {
+        await storage.saveExportFile(zipStoragePath, zipBuffer, {
+          exportId,
+          year: String(year),
+          month: monthPadded,
+          sha256: zipSha256,
+        });
       }
+    } catch (err) {
+      console.warn('[ExportService] Warning uploading export ZIP via storage adapter:', err);
     }
 
     const exportRecord: ExportPackageRecord = {

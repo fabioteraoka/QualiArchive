@@ -25,6 +25,15 @@ export class FirebaseStorageAdapter implements StorageAdapter {
     return this.localDelegate.countPdfPages(buffer);
   }
 
+  public getStoragePath(
+    date: Date,
+    groupId: string,
+    docId: string,
+    extension: string
+  ): string {
+    return this.localDelegate.getStoragePath(date, groupId, docId, extension);
+  }
+
   public async saveOriginalFile(
     docId: string,
     originalFileName: string,
@@ -142,5 +151,24 @@ export class FirebaseStorageAdapter implements StorageAdapter {
       cloudDeleted,
       localDeleted: localRes.localDeleted,
     };
+  }
+
+  public async saveExportFile(
+    zipStoragePath: string,
+    zipBuffer: Buffer,
+    metadata?: Record<string, any>
+  ): Promise<void> {
+    if (firebaseService.isAvailable()) {
+      try {
+        await firebaseService.uploadToStorage(
+          zipStoragePath,
+          zipBuffer,
+          'application/zip',
+          metadata
+        );
+      } catch (err) {
+        console.warn('[FirebaseStorageAdapter] Erro ao enviar export ZIP ao Cloud Storage:', err);
+      }
+    }
   }
 }

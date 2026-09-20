@@ -5,10 +5,11 @@ import {
   ExportPackageRecord,
   AgentStatusInfo,
 } from '../../src/types';
+import { DatabaseAdapter } from './interfaces';
 import { LocalDatabaseAdapter } from './LocalDatabaseAdapter';
 import { firebaseService } from '../firebase';
 
-export class FirebaseDatabaseAdapter extends LocalDatabaseAdapter {
+export class FirebaseDatabaseAdapter extends LocalDatabaseAdapter implements DatabaseAdapter {
   public override readonly mode: 'local' | 'firebase' = 'firebase';
 
   constructor() {
@@ -127,6 +128,28 @@ export class FirebaseDatabaseAdapter extends LocalDatabaseAdapter {
       }
     }
     return group;
+  }
+
+  public override toggleGroupStatus(idOrJid: string): WhitelistGroup | undefined {
+    const group = super.toggleGroupStatus(idOrJid);
+    if (group) {
+      const firestore = firebaseService.getFirestore();
+      if (firestore) {
+        firestore.collection('groups').doc(group.id).set(group, { merge: true }).catch(() => {});
+      }
+    }
+    return group;
+  }
+
+  public override async deleteDocumentMetadata(id: string): Promise<{ deleted: boolean; document?: DocumentRecord }> {
+    const res = await super.deleteDocumentMetadata(id);
+    if (res.deleted) {
+      const firestore = firebaseService.getFirestore();
+      if (firestore) {
+        firestore.collection('documents').doc(id).delete().catch(() => {});
+      }
+    }
+    return res;
   }
 
   public override async authorizeDetectedGroup(jid: string, customName?: string): Promise<WhitelistGroup> {

@@ -10,7 +10,6 @@ import { testRunner } from './server/testRunner';
 import { baileysConnector } from './server/baileysConnector';
 import { apiV1Router } from './server/apiV1';
 import { exportService } from './server/exportService';
-import { firebaseService } from './server/firebase';
 
 dotenv.config();
 
@@ -457,20 +456,20 @@ async function startServer() {
     );
     const lastErrorLog = logs.find((l) => l.level === 'ERROR' || l.step === 'ERRO');
 
-    const fbStatus = firebaseService.getStatus();
-    const isLocalMode = firebaseService.getStorageMode() === 'local';
+    const fbStatus = status.firebase;
+    const isLocalMode = db.mode === 'local';
 
     res.json({
       serverStatus: 'ONLINE',
       serverUptimeSeconds: status.uptimeSeconds,
       nodeVersion: process.version,
       storageMode: isLocalMode ? 'LOCAL' : 'FIREBASE',
-      firebaseStatus: isLocalMode ? 'DESATIVADO' : (fbStatus.initialized ? 'OPERACIONAL' : 'INDISPONIVEL'),
+      firebaseStatus: isLocalMode ? 'DESATIVADO' : (fbStatus?.initialized ? 'OPERACIONAL' : 'INDISPONIVEL'),
       storageLocalStatus: 'ATIVO',
-      statusFirestore: isLocalMode ? 'DESATIVADO' : (fbStatus.firestoreStatus || 'INDISPONIVEL'),
-      statusStorage: isLocalMode ? 'DESATIVADO' : (fbStatus.storageStatus || 'INDISPONIVEL'),
+      statusFirestore: isLocalMode ? 'DESATIVADO' : (fbStatus?.firestoreStatus || 'INDISPONIVEL'),
+      statusStorage: isLocalMode ? 'DESATIVADO' : (fbStatus?.storageStatus || 'INDISPONIVEL'),
       statusLocalFallback: 'ATIVO',
-      lastSyncError: isLocalMode ? null : firebaseService.getLastSyncError(),
+      lastSyncError: isLocalMode ? null : (fbStatus?.lastSyncError || null),
       localStoragePath: storage.getBaseDir(),
       localDatabasePath: db.getDbFilePath(),
       localBaileysPath: baileysConnector.getAuthDir(),
