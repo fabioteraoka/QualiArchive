@@ -9,6 +9,7 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
+    "test": "tsx test-local-boot.ts",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

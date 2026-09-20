@@ -329,13 +329,13 @@ async function startServer() {
   });
 
   // POST /api/baileys/authorize-group (Authorizes detected group with 1 click)
-  app.post('/api/baileys/authorize-group', (req: Request, res: Response) => {
+  app.post('/api/baileys/authorize-group', async (req: Request, res: Response) => {
     const { jid, name } = req.body;
     if (!jid || typeof jid !== 'string') {
       res.status(400).json({ error: 'JID do grupo é obrigatório.' });
       return;
     }
-    const group = db.authorizeDetectedGroup(jid, name);
+    const group = await db.authorizeDetectedGroup(jid, name);
     res.json({
       success: true,
       message: `Grupo ${group.name} autorizado com sucesso.`,

@@ -251,16 +251,23 @@ class FirebaseService {
     const currentMode = this.getStorageMode();
     const isLocal = currentMode === 'local';
 
+    let fbProjectId: string | null = null;
+    let fbBucket: string | null = null;
+    if (!isLocal) {
+      fbProjectId = process.env.FIREBASE_PROJECT_ID || null;
+      fbBucket = process.env.FIREBASE_STORAGE_BUCKET || null;
+    }
+
     return {
       storageMode: isLocal ? 'LOCAL' : 'FIREBASE',
       firebaseStatus: isLocal ? 'DESATIVADO' : (this.initialized ? 'OPERACIONAL' : 'INDISPONIVEL'),
       storageLocal: 'ATIVO',
       initialized: !isLocal && this.initialized,
-      projectId: isLocal ? null : (process.env.FIREBASE_PROJECT_ID || null),
+      projectId: fbProjectId,
       authMode: isLocal ? 'OFFLINE' : this.authMode,
       firestoreConnected: !isLocal && !!this.db && this.firestoreStatus === 'OPERACIONAL',
       storageConnected: !isLocal && !!this.bucket && this.storageStatus === 'OPERACIONAL',
-      storageBucket: isLocal ? null : (process.env.FIREBASE_STORAGE_BUCKET || null),
+      storageBucket: fbBucket,
       firestoreStatus: isLocal ? 'DESATIVADO' : this.firestoreStatus,
       storageStatus: isLocal ? 'DESATIVADO' : this.storageStatus,
       localFallbackStatus: 'ATIVO',

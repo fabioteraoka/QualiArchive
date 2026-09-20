@@ -102,8 +102,12 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
               <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200 rounded">
                 Preservação Digital ISO / SGQ
               </span>
-              <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800 border border-blue-200 rounded">
-                Cloud Storage & Firestore
+              <span className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border ${
+                firebaseStatus?.storageMode === 'FIREBASE'
+                  ? 'bg-blue-100 text-blue-800 border-blue-200'
+                  : 'bg-slate-100 text-slate-800 border-slate-200'
+              }`}>
+                {firebaseStatus?.storageMode === 'FIREBASE' ? 'Cloud Storage & Firestore' : 'Armazenamento Autônomo Local'}
               </span>
             </div>
             <h2 className="text-lg font-bold text-slate-900">

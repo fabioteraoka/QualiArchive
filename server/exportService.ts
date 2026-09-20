@@ -5,7 +5,6 @@ const archiver = (archiverModule as any).default || archiverModule;
 import crypto from 'crypto';
 import { db } from './db';
 import { storage } from './storage';
-import { firebaseService } from './firebase';
 import { DocumentRecord, ExportPackageRecord } from '../src/types';
 
 export interface GenerateExportOptions {
@@ -233,16 +232,22 @@ estritamente independentes.
     const zipSizeBytes = zipBuffer.length;
     const zipStoragePath = `exports/${year}/${monthPadded}/${zipFileName}`;
 
-    // Upload ZIP to Cloud Storage for Firebase if available
-    try {
-      await firebaseService.uploadToStorage(zipStoragePath, zipBuffer, 'application/zip', {
-        exportId,
-        year: String(year),
-        month: monthPadded,
-        sha256: zipSha256,
-      });
-    } catch (err) {
-      console.warn('[ExportService] Warning uploading export ZIP to Cloud Storage:', err);
+    // Upload ZIP to Cloud Storage for Firebase if available and configured
+    const storageMode = (process.env.STORAGE_MODE || 'local').trim().toLowerCase();
+    if (storageMode === 'firebase') {
+      try {
+        const { firebaseService } = await import('./firebase');
+        if (firebaseService.isAvailable()) {
+          await firebaseService.uploadToStorage(zipStoragePath, zipBuffer, 'application/zip', {
+            exportId,
+            year: String(year),
+            month: monthPadded,
+            sha256: zipSha256,
+          });
+        }
+      } catch (err) {
+        console.warn('[ExportService] Warning uploading export ZIP to Cloud Storage:', err);
+      }
     }
 
     const exportRecord: ExportPackageRecord = {
