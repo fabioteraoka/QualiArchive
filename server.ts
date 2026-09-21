@@ -258,7 +258,11 @@ async function startServer() {
       res.status(404).json({ error: 'Pacote de exportação não encontrado.' });
       return;
     }
-    const exportsDir = path.join(process.cwd(), 'data', 'exports');
+    const exportsDir = exportService.getExportsDir();
+    if (!fs.existsSync(exportsDir)) {
+      res.status(404).json({ error: 'Diretório de exportações não encontrado.' });
+      return;
+    }
     const files = fs.readdirSync(exportsDir);
     const targetFile = files.find(f => f.startsWith(exp.id));
     if (!targetFile) {
@@ -473,6 +477,7 @@ async function startServer() {
       localStoragePath: storage.getBaseDir(),
       localDatabasePath: db.getDbFilePath(),
       localBaileysPath: baileysConnector.getAuthDir(),
+      localExportsPath: exportService.getExportsDir(),
       evolutionApiConfigured: Boolean(evoUrl && hasKey),
       evolutionApiUrl: evoUrl,
       evolutionInstanceName: instance,

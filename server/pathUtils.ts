@@ -13,7 +13,7 @@ export function resolveConfigPath(rawPath: string | undefined, defaultRelative: 
 
   // If running in a non-Windows environment and a Windows drive path is provided
   if (process.platform !== 'win32' && /^[a-zA-Z]:[\\/]/.test(cleaned)) {
-    const match = cleaned.match(/[\\/](data|storage)[\\/].*$/i);
+    const match = cleaned.match(/[\\/](data|storage|exports|baileys_auth)[\\/].*$/i);
     if (match) {
       return path.join(process.cwd(), match[0].replace(/^[\\/]/, ''));
     }

@@ -5,16 +5,19 @@ import crypto from 'crypto';
 import { db } from './db';
 import { storage } from './storage';
 import { DocumentRecord, ExportPackageRecord } from '../src/types';
+import { resolveConfigPath } from './pathUtils';
+
+const DEFAULT_EXPORTS_DIR = resolveConfigPath(process.env.EXPORTS_PATH, 'data/exports');
 
 function createZipArchive(options?: any) {
   if (typeof (archiverModule as any).default === 'function') {
     return (archiverModule as any).default('zip', options);
   }
-  if (typeof (archiverModule as any) === 'function') {
-    return (archiverModule as any)('zip', options);
-  }
   if ((archiverModule as any).ZipArchive) {
     return new (archiverModule as any).ZipArchive(options);
+  }
+  if (typeof (archiverModule as any) === 'function') {
+    return (archiverModule as any)('zip', options);
   }
   throw new Error('Não foi possível inicializar o gerador de arquivos ZIP (archiver).');
 }
@@ -59,7 +62,7 @@ export class ExportService {
       level: 'INFO',
     });
 
-    const exportsDir = path.join(process.cwd(), 'data', 'exports');
+    const exportsDir = this.getExportsDir();
     if (!fs.existsSync(exportsDir)) {
       fs.mkdirSync(exportsDir, { recursive: true });
     }
@@ -348,6 +351,10 @@ estritamente independentes.
       canSafelyDelete,
       warning,
     };
+  }
+
+  public getExportsDir(): string {
+    return DEFAULT_EXPORTS_DIR;
   }
 }
 

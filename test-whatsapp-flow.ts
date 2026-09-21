@@ -25,8 +25,10 @@ const TEST_PORT = String(3950 + Math.floor(Math.random() * 500));
 const TEST_DATA_DIR = path.join(process.cwd(), 'data', 'test_e2e_' + Date.now());
 const TEST_STORAGE_DIR = path.join(TEST_DATA_DIR, 'storage');
 const TEST_DB_PATH = path.join(TEST_DATA_DIR, 'qualiarchive_test_db.json');
+const TEST_EXPORTS_DIR = path.join(TEST_DATA_DIR, 'exports');
 
 fs.mkdirSync(TEST_STORAGE_DIR, { recursive: true });
+fs.mkdirSync(TEST_EXPORTS_DIR, { recursive: true });
 
 const TEST_API_KEY = 'test_qualiarchive_api_secret_key_2026';
 
@@ -37,6 +39,7 @@ const testEnv: Record<string, string | undefined> = {
   STORAGE_MODE: 'local',
   DATABASE_PATH: TEST_DB_PATH,
   STORAGE_PATH: TEST_STORAGE_DIR,
+  EXPORTS_PATH: TEST_EXPORTS_DIR,
   QUALIS_API_KEY: TEST_API_KEY,
 };
 delete testEnv.FIREBASE_PROJECT_ID;
@@ -498,7 +501,7 @@ async function runTestSuite() {
     console.log(`  Export ID gerado: ${exportRecord.id} | Tamanho ZIP: ${exportRecord.zipSizeBytes} bytes`);
 
     // Inspecionar o ZIP gerado
-    const zipPath = path.join(process.cwd(), 'data', 'exports', `${exportRecord.id}_${exportRecord.zipFileName}`);
+    const zipPath = path.join(TEST_EXPORTS_DIR, `${exportRecord.id}_${exportRecord.zipFileName}`);
     if (!fs.existsSync(zipPath)) {
       throw new Error(`Arquivo ZIP de exportação não encontrado no disco: ${zipPath}`);
     }
