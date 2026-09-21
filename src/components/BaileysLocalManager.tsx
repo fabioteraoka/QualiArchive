@@ -176,7 +176,13 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-sm transition-all cursor-pointer"
             >
               <QrCode className="w-4 h-4" />
-              <span>{isGeneratingQR ? 'Gerando QR Code...' : 'Conectar WhatsApp / Gerar QR'}</span>
+              <span>
+                {isGeneratingQR
+                  ? 'Iniciando Conexão...'
+                  : baileys?.hasSavedSession
+                  ? 'Reconectar WhatsApp (Sessão Salva)'
+                  : 'Conectar WhatsApp / Gerar QR'}
+              </span>
             </button>
           )}
 
@@ -211,7 +217,7 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                   </div>
                 )}
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-bold text-slate-500">Estado:</span>
                     <span
                       className={`text-xs font-extrabold uppercase px-2 py-0.5 rounded ${
@@ -224,6 +230,11 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                     >
                       {baileys?.status || 'DESCONECTADO'}
                     </span>
+                    {!isConnected && !isWaitingQR && baileys?.hasSavedSession && (
+                      <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                        Sessão Salva no Disco
+                      </span>
+                    )}
                   </div>
                   {baileys?.phoneNumber && (
                     <p className="text-xs text-slate-600 mt-1 font-mono">
@@ -244,7 +255,7 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                   disabled={actionLoading}
                   className="px-3 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md cursor-pointer"
                 >
-                  Iniciar
+                  {baileys?.hasSavedSession ? 'Reconectar' : 'Iniciar'}
                 </button>
               )}
             </div>

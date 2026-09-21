@@ -38,6 +38,18 @@ class BaileysConnector {
     return AUTH_DIR;
   }
 
+  public hasExistingAuth(): boolean {
+    try {
+      const credsPath = path.join(AUTH_DIR, 'creds.json');
+      if (!fs.existsSync(credsPath)) return false;
+      const content = fs.readFileSync(credsPath, 'utf8');
+      const data = JSON.parse(content);
+      return Boolean(data?.registered || data?.me?.id || data?.account);
+    } catch {
+      return false;
+    }
+  }
+
   public getStatus(): BaileysStatusInfo {
     return {
       status: this.status,
@@ -46,6 +58,7 @@ class BaileysConnector {
       connectedAt: this.connectedAt,
       lastDisconnectReason: this.lastDisconnectReason,
       detectedGroups: db.getDetectedGroups(),
+      hasSavedSession: this.hasExistingAuth(),
     };
   }
 

@@ -731,6 +731,14 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[QualiArchive POC] Server running on http://0.0.0.0:${PORT}`);
+
+    // Auto-reconexão Baileys no boot se existir sessão salva em BAILEYS_AUTH_PATH (Render / Local)
+    if (baileysConnector.hasExistingAuth()) {
+      console.log(`[Baileys] Sessão persistida encontrada em ${baileysConnector.getAuthDir()}. Restaurando conexão WhatsApp automaticamente...`);
+      baileysConnector.connect().catch((err) => {
+        console.warn('[Baileys] Falha na auto-reconexão WhatsApp no boot:', err?.message || err);
+      });
+    }
   });
 }
 

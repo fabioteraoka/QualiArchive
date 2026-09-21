@@ -166,6 +166,7 @@ export interface BaileysStatusInfo {
   connectedAt: string | null;
   lastDisconnectReason: string | null;
   detectedGroups: DetectedGroup[];
+  hasSavedSession?: boolean;
 }
 
 export interface DiagnosticInfo {
