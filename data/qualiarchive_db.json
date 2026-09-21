@@ -1,5 +1,5 @@
 {
-  "counter": 25,
+  "counter": 26,
   "documents": [
     {
       "documentType": "NAO_CLASSIFICADO",
@@ -705,6 +705,12 @@
       "syncedToFirebase": false
     },
     {
+      "documentType": "RELATORIO_CAMPO",
+      "documentNumber": "Tecnico_Obra_01",
+      "identificationStatus": "IDENTIFICADO",
+      "identificationMethod": "PADRAO_NOME_ARQUIVO",
+      "identificationConfidence": 0.8,
+      "createdAt": "2026-09-20T12:49:32.301Z",
       "id": "DOC-000025",
       "source": "WHATSAPP",
       "whatsappMessageId": null,
@@ -727,13 +733,38 @@
       "retryCount": 0,
       "duplicateDetected": true,
       "duplicateOf": "DOC-000022",
-      "documentType": "RELATORIO_CAMPO",
-      "documentNumber": "Tecnico_Obra_01",
-      "identificationStatus": "IDENTIFICADO",
-      "identificationMethod": "PADRAO_NOME_ARQUIVO",
-      "identificationConfidence": 0.8,
-      "createdAt": "2026-09-20T12:49:32.301Z",
       "pageCount": 2,
+      "syncedToFirebase": false
+    },
+    {
+      "id": "DOC-000026",
+      "source": "WHATSAPP",
+      "whatsappMessageId": null,
+      "whatsappMediaId": null,
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511999990000@s.whatsapp.net",
+      "senderName": "Colaborador WhatsApp",
+      "originalFileName": "documento_integridade.pdf",
+      "storedFileName": "original.pdf",
+      "internalFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 66,
+      "sha256": "dbfc849232522f9d82308fe94f906a61d59be5b72b8aa9895a819fdba92643ab",
+      "receivedAt": "2026-09-21T11:16:05.082Z",
+      "capturedAt": "2026-09-21T11:16:05.084Z",
+      "status": "CAPTURADO",
+      "storagePath": "documents/2026/09/grp_01/DOC-000026/original.pdf",
+      "retryCount": 0,
+      "duplicateDetected": false,
+      "duplicateOf": null,
+      "documentType": "DOCUMENTO_GERAL",
+      "documentNumber": null,
+      "identificationStatus": "PENDENTE",
+      "identificationMethod": "NAO_APLICADO",
+      "identificationConfidence": 0,
+      "createdAt": "2026-09-21T11:16:05.084Z",
       "syncedToFirebase": false
     }
   ],
@@ -744,9 +775,9 @@
       "name": "IMPACTO - TESTE",
       "status": "ATIVO",
       "description": "Grupo principal de homologação e testes de campo",
-      "capturedCount": 21,
+      "capturedCount": 22,
       "createdAt": "2026-09-18T12:14:43.615Z",
-      "updatedAt": "2026-09-20T12:49:32.301Z"
+      "updatedAt": "2026-09-21T11:16:05.084Z"
     },
     {
       "id": "grp_02",
@@ -3137,6 +3168,68 @@
       "message": "Arquivo original gravado em 'documents/2026/09/grp_01/DOC-000025/original.pdf'. Bytes intactos. Metadados metadata.json criados no diretório do storage.",
       "level": "SUCCESS",
       "documentId": "DOC-000025",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789989365082_wdk9",
+      "timestamp": "2026-09-21T11:16:05.082Z",
+      "timeFormatted": "11:16:05",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: documento_integridade.pdf (application/pdf) de Colaborador WhatsApp",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789989365082_v10o",
+      "timestamp": "2026-09-21T11:16:05.082Z",
+      "timeFormatted": "11:16:05",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download e decodificação do anexo 'documento_integridade.pdf'...",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789989365083_0xxa",
+      "timestamp": "2026-09-21T11:16:05.083Z",
+      "timeFormatted": "11:16:05",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.1 KB). Bytes originais preservados.",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789989365083_7j8a",
+      "timestamp": "2026-09-21T11:16:05.083Z",
+      "timeFormatted": "11:16:05",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 gerado antes do registro: dbfc849232522f9d82308fe94f906a61d59be5b72b8aa9895a819fdba92643ab",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789989365084_20qy",
+      "timestamp": "2026-09-21T11:16:05.084Z",
+      "timeFormatted": "11:16:05",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo original gravado em 'documents/2026/09/grp_01/DOC-000026/original.pdf'. Bytes intactos. Metadados metadata.json criados no diretório do storage.",
+      "level": "SUCCESS",
+      "documentId": "DOC-000026",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789989365085_4fw6",
+      "timestamp": "2026-09-21T11:16:05.085Z",
+      "timeFormatted": "11:16:05",
+      "step": "DOCUMENTO_REGISTRADO",
+      "message": "Documento DOC-000026 registrado com sucesso no Cloud Firestore com status 'CAPTURADO'. Tipo: DOCUMENTO_GERAL | Hash: dbfc849232...",
+      "level": "SUCCESS",
+      "documentId": "DOC-000026",
       "groupId": "grp_01",
       "groupName": "IMPACTO - TESTE"
     }
