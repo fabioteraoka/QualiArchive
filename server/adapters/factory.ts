@@ -1,8 +1,6 @@
 import { StorageAdapter, DatabaseAdapter } from './interfaces';
 import { LocalStorageAdapter } from './LocalStorageAdapter';
-import { FirebaseStorageAdapter } from './FirebaseStorageAdapter';
 import { LocalDatabaseAdapter } from './LocalDatabaseAdapter';
-import { FirebaseDatabaseAdapter } from './FirebaseDatabaseAdapter';
 
 export interface StorageConfig {
   mode?: string;
@@ -18,10 +16,22 @@ export function resolveStorageMode(customMode?: string): 'local' | 'firebase' {
   return mode === 'firebase' ? 'firebase' : 'local';
 }
 
+function getFirebaseStorageAdapterClass(): new () => StorageAdapter {
+  // Carregamento lazy sob demanda: só executa quando STORAGE_MODE=firebase
+  const mod = require('./FirebaseStorageAdapter');
+  return mod.FirebaseStorageAdapter;
+}
+
+function getFirebaseDatabaseAdapterClass(): new () => DatabaseAdapter {
+  // Carregamento lazy sob demanda: só executa quando STORAGE_MODE=firebase
+  const mod = require('./FirebaseDatabaseAdapter');
+  return mod.FirebaseDatabaseAdapter;
+}
+
 /**
  * Factory para StorageAdapter:
- * - Em STORAGE_MODE=local: retorna instância única de LocalStorageAdapter (zero chamadas ou dependência de Firebase).
- * - Em STORAGE_MODE=firebase: retorna instância única de FirebaseStorageAdapter.
+ * - Em STORAGE_MODE=local: instancia exclusivamente LocalStorageAdapter (sem importar nem instanciar Firebase).
+ * - Em STORAGE_MODE=firebase: carrega e instancia FirebaseStorageAdapter de forma lazy.
  */
 export function createStorageAdapter(config?: StorageConfig): StorageAdapter {
   if (cachedStorageAdapter) {
@@ -30,7 +40,8 @@ export function createStorageAdapter(config?: StorageConfig): StorageAdapter {
 
   const mode = resolveStorageMode(config?.mode);
   if (mode === 'firebase') {
-    cachedStorageAdapter = new FirebaseStorageAdapter();
+    const FirebaseStorageAdapterClass = getFirebaseStorageAdapterClass();
+    cachedStorageAdapter = new FirebaseStorageAdapterClass();
   } else {
     cachedStorageAdapter = new LocalStorageAdapter();
   }
@@ -40,8 +51,8 @@ export function createStorageAdapter(config?: StorageConfig): StorageAdapter {
 
 /**
  * Factory para DatabaseAdapter:
- * - Em STORAGE_MODE=local: retorna instância única de LocalDatabaseAdapter (zero chamadas ou dependência de Firebase).
- * - Em STORAGE_MODE=firebase: retorna instância única de FirebaseDatabaseAdapter.
+ * - Em STORAGE_MODE=local: instancia exclusivamente LocalDatabaseAdapter (sem importar nem instanciar Firebase).
+ * - Em STORAGE_MODE=firebase: carrega e instancia FirebaseDatabaseAdapter de forma lazy.
  */
 export function createDatabaseAdapter(config?: StorageConfig): DatabaseAdapter {
   if (cachedDatabaseAdapter) {
@@ -50,7 +61,8 @@ export function createDatabaseAdapter(config?: StorageConfig): DatabaseAdapter {
 
   const mode = resolveStorageMode(config?.mode);
   if (mode === 'firebase') {
-    cachedDatabaseAdapter = new FirebaseDatabaseAdapter();
+    const FirebaseDatabaseAdapterClass = getFirebaseDatabaseAdapterClass();
+    cachedDatabaseAdapter = new FirebaseDatabaseAdapterClass();
   } else {
     cachedDatabaseAdapter = new LocalDatabaseAdapter();
   }
@@ -62,3 +74,4 @@ export function resetAdapterInstances(): void {
   cachedStorageAdapter = null;
   cachedDatabaseAdapter = null;
 }
+
