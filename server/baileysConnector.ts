@@ -27,6 +27,8 @@ class BaileysConnector {
   private isInitializing = false;
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
+  private isManualDisconnect = false;
+  private reconnectTimeout: NodeJS.Timeout | null = null;
 
   constructor() {
     if (!fs.existsSync(AUTH_DIR)) {
@@ -36,6 +38,18 @@ class BaileysConnector {
 
   public getAuthDir(): string {
     return AUTH_DIR;
+  }
+
+  public isManualDisconnectIntent(): boolean {
+    return this.isManualDisconnect;
+  }
+
+  public getReconnectAttempts(): number {
+    return this.reconnectAttempts;
+  }
+
+  public hasActiveReconnectTimeout(): boolean {
+    return this.reconnectTimeout !== null;
   }
 
   public hasExistingAuth(): boolean {
@@ -67,6 +81,13 @@ class BaileysConnector {
       return;
     }
 
+    // Reset da intenção de desconexão manual ao iniciar uma nova tentativa explícita
+    this.isManualDisconnect = false;
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
+
     this.isInitializing = true;
     this.status = 'GERANDO_QR';
     this.lastDisconnectReason = null;
@@ -87,76 +108,10 @@ class BaileysConnector {
       this.sock.ev.on('creds.update', saveCreds);
 
       // Connection update handler
-      this.sock.ev.on('connection.update', async (update) => {
-        const { connection, lastDisconnect, qr } = update;
-
-        if (qr) {
-          this.status = 'AGUARDANDO_SCAN';
-          this.qrCodeRaw = qr;
-          try {
-            this.qrCodeDataUrl = await QRCode.toDataURL(qr, {
-              margin: 2,
-              width: 300,
-              color: { dark: '#0f172a', light: '#ffffff' },
-            });
-
-            // Also print QR Code directly in the terminal console
-            const terminalQR = await QRCode.toString(qr, { type: 'terminal', small: true });
-            console.log('\n============================================================');
-            console.log(' [QUALIARCHIVE] ESCANEIE O QR CODE COM SEU WHATSAPP:');
-            console.log('============================================================\n');
-            console.log(terminalQR);
-            console.log('\nAbra o WhatsApp > Aparelhos Conectados > Conectar Aparelho.\n');
-          } catch (qrErr) {
-            console.error('Falha ao renderizar QR Code:', qrErr);
-          }
-        }
-
-        if (connection === 'open') {
-          this.status = 'CONECTADO';
-          this.connectedAt = new Date().toISOString();
-          this.qrCodeDataUrl = null;
-          this.qrCodeRaw = null;
-          this.reconnectAttempts = 0;
-
-          const userJid = this.sock?.user?.id || '';
-          this.phoneNumber = userJid.split(':')[0] || userJid;
-
-          console.log(`\n✅ [QUALIARCHIVE] WhatsApp Conectado com Sucesso! Telefone: ${this.phoneNumber}`);
-
-          db.addLog({
-            step: 'CONEXAO_WHATSAPP_ESTABELECIDA',
-            message: `WhatsApp conectado com sucesso via Baileys local. Número: ${this.phoneNumber}`,
-            level: 'SUCCESS',
-          });
-        }
-
-        if (connection === 'close') {
-          this.status = 'DESCONECTADO';
-          this.qrCodeDataUrl = null;
-          const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
-          const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-
-          this.lastDisconnectReason = `Código: ${statusCode || 'desconhecido'}`;
-
-          console.log(`⚠️ [QUALIARCHIVE] Conexão WhatsApp fechada. Motivo: ${this.lastDisconnectReason}`);
-
-          db.addLog({
-            step: 'DESCONEXAO_WHATSAPP',
-            message: `Sessão WhatsApp desconectada (${this.lastDisconnectReason}).`,
-            level: 'WARN',
-          });
-
-          if (shouldReconnect && this.reconnectAttempts < this.maxReconnectAttempts) {
-            this.reconnectAttempts += 1;
-            console.log(`Tentando reconectar (${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
-            setTimeout(() => {
-              this.connect();
-            }, 3000);
-          } else if (statusCode === DisconnectReason.loggedOut) {
-            this.logout();
-          }
-        }
+      this.sock.ev.on('connection.update', (update) => {
+        this.handleConnectionUpdate(update).catch((err) => {
+          console.error('[Baileys] Erro no handler connection.update:', err);
+        });
       });
 
       // Handle incoming messages
@@ -422,7 +377,108 @@ class BaileysConnector {
     }
   }
 
+  public async handleConnectionUpdate(update: any): Promise<void> {
+    const { connection, lastDisconnect, qr } = update;
+
+    if (qr) {
+      this.status = 'AGUARDANDO_SCAN';
+      this.qrCodeRaw = qr;
+      try {
+        this.qrCodeDataUrl = await QRCode.toDataURL(qr, {
+          margin: 2,
+          width: 300,
+          color: { dark: '#0f172a', light: '#ffffff' },
+        });
+
+        // Also print QR Code directly in the terminal console
+        const terminalQR = await QRCode.toString(qr, { type: 'terminal', small: true });
+        console.log('\n============================================================');
+        console.log(' [QUALIARCHIVE] ESCANEIE O QR CODE COM SEU WHATSAPP:');
+        console.log('============================================================\n');
+        console.log(terminalQR);
+        console.log('\nAbra o WhatsApp > Aparelhos Conectados > Conectar Aparelho.\n');
+      } catch (qrErr) {
+        console.error('Falha ao renderizar QR Code:', qrErr);
+      }
+    }
+
+    if (connection === 'open') {
+      this.status = 'CONECTADO';
+      this.connectedAt = new Date().toISOString();
+      this.qrCodeDataUrl = null;
+      this.qrCodeRaw = null;
+      this.reconnectAttempts = 0;
+      this.isManualDisconnect = false;
+      if (this.reconnectTimeout) {
+        clearTimeout(this.reconnectTimeout);
+        this.reconnectTimeout = null;
+      }
+
+      const userJid = this.sock?.user?.id || '';
+      this.phoneNumber = userJid.split(':')[0] || userJid;
+
+      console.log(`\n✅ [QUALIARCHIVE] WhatsApp Conectado com Sucesso! Telefone: ${this.phoneNumber}`);
+
+      db.addLog({
+        step: 'CONEXAO_WHATSAPP_ESTABELECIDA',
+        message: `WhatsApp conectado com sucesso via Baileys local. Número: ${this.phoneNumber}`,
+        level: 'SUCCESS',
+      });
+    }
+
+    if (connection === 'close') {
+      this.status = 'DESCONECTADO';
+      this.qrCodeDataUrl = null;
+      this.isInitializing = false;
+
+      const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
+      const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+
+      this.lastDisconnectReason = `Código: ${statusCode || 'desconhecido'}`;
+
+      console.log(`⚠️ [QUALIARCHIVE] Conexão WhatsApp fechada. Motivo: ${this.lastDisconnectReason}`);
+
+      db.addLog({
+        step: 'DESCONEXAO_WHATSAPP',
+        message: `Sessão WhatsApp desconectada (${this.lastDisconnectReason}).`,
+        level: 'WARN',
+      });
+
+      // 1. Desconexão manual solicitada pelo usuário: não tentar reconectar
+      if (this.isManualDisconnect) {
+        console.log('[Baileys] Desconexão manual confirmada. Reconexão automática suspensa.');
+        return;
+      }
+
+      // 2. Sessão deslogada/revogada no aparelho celular (401 loggedOut): limpar credenciais e NÃO reconectar
+      if (isLoggedOut) {
+        console.log('[Baileys] Sessão desconectada no aparelho (loggedOut). Limpando credenciais.');
+        await this.logout();
+        return;
+      }
+
+      // 3. Queda inesperada do WhatsApp/rede: tenta reconectar respeitando o limite
+      if (this.reconnectAttempts < this.maxReconnectAttempts) {
+        this.reconnectAttempts += 1;
+        console.log(`Tentando reconectar (${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
+        if (this.reconnectTimeout) {
+          clearTimeout(this.reconnectTimeout);
+        }
+        this.reconnectTimeout = setTimeout(() => {
+          this.reconnectTimeout = null;
+          this.connect();
+        }, 3000);
+      }
+    }
+  }
+
   public async disconnect(): Promise<void> {
+    this.isManualDisconnect = true;
+    this.reconnectAttempts = 0;
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
     try {
       if (this.sock) {
         this.sock.end(new Error('Desconexão solicitada pelo usuário'));
@@ -431,6 +487,7 @@ class BaileysConnector {
     } catch (err) {
       console.error('Erro ao desconectar Baileys:', err);
     }
+    this.isInitializing = false;
     this.status = 'DESCONECTADO';
     this.qrCodeDataUrl = null;
     this.phoneNumber = null;
@@ -438,6 +495,12 @@ class BaileysConnector {
   }
 
   public async logout(): Promise<void> {
+    this.isManualDisconnect = true;
+    this.reconnectAttempts = 0;
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
     await this.disconnect();
     try {
       if (fs.existsSync(AUTH_DIR)) {
