@@ -1,11 +1,23 @@
 import fs from 'fs';
 import path from 'path';
 import * as archiverModule from 'archiver';
-const archiver = (archiverModule as any).default || archiverModule;
 import crypto from 'crypto';
 import { db } from './db';
 import { storage } from './storage';
 import { DocumentRecord, ExportPackageRecord } from '../src/types';
+
+function createZipArchive(options?: any) {
+  if (typeof (archiverModule as any).default === 'function') {
+    return (archiverModule as any).default('zip', options);
+  }
+  if (typeof (archiverModule as any) === 'function') {
+    return (archiverModule as any)('zip', options);
+  }
+  if ((archiverModule as any).ZipArchive) {
+    return new (archiverModule as any).ZipArchive(options);
+  }
+  throw new Error('Não foi possível inicializar o gerador de arquivos ZIP (archiver).');
+}
 
 export interface GenerateExportOptions {
   year: number;
@@ -55,7 +67,7 @@ export class ExportService {
     const zipFileName = `QualiArchive_Export_${year}_${monthPadded}.zip`;
     const zipLocalPath = path.join(exportsDir, `${exportId}_${zipFileName}`);
     const outputStream = fs.createWriteStream(zipLocalPath);
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    const archive = createZipArchive({ zlib: { level: 9 } });
 
     // Collect checksums and validation stats
     const checksumLines: string[] = [];
@@ -89,6 +101,10 @@ export class ExportService {
         const relativeZipPath = `arquivos_originais/${doc.id}/${doc.originalFileName}`;
         archive.append(fileData.buffer, { name: relativeZipPath });
         checksumLines.push(`${calculatedSha}  ${relativeZipPath}`);
+
+        // Include individual metadata.json alongside original file in export
+        const docMetadataJson = JSON.stringify(doc, null, 2);
+        archive.append(docMetadataJson, { name: `arquivos_originais/${doc.id}/metadata.json` });
       } else {
         checksumLines.push(`${doc.sha256}  arquivos_originais/${doc.id}/${doc.originalFileName} (ARQUIVO_FISICO_NAO_ENCONTRADO)`);
       }

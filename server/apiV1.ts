@@ -185,10 +185,10 @@ apiV1Router.post('/documents/:id/validate-pre-delete', async (req: Request, res:
  */
 apiV1Router.delete('/documents/:id/metadata', async (req: Request, res: Response) => {
   try {
-    const { confirmed } = req.body;
+    const confirmed = req.body?.confirmed === true || req.query?.confirmed === 'true';
     if (!confirmed) {
       res.status(400).json({
-        error: 'Confirmação obrigatória. Envie { "confirmed": true } no corpo da requisição para autorizar a exclusão de metadados.',
+        error: 'Confirmação obrigatória. Envie { "confirmed": true } no corpo da requisição ou ?confirmed=true para autorizar a exclusão de metadados.',
       });
       return;
     }
@@ -215,10 +215,10 @@ apiV1Router.delete('/documents/:id/metadata', async (req: Request, res: Response
  */
 apiV1Router.delete('/documents/:id/physical-file', async (req: Request, res: Response) => {
   try {
-    const { confirmed } = req.body;
+    const confirmed = req.body?.confirmed === true || req.query?.confirmed === 'true';
     if (!confirmed) {
       res.status(400).json({
-        error: 'Confirmação obrigatória. Envie { "confirmed": true } no corpo da requisição para autorizar a exclusão física do Storage.',
+        error: 'Confirmação obrigatória. Envie { "confirmed": true } no corpo da requisição ou ?confirmed=true para autorizar a exclusão física do Storage.',
       });
       return;
     }

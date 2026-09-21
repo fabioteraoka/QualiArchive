@@ -1,0 +1,373 @@
+{
+  "counter": 3,
+  "documents": [
+    {
+      "id": "DOC-000001",
+      "source": "WHATSAPP",
+      "whatsappMessageId": null,
+      "whatsappMediaId": null,
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511999990000@s.whatsapp.net",
+      "senderName": "Engenheiro de Campo",
+      "originalFileName": "Relatorio_Tecnico_Obra_01.pdf",
+      "storedFileName": "original.pdf",
+      "internalFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 660,
+      "sha256": "5b857feedd1410f701e3bc628e21f9ad8cc288a9e488a0ef77c8fdce3c11c655",
+      "receivedAt": "2026-09-21T08:10:35.683Z",
+      "capturedAt": "2026-09-21T08:10:35.685Z",
+      "status": "CAPTURADO",
+      "storagePath": "documents/2026/09/grp_01/DOC-000001/original.pdf",
+      "retryCount": 0,
+      "duplicateDetected": false,
+      "duplicateOf": null,
+      "documentType": "RELATORIO_CAMPO",
+      "documentNumber": "Tecnico_Obra_01",
+      "identificationStatus": "IDENTIFICADO",
+      "identificationMethod": "PADRAO_NOME_ARQUIVO",
+      "identificationConfidence": 0.8,
+      "createdAt": "2026-09-21T08:10:35.685Z",
+      "pageCount": 2,
+      "syncedToFirebase": false
+    },
+    {
+      "id": "DOC-000002",
+      "source": "WHATSAPP",
+      "whatsappMessageId": null,
+      "whatsappMediaId": null,
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE",
+      "senderId": "5511999990001@s.whatsapp.net",
+      "senderName": "Outro Colaborador Reenviando",
+      "originalFileName": "Copia_Reenviada.pdf",
+      "storedFileName": "original.pdf",
+      "internalFileName": "original.pdf",
+      "mimeType": "application/pdf",
+      "extension": "pdf",
+      "sizeBytes": 660,
+      "sha256": "5b857feedd1410f701e3bc628e21f9ad8cc288a9e488a0ef77c8fdce3c11c655",
+      "receivedAt": "2026-09-21T08:10:35.692Z",
+      "capturedAt": "2026-09-21T08:10:35.693Z",
+      "status": "DUPLICADO",
+      "storagePath": "documents/2026/09/grp_01/DOC-000002/original.pdf",
+      "retryCount": 0,
+      "duplicateDetected": true,
+      "duplicateOf": "DOC-000001",
+      "documentType": "DOCUMENTO_GERAL",
+      "documentNumber": null,
+      "identificationStatus": "PENDENTE",
+      "identificationMethod": "NAO_APLICADO",
+      "identificationConfidence": 0,
+      "createdAt": "2026-09-21T08:10:35.693Z",
+      "pageCount": 2,
+      "syncedToFirebase": false
+    }
+  ],
+  "groups": [
+    {
+      "id": "grp_01",
+      "jid": "120363024829384729@g.us",
+      "name": "IMPACTO - TESTE",
+      "status": "ATIVO",
+      "description": "Grupo principal de homologação e testes de campo",
+      "capturedCount": 3,
+      "createdAt": "2026-09-21T08:10:33.767Z",
+      "updatedAt": "2026-09-21T08:10:35.697Z"
+    },
+    {
+      "id": "grp_02",
+      "jid": "120363024829384730@g.us",
+      "name": "IMPACTO - MANUTENÇÃO",
+      "status": "INATIVO",
+      "description": "Grupo operacional das equipes técnicas de manutenção de campo",
+      "capturedCount": 0,
+      "createdAt": "2026-09-21T08:10:33.768Z",
+      "updatedAt": "2026-09-21T08:10:33.768Z"
+    },
+    {
+      "id": "grp_03",
+      "jid": "120363024829384731@g.us",
+      "name": "IMPACTO - QUALIDADE",
+      "status": "INATIVO",
+      "description": "Grupo de auditoria e registros do SGQ / QualiGest",
+      "capturedCount": 0,
+      "createdAt": "2026-09-21T08:10:33.768Z",
+      "updatedAt": "2026-09-21T08:10:33.768Z"
+    }
+  ],
+  "logs": [
+    {
+      "id": "log_1789978235675_ja4z",
+      "timestamp": "2026-09-21T08:10:35.675Z",
+      "timeFormatted": "08:10:35",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: tentativa_invasao.pdf (application/pdf) de Atacante / Terceiro",
+      "level": "INFO",
+      "groupId": "grupo_desconhecido_999@g.us",
+      "groupName": "Grupo Vendas Externas Não Autorizado"
+    },
+    {
+      "id": "log_1789978235675_1tn8",
+      "timestamp": "2026-09-21T08:10:35.675Z",
+      "timeFormatted": "08:10:35",
+      "step": "GRUPO_REJEITADO",
+      "message": "Grupo 'Grupo Vendas Externas Não Autorizado' REJEITADO: Não consta na lista branca autorizada ou está inativo. Download cancelado e anexo descartado.",
+      "level": "WARN",
+      "groupId": "grupo_desconhecido_999@g.us",
+      "groupName": "Grupo Vendas Externas Não Autorizado"
+    },
+    {
+      "id": "log_1789978235683_0xik",
+      "timestamp": "2026-09-21T08:10:35.683Z",
+      "timeFormatted": "08:10:35",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Relatorio_Tecnico_Obra_01.pdf (application/pdf) de Engenheiro de Campo",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235683_v4x8",
+      "timestamp": "2026-09-21T08:10:35.683Z",
+      "timeFormatted": "08:10:35",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download e decodificação do anexo 'Relatorio_Tecnico_Obra_01.pdf'...",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235683_wgnq",
+      "timestamp": "2026-09-21T08:10:35.683Z",
+      "timeFormatted": "08:10:35",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.6 KB). Bytes originais preservados.",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235683_j3ps",
+      "timestamp": "2026-09-21T08:10:35.683Z",
+      "timeFormatted": "08:10:35",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 gerado antes do registro: 5b857feedd1410f701e3bc628e21f9ad8cc288a9e488a0ef77c8fdce3c11c655",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235685_1xuw",
+      "timestamp": "2026-09-21T08:10:35.685Z",
+      "timeFormatted": "08:10:35",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo original gravado em 'documents/2026/09/grp_01/DOC-000001/original.pdf'. Bytes intactos. Metadados metadata.json criados no diretório do storage.",
+      "level": "SUCCESS",
+      "documentId": "DOC-000001",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235685_siu3",
+      "timestamp": "2026-09-21T08:10:35.685Z",
+      "timeFormatted": "08:10:35",
+      "step": "DOCUMENTO_REGISTRADO",
+      "message": "Documento DOC-000001 registrado com sucesso no Cloud Firestore com status 'CAPTURADO'. Tipo: RELATORIO_CAMPO | Hash: 5b857feedd...",
+      "level": "SUCCESS",
+      "documentId": "DOC-000001",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235692_0iut",
+      "timestamp": "2026-09-21T08:10:35.692Z",
+      "timeFormatted": "08:10:35",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Copia_Reenviada.pdf (application/pdf) de Outro Colaborador Reenviando",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235692_wqe0",
+      "timestamp": "2026-09-21T08:10:35.692Z",
+      "timeFormatted": "08:10:35",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download e decodificação do anexo 'Copia_Reenviada.pdf'...",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235692_qfgi",
+      "timestamp": "2026-09-21T08:10:35.692Z",
+      "timeFormatted": "08:10:35",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.6 KB). Bytes originais preservados.",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235693_6yc4",
+      "timestamp": "2026-09-21T08:10:35.693Z",
+      "timeFormatted": "08:10:35",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 gerado antes do registro: 5b857feedd1410f701e3bc628e21f9ad8cc288a9e488a0ef77c8fdce3c11c655",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235693_zz9m",
+      "timestamp": "2026-09-21T08:10:35.693Z",
+      "timeFormatted": "08:10:35",
+      "step": "DUPLICIDADE_DETECTADA",
+      "message": "Duplicidade detectada: Arquivo possui mesmo hash SHA-256 do documento DOC-000001. Preservando novo registro sem sobrescrever o anterior.",
+      "level": "WARN",
+      "documentId": "DOC-000001",
+      "groupId": "grp_01"
+    },
+    {
+      "id": "log_1789978235693_jhq7",
+      "timestamp": "2026-09-21T08:10:35.693Z",
+      "timeFormatted": "08:10:35",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo original gravado em 'documents/2026/09/grp_01/DOC-000002/original.pdf'. Bytes intactos. Metadados metadata.json criados no diretório do storage.",
+      "level": "SUCCESS",
+      "documentId": "DOC-000002",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235693_9wa9",
+      "timestamp": "2026-09-21T08:10:35.693Z",
+      "timeFormatted": "08:10:35",
+      "step": "DOCUMENTO_REGISTRADO",
+      "message": "Documento DOC-000002 registrado com sucesso no Cloud Firestore com status 'DUPLICADO'. Tipo: DOCUMENTO_GERAL | Hash: 5b857feedd...",
+      "level": "SUCCESS",
+      "documentId": "DOC-000002",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235696_jkn8",
+      "timestamp": "2026-09-21T08:10:35.696Z",
+      "timeFormatted": "08:10:35",
+      "step": "ANEXO_IDENTIFICADO",
+      "message": "Anexo identificado: Relatorio_Tecnico_Obra_01.pdf (application/pdf) de Engenheiro de Campo",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235696_g8p2",
+      "timestamp": "2026-09-21T08:10:35.696Z",
+      "timeFormatted": "08:10:35",
+      "step": "DOWNLOAD_INICIADO",
+      "message": "Iniciando download e decodificação do anexo 'Relatorio_Tecnico_Obra_01.pdf'...",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235696_pr8q",
+      "timestamp": "2026-09-21T08:10:35.696Z",
+      "timeFormatted": "08:10:35",
+      "step": "DOWNLOAD_CONCLUIDO",
+      "message": "Download concluído com sucesso (0.8 KB). Bytes originais preservados.",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235696_nttn",
+      "timestamp": "2026-09-21T08:10:35.696Z",
+      "timeFormatted": "08:10:35",
+      "step": "HASH_CALCULADO",
+      "message": "SHA-256 gerado antes do registro: 22066a59e26a9714914b6231f88c419814fe86cb82c0d74473c9775f0050c95c",
+      "level": "INFO",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235697_merg",
+      "timestamp": "2026-09-21T08:10:35.697Z",
+      "timeFormatted": "08:10:35",
+      "step": "ARQUIVO_ARMAZENADO",
+      "message": "Arquivo original gravado em 'documents/2026/09/grp_01/DOC-000003/original.pdf'. Bytes intactos. Metadados metadata.json criados no diretório do storage.",
+      "level": "SUCCESS",
+      "documentId": "DOC-000003",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235697_tx8c",
+      "timestamp": "2026-09-21T08:10:35.697Z",
+      "timeFormatted": "08:10:35",
+      "step": "DOCUMENTO_REGISTRADO",
+      "message": "Documento DOC-000003 registrado com sucesso no Cloud Firestore com status 'CAPTURADO'. Tipo: RELATORIO_CAMPO | Hash: 22066a59e2...",
+      "level": "SUCCESS",
+      "documentId": "DOC-000003",
+      "groupId": "grp_01",
+      "groupName": "IMPACTO - TESTE"
+    },
+    {
+      "id": "log_1789978235745_hp3q",
+      "timestamp": "2026-09-21T08:10:35.745Z",
+      "timeFormatted": "08:10:35",
+      "step": "EXPORTACAO_INICIADA",
+      "message": "Iniciando geração de pacote mensal de exportação 2026/09 (3 documentos encontrados).",
+      "level": "INFO"
+    },
+    {
+      "id": "log_1789978235817_qj68",
+      "timestamp": "2026-09-21T08:10:35.817Z",
+      "timeFormatted": "08:10:35",
+      "step": "EXPORTACAO_CONCLUIDA",
+      "message": "Pacote mensal de exportação EXP-2026-09-OZ21 gerado com sucesso (6.5 KB, SHA-256: 2d7231e1c69b...).",
+      "level": "SUCCESS",
+      "details": {
+        "exportId": "EXP-2026-09-OZ21",
+        "totalDocuments": 3,
+        "zipStoragePath": "exports/2026/09/QualiArchive_Export_2026_09.zip"
+      }
+    }
+  ],
+  "exports": [
+    {
+      "id": "EXP-2026-09-OZ21",
+      "year": 2026,
+      "month": 9,
+      "periodFormatted": "2026/09",
+      "totalDocuments": 3,
+      "totalSizeBytes": 2174,
+      "zipStoragePath": "exports/2026/09/QualiArchive_Export_2026_09.zip",
+      "zipFileName": "QualiArchive_Export_2026_09.zip",
+      "zipSizeBytes": 6629,
+      "checksumSha256": "2d7231e1c69b1bbcd09384a4668d6769462a1b1e98223c71b4796676b0090c6f",
+      "generatedAt": "2026-09-21T08:10:35.817Z",
+      "status": "CONCLUIDO",
+      "validation": {
+        "documentsValidated": 3,
+        "hashesMatched": 3,
+        "allMatch": true,
+        "validatedAt": "2026-09-21T08:10:35.817Z"
+      },
+      "summary": {
+        "typesCount": {
+          "RELATORIO_CAMPO": 2,
+          "DOCUMENTO_GERAL": 1
+        },
+        "groupsCount": {
+          "IMPACTO - TESTE": 3
+        }
+      }
+    }
+  ],
+  "agentStartedAt": "2026-09-21T08:10:33.768Z",
+  "detectedGroups": []
+}
