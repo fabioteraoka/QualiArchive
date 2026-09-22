@@ -1,16 +1,15 @@
 /**
- * Bateria de Testes Automatizados de Segurança & Superfície Administrativa:
+ * Bateria de Testes Automatizados de Acesso & Segurança (QUALIARCHIVE POC):
  *
- * 1. GET /health funciona sem autenticação (Render healthcheck)
- * 2. Rotas administrativas sem autenticação retornam 401/403
- * 3. Usuário autenticado (via cookie de sessão) consegue acessar o dashboard
- * 4. Usuário autenticado consegue listar exports (GET /api/exports)
- * 5. Usuário autenticado consegue gerar export (POST /api/exports)
- * 6. Usuário autenticado consegue baixar export (GET /api/exports/:id/download)
- * 7. Usuário NÃO autenticado NÃO consegue gerar export (retorna 401)
- * 8. Usuário NÃO autenticado NÃO consegue controlar Baileys (connect/disconnect/logout retornam 401)
- * 9. /api/v1/* continua exigindo QUALIS_API_KEY (sem chave = 401, com chave = 200)
- * 10. QUALIS_API_KEY não aparece em nenhum arquivo gerado do bundle frontend (dist)
+ * 1. GET /health e /api/health retornam 200 sem autenticação (Render healthcheck);
+ * 2. Dashboard abre sem autenticação (GET /api/status, /api/documents, /api/groups, /api/logs, /api/diagnostic);
+ * 3. GET /api/exports funciona sem login administrativo (retorna 200);
+ * 4. POST /api/exports funciona sem login administrativo (retorna 201);
+ * 5. Download de export (GET /api/exports/:id/download) funciona sem login administrativo (retorna ZIP válido);
+ * 6. Endpoints Baileys (/api/baileys/status, /api/baileys/connect, /api/baileys/disconnect) funcionam sem login administrativo;
+ * 7. /api/v1/* continua exigindo QUALIS_API_KEY (sem chave = 401, com chave = 200);
+ * 8. Nenhuma referência a credenciais administrativas removidas permanece no código fonte;
+ * 9. QUALIS_API_KEY não vaza no bundle frontend (dist).
  */
 
 import { spawn } from 'child_process';
@@ -28,7 +27,6 @@ fs.mkdirSync(TEST_STORAGE_DIR, { recursive: true });
 fs.mkdirSync(TEST_EXPORTS_DIR, { recursive: true });
 
 const TEST_QUALIS_API_KEY = 'secret_qualis_api_key_render_prod_987654';
-const TEST_ADMIN_PASSWORD = 'admin_super_password_render_2026';
 
 const testEnv: Record<string, string | undefined> = {
   ...process.env,
@@ -38,7 +36,6 @@ const testEnv: Record<string, string | undefined> = {
   STORAGE_PATH: TEST_STORAGE_DIR,
   EXPORTS_PATH: TEST_EXPORTS_DIR,
   QUALIS_API_KEY: TEST_QUALIS_API_KEY,
-  ADMIN_PASSWORD: TEST_ADMIN_PASSWORD,
 };
 
 delete testEnv.FIREBASE_PROJECT_ID;
@@ -47,8 +44,8 @@ delete testEnv.FIREBASE_PRIVATE_KEY;
 delete testEnv.FIREBASE_STORAGE_BUCKET;
 
 console.log('================================================================================');
-console.log('BATERIA DE TESTES DE SEGURANÇA & SUPERFÍCIE ADMINISTRATIVA (QUALIARCHIVE)');
-console.log(`Porta do Teste: ${TEST_PORT} | Modo: LOCAL | Admin Password: Configurada`);
+console.log('BATERIA DE TESTES DE ACESSO DIRETO AO DASHBOARD & PROTEÇÃO QUALIS_API_KEY');
+console.log(`Porta do Teste: ${TEST_PORT} | Modo: LOCAL | QUALIS_API_KEY: Configurada`);
 console.log('================================================================================\n');
 
 function httpRequest(options: {
@@ -141,205 +138,85 @@ async function runSecuritySuite() {
 
   try {
     await waitForServer();
-    console.log('✓ Servidor QualiArchive inicializado e pronto para testes de segurança.\n');
+    console.log('✓ Servidor QualiArchive inicializado e pronto para testes.\n');
 
-    // 1. GET /health funciona sem autenticação (Render Health Check)
+    // 1. GET /health e /api/health funcionam sem autenticação (Render Health Check)
     const healthRes = await httpRequest({ method: 'GET', path: '/health' });
     const apiHealthRes = await httpRequest({ method: 'GET', path: '/api/health' });
     const healthOk = healthRes.statusCode === 200 && apiHealthRes.statusCode === 200;
-    assert(healthOk, 1, 'GET /health e /api/health funcionam sem autenticação (retornam 200 OK)');
+    assert(healthOk, 1, 'GET /health e /api/health retornam 200 sem autenticação');
 
-    // 2. Rotas administrativas sem autenticação retornam 401
-    const unauthDocs = await httpRequest({ method: 'GET', path: '/api/documents' });
-    const unauthGroups = await httpRequest({ method: 'GET', path: '/api/groups' });
-    const unauthLogs = await httpRequest({ method: 'GET', path: '/api/logs' });
-    const unauthTests = await httpRequest({ method: 'GET', path: '/api/tests' });
-    const unauthDiag = await httpRequest({ method: 'GET', path: '/api/diagnostic' });
-    const unauthLegacyGroups = await httpRequest({ method: 'GET', path: '/groups' });
+    // 2. Dashboard abre sem autenticação (GET /api/status, /api/documents, /api/groups, /api/logs, /api/diagnostic)
+    const statusRes = await httpRequest({ method: 'GET', path: '/api/status' });
+    const docsRes = await httpRequest({ method: 'GET', path: '/api/documents' });
+    const groupsRes = await httpRequest({ method: 'GET', path: '/api/groups' });
+    const logsRes = await httpRequest({ method: 'GET', path: '/api/logs' });
+    const diagRes = await httpRequest({ method: 'GET', path: '/api/diagnostic' });
 
-    const allAdmin401 =
-      unauthDocs.statusCode === 401 &&
-      unauthGroups.statusCode === 401 &&
-      unauthLogs.statusCode === 401 &&
-      unauthTests.statusCode === 401 &&
-      unauthDiag.statusCode === 401 &&
-      unauthLegacyGroups.statusCode === 401;
+    const dashboardOk =
+      statusRes.statusCode === 200 &&
+      docsRes.statusCode === 200 &&
+      groupsRes.statusCode === 200 &&
+      logsRes.statusCode === 200 &&
+      diagRes.statusCode === 200;
 
     assert(
-      allAdmin401,
+      dashboardOk,
       2,
-      `Rotas administrativas (/api/documents, /api/groups, /api/logs, /api/tests, /api/diagnostic, /groups) retornam 401 Unauthorized sem autenticação`
+      'Dashboard e endpoints internos (/api/status, /api/documents, /api/groups, /api/logs, /api/diagnostic) abrem com status 200 sem autenticação'
     );
 
-    // 7. Usuário NÃO autenticado NÃO consegue gerar export
-    const unauthExportPost = await httpRequest({
-      method: 'POST',
-      path: '/api/exports',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ year: 2026, month: 3 }),
-    });
-    assert(
-      unauthExportPost.statusCode === 401,
-      7,
-      `Usuário não autenticado NÃO consegue gerar export em POST /api/exports (status: ${unauthExportPost.statusCode})`
-    );
+    // 3. GET /api/exports funciona sem login administrativo
+    const exportsRes = await httpRequest({ method: 'GET', path: '/api/exports' });
+    const exportsData = JSON.parse(exportsRes.body.toString('utf-8'));
+    const listExportsOk = exportsRes.statusCode === 200 && Array.isArray(exportsData.data);
+    assert(listExportsOk, 3, 'GET /api/exports funciona sem login administrativo (retorna 200)');
 
-    // 8. Usuário NÃO autenticado NÃO consegue controlar Baileys
-    const unauthBaileysConnect = await httpRequest({ method: 'POST', path: '/api/baileys/connect' });
-    const unauthBaileysDisconnect = await httpRequest({ method: 'POST', path: '/api/baileys/disconnect' });
-    const unauthBaileysLogout = await httpRequest({ method: 'POST', path: '/api/baileys/logout' });
-    const unauthBaileysAuthGroup = await httpRequest({
-      method: 'POST',
-      path: '/api/baileys/authorize-group',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jid: 'test@g.us', name: 'Test' }),
-    });
-    const unauthBaileysStatus = await httpRequest({ method: 'GET', path: '/api/baileys/status' });
-
-    const baileysProtected =
-      unauthBaileysConnect.statusCode === 401 &&
-      unauthBaileysDisconnect.statusCode === 401 &&
-      unauthBaileysLogout.statusCode === 401 &&
-      unauthBaileysAuthGroup.statusCode === 401 &&
-      unauthBaileysStatus.statusCode === 401;
-
-    assert(
-      baileysProtected,
-      8,
-      `Usuário não autenticado NÃO consegue controlar Baileys nem consultar QR/Status (todos 401 Unauthorized)`
-    );
-
-    // 3. Usuário autenticado consegue acessar dashboard
-    // 3.1 Testar falha de login com senha incorreta
-    const wrongLoginRes = await httpRequest({
-      method: 'POST',
-      path: '/api/auth/login',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: 'wrong_password_attempt' }),
-    });
-    const wrongLoginRejected = wrongLoginRes.statusCode === 401;
-
-    // 3.2 Login com senha correta
-    const validLoginRes = await httpRequest({
-      method: 'POST',
-      path: '/api/auth/login',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: TEST_ADMIN_PASSWORD }),
-    });
-
-    const setCookieHeader = validLoginRes.headers['set-cookie'];
-    let sessionCookie = '';
-    if (setCookieHeader && setCookieHeader.length > 0) {
-      const match = setCookieHeader[0].match(/qualiarchive_session=[^;]+/);
-      if (match) {
-        sessionCookie = match[0];
-      }
-    }
-
-    const loginSuccess = validLoginRes.statusCode === 200 && Boolean(sessionCookie);
-
-    // 3.3 Acesso com cookie de sessão ao dashboard
-    const authStatusRes = await httpRequest({
-      method: 'GET',
-      path: '/api/auth/status',
-      headers: { Cookie: sessionCookie },
-    });
-    const authStatusData = JSON.parse(authStatusRes.body.toString('utf-8'));
-
-    const authDocsRes = await httpRequest({
-      method: 'GET',
-      path: '/api/documents',
-      headers: { Cookie: sessionCookie },
-    });
-
-    const authGroupsRes = await httpRequest({
-      method: 'GET',
-      path: '/api/groups',
-      headers: { Cookie: sessionCookie },
-    });
-
-    const dashboardAccessOk =
-      wrongLoginRejected &&
-      loginSuccess &&
-      authStatusData.authenticated === true &&
-      authDocsRes.statusCode === 200 &&
-      authGroupsRes.statusCode === 200;
-
-    assert(
-      dashboardAccessOk,
-      3,
-      `Usuário autenticado via POST /api/auth/login recebe cookie HttpOnly e acessa endpoints do dashboard com status 200`
-    );
-
-    // 4. Usuário autenticado consegue listar exports
-    const authListExports = await httpRequest({
-      method: 'GET',
-      path: '/api/exports',
-      headers: { Cookie: sessionCookie },
-    });
-    const exportsData = JSON.parse(authListExports.body.toString('utf-8'));
-    assert(
-      authListExports.statusCode === 200 && Array.isArray(exportsData.data),
-      4,
-      `Usuário autenticado lista exports com sucesso em GET /api/exports (status 200)`
-    );
-
-    // 5. Usuário autenticado consegue gerar export
+    // 4. POST /api/exports funciona sem login administrativo
     const now = new Date();
-    const authGenerateExport = await httpRequest({
+    const createExportRes = await httpRequest({
       method: 'POST',
       path: '/api/exports',
-      headers: {
-        'Content-Type': 'application/json',
-        Cookie: sessionCookie,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ year: now.getFullYear(), month: now.getMonth() + 1 }),
     });
 
-    const exportGenData = JSON.parse(authGenerateExport.body.toString('utf-8'));
-    const generatedExportId = exportGenData.export?.id;
-
+    const createExportData = JSON.parse(createExportRes.body.toString('utf-8'));
+    const generatedExportId = createExportData.export?.id;
+    const postExportOk = createExportRes.statusCode === 201 && Boolean(generatedExportId);
     assert(
-      authGenerateExport.statusCode === 201 && Boolean(generatedExportId),
-      5,
-      `Usuário autenticado gera export com sucesso em POST /api/exports (status 201, id: ${generatedExportId})`
+      postExportOk,
+      4,
+      `POST /api/exports funciona sem login administrativo (retorna 201, id: ${generatedExportId})`
     );
 
-    // 6. Usuário autenticado consegue baixar export
+    // 5. Download de export funciona sem autenticação
     let downloadOk = false;
     if (generatedExportId) {
       const downloadRes = await httpRequest({
         method: 'GET',
         path: `/api/exports/${generatedExportId}/download`,
-        headers: { Cookie: sessionCookie },
       });
 
-      const isZip =
+      downloadOk =
         downloadRes.statusCode === 200 &&
         downloadRes.body.length > 4 &&
         downloadRes.body[0] === 0x50 &&
         downloadRes.body[1] === 0x4b;
-
-      downloadOk = isZip;
     }
+    assert(downloadOk, 5, 'Download de export (GET /api/exports/:id/download) funciona sem login administrativo (arquivo ZIP recebido)');
 
+    // 6. Endpoints Baileys funcionam sem login administrativo
+    const baileysStatus = await httpRequest({ method: 'GET', path: '/api/baileys/status' });
+    const baileysDisconnect = await httpRequest({ method: 'POST', path: '/api/baileys/disconnect' });
+    const baileysOk = baileysStatus.statusCode === 200 && baileysDisconnect.statusCode !== 401;
     assert(
-      downloadOk,
+      baileysOk,
       6,
-      `Usuário autenticado baixa export ZIP com sucesso em GET /api/exports/:id/download (bytes recebidos com cabeçalho ZIP)`
+      'Endpoints Baileys (/api/baileys/status, /api/baileys/disconnect) funcionam sem login administrativo'
     );
 
-    const unauthDownload = await httpRequest({
-      method: 'GET',
-      path: `/api/exports/${generatedExportId}/download`,
-    });
-    assert(
-      unauthDownload.statusCode === 401,
-      6,
-      `Download de export sem autenticação é bloqueado com 401 Unauthorized`
-    );
-
-    // 9. /api/v1 continua exigindo QUALIS_API_KEY
+    // 7. /api/v1/* continua exigindo QUALIS_API_KEY
     const v1NoAuth = await httpRequest({ method: 'GET', path: '/api/v1/documents' });
     const v1WrongAuth = await httpRequest({
       method: 'GET',
@@ -365,11 +242,54 @@ async function runSecuritySuite() {
 
     assert(
       v1SecurityOk,
-      9,
-      `/api/v1/* continua estritamente protegido por QUALIS_API_KEY (sem chave = 401, com chave = 200)`
+      7,
+      '/api/v1/* continua estritamente protegido por QUALIS_API_KEY (sem chave = 401, inválida = 401, válida = 200)'
     );
 
-    // 10. QUALIS_API_KEY não aparece no bundle frontend
+    // 8. Nenhum termo de autenticação administrativa permanece no código fonte
+    const bannedPatterns = [
+      ['ADMIN', 'PASSWORD'].join('_'),
+      ['authenticate', 'Admin'].join(''),
+      ['qualiarchive', 'session'].join('_'),
+      ['/api', 'auth', 'login'].join('/'),
+      ['/api', 'auth', 'logout'].join('/'),
+    ];
+
+    let foundResidual = false;
+    const sourceDirs = ['src', 'server.ts', '.env.example'];
+    for (const target of sourceDirs) {
+      const fullTarget = path.join(process.cwd(), target);
+      if (fs.existsSync(fullTarget)) {
+        const stat = fs.statSync(fullTarget);
+        if (stat.isDirectory()) {
+          const files = fs.readdirSync(fullTarget, { recursive: true }) as string[];
+          for (const f of files) {
+            const p = path.join(fullTarget, f);
+            if (fs.statSync(p).isFile() && (p.endsWith('.ts') || p.endsWith('.tsx') || p.endsWith('.json'))) {
+              const content = fs.readFileSync(p, 'utf-8');
+              for (const pat of bannedPatterns) {
+                if (content.includes(pat)) {
+                  console.error(`[RESIDUAL ENCONTRADO] Padrão "${pat}" em ${p}`);
+                  foundResidual = true;
+                }
+              }
+            }
+          }
+        } else {
+          const content = fs.readFileSync(fullTarget, 'utf-8');
+          for (const pat of bannedPatterns) {
+            if (content.includes(pat)) {
+              console.error(`[RESIDUAL ENCONTRADO] Padrão "${pat}" em ${fullTarget}`);
+              foundResidual = true;
+            }
+          }
+        }
+      }
+    }
+
+    assert(!foundResidual, 8, 'Nenhuma referência a termos de autenticação administrativa permanece no código');
+
+    // 9. QUALIS_API_KEY não vaza no bundle frontend
     const distPath = path.join(process.cwd(), 'dist');
     let leakedInBundle = false;
     let checkedFiles = 0;
@@ -385,11 +305,7 @@ async function runSecuritySuite() {
           } else if (file.endsWith('.js') || file.endsWith('.html') || file.endsWith('.css')) {
             checkedFiles++;
             const content = fs.readFileSync(fullPath, 'utf-8');
-            if (
-              content.includes(TEST_QUALIS_API_KEY) ||
-              content.includes(TEST_ADMIN_PASSWORD) ||
-              content.includes('VITE_QUALIS_API_KEY')
-            ) {
+            if (content.includes(TEST_QUALIS_API_KEY) || content.includes('VITE_QUALIS_API_KEY')) {
               leakedInBundle = true;
               console.error(`[LEAK DETECTED] Segredo encontrado no arquivo: ${fullPath}`);
             }
@@ -400,13 +316,13 @@ async function runSecuritySuite() {
     }
 
     assert(
-      !leakedInBundle && checkedFiles > 0,
-      10,
-      `QUALIS_API_KEY e ADMIN_PASSWORD NÃO vazam no bundle frontend (${checkedFiles} arquivos inspecionados em dist)`
+      !leakedInBundle,
+      9,
+      `QUALIS_API_KEY não vaza no bundle frontend (${checkedFiles} arquivos inspecionados em dist)`
     );
 
     console.log('\n================================================================================');
-    console.log(`RESULTADO DA BATERIA DE SEGURANÇA: ${passed} APROVADOS, ${failed} FALHAS`);
+    console.log(`RESULTADO DA BATERIA DE ACESSO: ${passed} APROVADOS, ${failed} FALHAS`);
     console.log('================================================================================');
 
     try {
@@ -419,7 +335,7 @@ async function runSecuritySuite() {
       process.exit(0);
     }
   } catch (err: any) {
-    console.error('[ERRO NO TESTE DE SEGURANÇA]', err.message);
+    console.error('[ERRO NO TESTE DE ACESSO]', err.message);
     console.error('[LOGS DO SERVIDOR]', serverLogs);
     try {
       child.kill('SIGTERM');

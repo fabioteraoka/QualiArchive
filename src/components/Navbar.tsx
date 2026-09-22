@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldCheck, Radio, Server, HardDrive, FileText, CheckCircle2, LogOut } from 'lucide-react';
+import { ShieldCheck, Radio, Server, HardDrive, FileText, CheckCircle2 } from 'lucide-react';
 import { AgentStatusInfo } from '../types';
 
 interface NavbarProps {
@@ -9,7 +9,6 @@ interface NavbarProps {
   onOpenSimulator: () => void;
   onRestartAgent: () => void;
   restarting: boolean;
-  onLogout?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -19,7 +18,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenSimulator,
   onRestartAgent,
   restarting,
-  onLogout,
 }) => {
   return (
     <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-30 text-white shadow-md">
@@ -90,17 +88,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               <Radio className="w-3.5 h-3.5" />
               <span>Simular Envio WhatsApp</span>
             </button>
-
-            {onLogout && (
-              <button
-                onClick={onLogout}
-                title="Encerrar sessão administrativa"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-all cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5 text-slate-400" />
-                <span className="hidden sm:inline">Sair</span>
-              </button>
-            )}
           </div>
         </div>
 
