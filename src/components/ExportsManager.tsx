@@ -36,7 +36,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   const fetchExports = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/v1/exports');
+      const res = await fetch('/api/exports');
       if (res.ok) {
         const json = await res.json();
         setExports(json.data || []);
@@ -56,7 +56,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
     setGenerating(true);
     setFeedback(null);
     try {
-      const res = await fetch('/api/v1/exports', {
+      const res = await fetch('/api/exports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ year: selectedYear, month: selectedMonth }),

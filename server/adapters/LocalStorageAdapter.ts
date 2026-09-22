@@ -128,7 +128,24 @@ export class LocalStorageAdapter implements StorageAdapter {
     // 1. Verificar no caminho direto
     const localCandidate = path.join(this.baseDir, storagePath);
     if (fs.existsSync(localCandidate)) {
-      return { buffer: fs.readFileSync(localCandidate), filePath: localCandidate };
+      const stat = fs.statSync(localCandidate);
+      if (stat.isFile()) {
+        return { buffer: fs.readFileSync(localCandidate), filePath: localCandidate };
+      }
+      if (stat.isDirectory()) {
+        const fileInDir = path.join(localCandidate, storedFileName);
+        if (fs.existsSync(fileInDir) && fs.statSync(fileInDir).isFile()) {
+          return { buffer: fs.readFileSync(fileInDir), filePath: fileInDir };
+        }
+        const files = fs.readdirSync(localCandidate);
+        const orig = files.find(f => f.startsWith('original.'));
+        if (orig) {
+          const origPath = path.join(localCandidate, orig);
+          if (fs.statSync(origPath).isFile()) {
+            return { buffer: fs.readFileSync(origPath), filePath: origPath };
+          }
+        }
+      }
     }
 
     // 2. Busca recursiva por docId

@@ -251,6 +251,37 @@ async function startServer() {
   // ==========================================
   app.use('/api/v1', apiV1Router);
 
+  // Operational internal dashboard routes for exports (reusing exportService safely)
+  app.get('/api/exports', (req: Request, res: Response) => {
+    const exportsList = db.getExports();
+    res.json({
+      total: exportsList.length,
+      data: exportsList,
+    });
+  });
+
+  app.post('/api/exports', async (req: Request, res: Response) => {
+    try {
+      const now = new Date();
+      const year = req.body.year ? parseInt(req.body.year, 10) : now.getFullYear();
+      const month = req.body.month ? parseInt(req.body.month, 10) : now.getMonth() + 1;
+
+      if (month < 1 || month > 12) {
+        res.status(400).json({ error: 'Mês inválido. Deve ser entre 1 e 12.' });
+        return;
+      }
+
+      const exportRecord = await exportService.generateMonthlyExport({ year, month });
+      res.status(201).json({
+        success: true,
+        message: `Pacote de exportação mensal para ${year}/${String(month).padStart(2, '0')} gerado com sucesso.`,
+        export: exportRecord,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
   // Download export package zip
   app.get('/api/exports/:id/download', (req: Request, res: Response) => {
     const exp = db.getExportById(req.params.id);

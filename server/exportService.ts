@@ -35,6 +35,13 @@ export interface ValidationPreDeleteReport {
 }
 
 export class ExportService {
+  constructor() {
+    const exportsDir = this.getExportsDir();
+    if (!fs.existsSync(exportsDir)) {
+      fs.mkdirSync(exportsDir, { recursive: true });
+    }
+  }
+
   /**
    * Generates standard monthly export package:
    * documents.csv, documents.json, checksums.sha256, README.txt, and original untouched files.
