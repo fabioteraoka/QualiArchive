@@ -1,4 +1,6 @@
-import makeWASocket, {
+import * as BaileysPkg from '@whiskeysockets/baileys';
+import {
+  makeWASocket as rawMakeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
   downloadMediaMessage,
@@ -13,6 +15,29 @@ import { db } from './db';
 import { agent } from './agent';
 import { BaileysStatusInfo, DetectedGroup } from '../src/types';
 import { resolveConfigPath } from './pathUtils';
+
+// Resolução de compatibilidade de makeWASocket para CJS (esbuild bundle em produção) e ESM (tsx em dev)
+function resolveMakeWASocket(): typeof rawMakeWASocket {
+  if (typeof rawMakeWASocket === 'function') {
+    return rawMakeWASocket;
+  }
+  const pkg = BaileysPkg as any;
+  if (typeof pkg.makeWASocket === 'function') {
+    return pkg.makeWASocket;
+  }
+  if (typeof pkg.default === 'function') {
+    return pkg.default;
+  }
+  if (typeof pkg.default?.makeWASocket === 'function') {
+    return pkg.default.makeWASocket;
+  }
+  if (typeof pkg.default?.default === 'function') {
+    return pkg.default.default;
+  }
+  return rawMakeWASocket;
+}
+
+const makeWASocket = resolveMakeWASocket();
 
 const AUTH_DIR = resolveConfigPath(process.env.BAILEYS_AUTH_PATH, 'data/baileys_auth');
 
