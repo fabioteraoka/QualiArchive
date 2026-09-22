@@ -10,6 +10,18 @@ import { testRunner } from './server/testRunner';
 import { baileysConnector } from './server/baileysConnector';
 import { apiV1Router } from './server/apiV1';
 import { exportService } from './server/exportService';
+import crypto from 'crypto';
+import {
+  authenticateAdmin,
+  getAdminPassword,
+  isAuthConfigured,
+  createSession,
+  validateSession,
+  deleteSession,
+  getCookie,
+  setSessionCookie,
+  clearSessionCookie,
+} from './server/adminAuth';
 
 dotenv.config();
 
@@ -37,7 +49,7 @@ async function startServer() {
   // SPECIFIED API ROUTES (Section 24)
   // ==========================================
 
-  // 1. GET /health & /api/health
+  // 1. GET /health & /api/health (Público - Render Healthcheck)
   const handleHealth = (req: Request, res: Response) => {
     const status = db.getAgentStatus();
     res.json({
@@ -53,6 +65,111 @@ async function startServer() {
   };
   app.get('/health', handleHealth);
   app.get('/api/health', handleHealth);
+
+  // ==========================================
+  // AUTENTICAÇÃO ADMINISTRATIVA DO DASHBOARD
+  // ==========================================
+
+  // POST /api/auth/login
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const { password } = req.body || {};
+    const configuredPassword = getAdminPassword();
+
+    if (!isAuthConfigured()) {
+      res.status(503).json({
+        error: 'Credencial administrativa não configurada no servidor. Defina ADMIN_PASSWORD no ambiente.',
+        code: 'ADMIN_CREDENTIAL_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    if (!password || typeof password !== 'string') {
+      res.status(400).json({ error: 'Senha é obrigatória.' });
+      return;
+    }
+
+    const inputBuf = Buffer.from(password);
+    const expectedBuf = Buffer.from(configuredPassword);
+
+    if (inputBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(inputBuf, expectedBuf)) {
+      res.status(401).json({
+        error: 'Credenciais inválidas. Verifique a senha informada.',
+        code: 'INVALID_CREDENTIALS',
+      });
+      return;
+    }
+
+    const sessionToken = createSession({ username: 'admin', role: 'admin' });
+    setSessionCookie(res, sessionToken);
+
+    res.json({
+      success: true,
+      message: 'Autenticação administrativa realizada com sucesso.',
+      user: { username: 'admin', role: 'admin' },
+    });
+  });
+
+  // POST /api/auth/logout
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    const token = getCookie(req, 'qualiarchive_session');
+    if (token) {
+      deleteSession(token);
+    }
+    clearSessionCookie(res);
+    res.json({ success: true, message: 'Sessão administrativa encerrada.' });
+  });
+
+  // GET /api/auth/status & /api/auth/me
+  const handleAuthStatus = (req: Request, res: Response) => {
+    const token = getCookie(req, 'qualiarchive_session');
+    const session = token ? validateSession(token) : null;
+    res.json({
+      authenticated: Boolean(session),
+      user: session ? session.user : null,
+      authConfigured: isAuthConfigured(),
+    });
+  };
+  app.get('/api/auth/status', handleAuthStatus);
+  app.get('/api/auth/me', handleAuthStatus);
+
+  // ==========================================
+  // MIDDLEWARE DE PROTEÇÃO ADMINISTRATIVA
+  // Intercepta rotas internas /api/* e rotas operacionais /groups, /documents, /logs, /diagnostic
+  // Mantém /health, /api/auth/*, /api/webhook/* e /api/v1/* com seus fluxos específicos
+  // ==========================================
+  app.use((req: Request, res: Response, next) => {
+    const p = req.path;
+
+    // Rotas públicas ou com autenticação própria
+    const isPublic =
+      p === '/health' ||
+      p === '/api/health' ||
+      p === '/api/auth/login' ||
+      p === '/api/auth/logout' ||
+      p === '/api/auth/status' ||
+      p === '/api/auth/me' ||
+      p === '/api/webhook/whatsapp' ||
+      p.startsWith('/api/v1');
+
+    if (isPublic) {
+      return next();
+    }
+
+    // Rotas da API interna e aliases administrativos exigem autenticação administrativa
+    const isProtected =
+      p.startsWith('/api/') ||
+      p.startsWith('/groups') ||
+      p.startsWith('/documents') ||
+      p === '/logs' ||
+      p === '/diagnostic';
+
+    if (isProtected) {
+      return authenticateAdmin(req, res, next);
+    }
+
+    // Requisições normais de assets estáticos ou SPA
+    next();
+  });
 
   // 2. GET /groups & /api/groups
   const handleGetGroups = (req: Request, res: Response) => {

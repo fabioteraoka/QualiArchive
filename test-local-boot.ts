@@ -12,12 +12,14 @@ import http from 'http';
 import crypto from 'crypto';
 
 const TEST_PORT = String(3900 + Math.floor(Math.random() * 500));
+const TEST_ADMIN_KEY = 'test_boot_key_2026';
 
 // 1. Garantir ambiente estritamente local e sem nenhuma variável FIREBASE_*
 const testEnv: Record<string, string | undefined> = {
   ...process.env,
   PORT: TEST_PORT,
   STORAGE_MODE: 'local',
+  QUALIS_API_KEY: TEST_ADMIN_KEY,
 };
 
 delete testEnv.FIREBASE_PROJECT_ID;
@@ -60,7 +62,10 @@ function pollDiagnostic(retries = 20): Promise<any> {
         {
           method: 'GET',
           agent: false,
-          headers: { Connection: 'close' },
+          headers: {
+            Connection: 'close',
+            Authorization: `Bearer ${TEST_ADMIN_KEY}`,
+          },
         },
         (res) => {
           let body = '';
@@ -144,6 +149,7 @@ async function runTest() {
             'Content-Type': `multipart/form-data; boundary=${testBoundary}`,
             'Content-Length': postPayload.length,
             Connection: 'close',
+            Authorization: `Bearer ${TEST_ADMIN_KEY}`,
           },
         },
         (postRes) => {

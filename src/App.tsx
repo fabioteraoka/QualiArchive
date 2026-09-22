@@ -11,6 +11,7 @@ import { UploadSimulatorModal } from './components/UploadSimulatorModal';
 import { TechnicalAnalysisView } from './components/TechnicalAnalysisView';
 import { BaileysLocalManager } from './components/BaileysLocalManager';
 import { ExportsManager } from './components/ExportsManager';
+import { AdminLoginView } from './components/AdminLoginView';
 import { DocumentRecord, WhitelistGroup, CaptureLogEntry, AgentStatusInfo } from './types';
 import { ShieldCheck, RefreshCw, FileText, ArrowRight } from 'lucide-react';
 
@@ -24,6 +25,8 @@ export default function App() {
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [authConfigured, setAuthConfigured] = useState<boolean>(true);
 
   // Helper to parse JSON safely avoiding unexpected '<' HTML doctype errors
   const parseJsonSafely = async <T,>(res: Response, fallback: T): Promise<T> => {
@@ -39,6 +42,26 @@ export default function App() {
     }
   };
 
+  // Check admin session status
+  const checkAuth = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/status');
+      if (res.ok) {
+        const data = await res.json();
+        setAuthenticated(Boolean(data.authenticated));
+        if (data.authConfigured !== undefined) {
+          setAuthConfigured(Boolean(data.authConfigured));
+        }
+        return Boolean(data.authenticated);
+      }
+      setAuthenticated(false);
+      return false;
+    } catch {
+      setAuthenticated(false);
+      return false;
+    }
+  }, []);
+
   // Fetch all core data
   const fetchData = useCallback(async () => {
     try {
@@ -48,6 +71,11 @@ export default function App() {
         fetch('/api/groups'),
         fetch('/api/logs?limit=100'),
       ]);
+
+      if (resStatus.status === 401 || resDocs.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
 
       const [newStatus, newDocs, newGroups, newLogs] = await Promise.all([
         parseJsonSafely<AgentStatusInfo | null>(resStatus, null),
@@ -68,10 +96,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 3000);
+    checkAuth().then((isAuth) => {
+      if (isAuth) {
+        fetchData();
+      }
+    });
+
+    const interval = setInterval(() => {
+      if (authenticated) {
+        fetchData();
+      }
+    }, 3000);
     return () => clearInterval(interval);
-  }, [fetchData]);
+  }, [checkAuth, fetchData, authenticated]);
+
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {}
+    setAuthenticated(false);
+    setStatus(null);
+    setDocuments([]);
+    setGroups([]);
+    setLogs([]);
+  };
 
   // Handle group status toggle
   const handleToggleGroup = async (groupId: string) => {
@@ -171,6 +219,27 @@ export default function App() {
     }
   };
 
+  if (authenticated === null) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-400 gap-3">
+        <div className="w-6 h-6 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+        <span className="text-xs font-medium tracking-wide">Iniciando QualiArchive...</span>
+      </div>
+    );
+  }
+
+  if (authenticated === false) {
+    return (
+      <AdminLoginView
+        authConfigured={authConfigured}
+        onLoginSuccess={() => {
+          setAuthenticated(true);
+          fetchData();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-100 text-slate-800 flex flex-col font-sans antialiased">
       {/* Navbar */}
@@ -181,6 +250,7 @@ export default function App() {
         onOpenSimulator={() => setIsSimulatorOpen(true)}
         onRestartAgent={handleRestartAgent}
         restarting={restarting}
+        onLogout={handleLogout}
       />
 
       {/* Main Content Container */}
