@@ -5,6 +5,8 @@ import {
   AgentStatusInfo,
   DetectedGroup,
   ExportPackageRecord,
+  PreservationQueueItem,
+  QueueItemStatus,
 } from '../../src/types';
 
 export interface StorageSaveResult {
@@ -66,6 +68,18 @@ export interface DatabaseAdapter {
     status?: string;
   }): DocumentRecord[];
   insertDocument(doc: DocumentRecord): Promise<void>;
+  findDocumentByWhatsAppMessageId(messageId: string): DocumentRecord | undefined;
+  getQueueItems(status?: QueueItemStatus): PreservationQueueItem[];
+  getQueueItemByMessageId(messageId: string): PreservationQueueItem | undefined;
+  enqueuePreservationItem(
+    item: Omit<PreservationQueueItem, 'id' | 'createdAt' | 'updatedAt'>
+  ): Promise<PreservationQueueItem | null>;
+  updateQueueItemStatus(
+    messageId: string,
+    status: QueueItemStatus,
+    extra?: Partial<PreservationQueueItem>
+  ): Promise<void>;
+  isMessageProcessedOrQueued(messageId: string): boolean;
   updateDocument(id: string, updates: Partial<DocumentRecord>): Promise<DocumentRecord | undefined>;
   deleteDocument(id: string): Promise<boolean>;
   deleteDocumentMetadata(id: string): Promise<{ deleted: boolean; document?: DocumentRecord }>;

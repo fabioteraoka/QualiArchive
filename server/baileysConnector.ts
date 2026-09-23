@@ -13,7 +13,8 @@ import path from 'path';
 import fs from 'fs';
 import { db } from './db';
 import { agent } from './agent';
-import { BaileysStatusInfo, DetectedGroup } from '../src/types';
+import { preservationQueue } from './preservationQueue';
+import { BaileysStatusInfo, DetectedGroup, MinimalMediaMessageData } from '../src/types';
 import { resolveConfigPath } from './pathUtils';
 
 // Resolução de compatibilidade de makeWASocket para CJS (esbuild bundle em produção) e ESM (tsx em dev)
@@ -139,9 +140,18 @@ class BaileysConnector {
         });
       });
 
-      // Handle incoming messages
+      // Handle incoming messages (notify and append for resilience)
       this.sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        if (type !== 'notify') return;
+        if (type !== 'notify' && type !== 'append') return;
+
+        if (type === 'append') {
+          console.log(`[Baileys] append received messages=${messages.length}`);
+          db.addLog({
+            step: 'APPEND_RECEBIDO',
+            message: `[Baileys] append received messages=${messages.length}`,
+            level: 'INFO',
+          });
+        }
 
         for (const msg of messages) {
           try {
@@ -153,6 +163,27 @@ class BaileysConnector {
               message: `Exceção ao processar mensagem do WhatsApp: ${err?.message || err}`,
               level: 'ERROR',
             });
+          }
+        }
+      });
+
+      // Handle history sync messages
+      this.sock.ev.on('messaging-history.set', async ({ messages }) => {
+        const count = messages?.length || 0;
+        console.log(`[Baileys] history sync received messages=${count}`);
+        db.addLog({
+          step: 'HISTORICO_SYNC_RECEBIDO',
+          message: `[Baileys] history sync received messages=${count}`,
+          level: 'INFO',
+        });
+
+        if (messages && messages.length > 0) {
+          for (const msg of messages) {
+            try {
+              await this.handleIncomingMessage(msg);
+            } catch (err: any) {
+              console.error('[Baileys] Erro ao processar mensagem do histórico:', err);
+            }
           }
         }
       });
@@ -184,7 +215,7 @@ class BaileysConnector {
     }
   }
 
-  private async handleIncomingMessage(m: proto.IWebMessageInfo): Promise<void> {
+  public async handleIncomingMessage(m: proto.IWebMessageInfo): Promise<void> {
     if (!m.key || m.key.fromMe) {
       return; // Ignore sent by agent itself
     }
@@ -271,7 +302,7 @@ class BaileysConnector {
       return;
     }
 
-    // Media detected - prepare download
+    // Media detected - prepare queue item
     let fileName = 'anexo.bin';
     let mimeType = 'application/octet-stream';
 
@@ -290,78 +321,77 @@ class BaileysConnector {
       mimeType = audioMsg.mimetype || 'audio/ogg';
     }
 
-    db.addLog({
-      step: 'ANEXO_IDENTIFICADO',
-      message: `Anexo detectado no grupo autorizado: '${fileName}' (${mimeType}). Iniciando download seguro...`,
-      level: 'INFO',
-      groupId: remoteJid,
-      groupName: authCheck.group?.name,
-    });
+    const whatsappMessageId = m.key.id;
+    if (!whatsappMessageId) return;
 
-    // 3. Download media with simple retry (Item 17)
-    let buffer: Buffer | null = null;
-    const maxRetries = 3;
-
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        db.addLog({
-          step: 'DOWNLOAD_INICIADO',
-          message: `Tentativa ${attempt}/${maxRetries} de download do anexo '${fileName}'.`,
-          level: 'INFO',
-          groupId: remoteJid,
-        });
-
-        buffer = (await downloadMediaMessage(
-          m as any,
-          'buffer',
-          {},
-          {
-            logger: pino({ level: 'silent' }) as any,
-            reuploadRequest: this.sock?.updateMediaMessage as any,
-          }
-        )) as Buffer;
-
-        if (buffer && buffer.length > 0) {
-          break; // Download succeeded!
-        }
-      } catch (dlErr: any) {
-        console.warn(`Tentativa ${attempt} falhou para ${fileName}:`, dlErr?.message);
-        if (attempt === maxRetries) {
-          db.addLog({
-            step: 'ERRO',
-            message: `Falha definitiva no download de '${fileName}' após ${maxRetries} tentativas: ${dlErr?.message}`,
-            level: 'ERROR',
-            groupId: remoteJid,
-          });
-          return;
-        }
-        // Wait 1.5 seconds before retry
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-      }
-    }
-
-    if (!buffer || buffer.length === 0) {
-      db.addLog({
-        step: 'ERRO',
-        message: `Buffer vazio recebido para '${fileName}'. Captura abortada.`,
-        level: 'ERROR',
-        groupId: remoteJid,
-      });
+    // Idempotência pré-download: verificar se mensagem já foi capturada ou está na fila ativa
+    if (preservationQueue.isAlreadyProcessedOrQueued(whatsappMessageId)) {
+      console.log(`[Queue] duplicate messageId=${whatsappMessageId} ignored`);
       return;
     }
 
-    // 4. Process and preserve attachment (Items 10, 11, 12, 13, 14, 15)
-    await agent.processIncomingAttachment({
+    const rawMessageData: MinimalMediaMessageData = {
+      key: {
+        remoteJid: m.key.remoteJid,
+        id: m.key.id,
+        fromMe: m.key.fromMe,
+        participant: m.key.participant,
+      },
+      message: {
+        documentMessage: docMsg ? { ...docMsg } : undefined,
+        imageMessage: imageMsg ? { ...imageMsg } : undefined,
+        videoMessage: videoMsg ? { ...videoMsg } : undefined,
+        audioMessage: audioMsg ? { ...audioMsg } : undefined,
+      },
+      messageTimestamp: m.messageTimestamp ? Number(m.messageTimestamp) : Date.now(),
+    };
+
+    const receivedAt = m.messageTimestamp
+      ? new Date(Number(m.messageTimestamp) * 1000).toISOString()
+      : new Date().toISOString();
+
+    await preservationQueue.enqueue({
+      whatsappMessageId,
       groupId: authCheck.group?.id || remoteJid,
       groupName: authCheck.group?.name || remoteJid,
       senderId,
       senderName,
       fileName,
       mimeType,
-      fileBuffer: buffer,
-      whatsappMessageId: m.key.id || undefined,
-      mediaId: docMsg?.fileSha256 ? Buffer.from(docMsg.fileSha256).toString('hex') : m.key.id || undefined,
+      receivedAt,
+      rawMessageData,
     });
+  }
+
+  public async syncActiveGroups(): Promise<void> {
+    if (!this.sock) return;
+    try {
+      console.log('[Baileys] group sync started');
+      db.addLog({
+        step: 'GRUPO_SYNC_INICIADO',
+        message: '[Baileys] group sync started',
+        level: 'INFO',
+      });
+
+      const participating = await this.sock.groupFetchAllParticipating();
+      const groupsList = Object.values(participating || {});
+
+      for (const group of groupsList) {
+        if (group && group.id && group.subject) {
+          db.recordDetectedGroup(group.id, group.subject);
+          db.updateGroupNameByJid(group.id, group.subject);
+        }
+      }
+
+      console.log(`[Baileys] group sync completed groups=${groupsList.length}`);
+      db.addLog({
+        step: 'GRUPO_SYNC_CONCLUIDO',
+        message: `[Baileys] group sync completed groups=${groupsList.length}`,
+        level: 'INFO',
+      });
+    } catch (err: any) {
+      console.error('[Baileys] Falha ao sincronizar grupos ativos:', err);
+    }
   }
 
   // Query real group metadata from WhatsApp (Parte 1 - Itens 3, 4, 9, 10)
@@ -449,12 +479,26 @@ class BaileysConnector {
         message: `WhatsApp conectado com sucesso via Baileys local. Número: ${this.phoneNumber}`,
         level: 'SUCCESS',
       });
+
+      // Passa socket ativo para a fila de preservação
+      preservationQueue.setSocket(this.sock);
+
+      // Sincronização ativa de grupos ao abrir conexão
+      this.syncActiveGroups().catch((syncErr) => {
+        console.error('[Baileys] Erro ao sincronizar grupos:', syncErr);
+      });
+
+      // Retomada resiliente de itens pendentes/interrompidos
+      preservationQueue.resumePending(this.sock).catch((resumeErr) => {
+        console.error('[Baileys] Erro ao retomar fila de preservação:', resumeErr);
+      });
     }
 
     if (connection === 'close') {
       this.status = 'DESCONECTADO';
       this.qrCodeDataUrl = null;
       this.isInitializing = false;
+      preservationQueue.setSocket(null);
 
       const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
       const isLoggedOut = statusCode === DisconnectReason.loggedOut;

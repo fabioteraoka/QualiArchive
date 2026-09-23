@@ -10,6 +10,7 @@ import { testRunner } from './server/testRunner';
 import { baileysConnector } from './server/baileysConnector';
 import { apiV1Router } from './server/apiV1';
 import { exportService } from './server/exportService';
+import { preservationQueue } from './server/preservationQueue';
 import crypto from 'crypto';
 
 dotenv.config();
@@ -743,6 +744,16 @@ async function startServer() {
     res.json({ received: true, result });
   });
 
+  // Preservation Queue inspection endpoint
+  app.get('/api/preservation-queue', (_req: Request, res: Response) => {
+    const items = db.getQueueItems();
+    res.json({
+      success: true,
+      total: items.length,
+      items,
+    });
+  });
+
   // ==========================================
   // VITE MIDDLEWARE / STATIC ASSETS
   // ==========================================
@@ -763,6 +774,11 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[QualiArchive POC] Server running on http://0.0.0.0:${PORT}`);
+
+    // Retomada da fila de preservação no boot da aplicação (crash recovery)
+    preservationQueue.resumePending().catch((err) => {
+      console.warn('[Queue] Falha ao retomar itens pendentes no boot:', err?.message || err);
+    });
 
     // Auto-reconexão Baileys no boot se existir sessão salva em BAILEYS_AUTH_PATH (Render / Local)
     if (baileysConnector.hasExistingAuth()) {

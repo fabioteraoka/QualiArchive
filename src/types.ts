@@ -70,6 +70,43 @@ export interface WhitelistGroup {
 
 export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'SUCCESS';
 
+export type QueueItemStatus = 'DISCOVERED' | 'QUEUED' | 'DOWNLOADING' | 'PRESERVED' | 'FAILED';
+
+export interface MinimalMediaMessageData {
+  key: {
+    remoteJid?: string | null;
+    id?: string | null;
+    fromMe?: boolean | null;
+    participant?: string | null;
+  };
+  message: {
+    documentMessage?: any;
+    imageMessage?: any;
+    videoMessage?: any;
+    audioMessage?: any;
+  };
+  messageTimestamp?: number | string | null;
+}
+
+export interface PreservationQueueItem {
+  id: string; // queue_<whatsappMessageId>
+  whatsappMessageId: string;
+  groupId: string;
+  groupName: string;
+  senderId: string;
+  senderName: string;
+  fileName: string;
+  mimeType: string;
+  receivedAt: string; // ISO String
+  status: QueueItemStatus;
+  attempts: number;
+  lastError?: string | null;
+  documentId?: string | null;
+  rawMessageData?: MinimalMediaMessageData | null;
+  createdAt: string; // ISO String
+  updatedAt: string; // ISO String
+}
+
 export interface CaptureLogEntry {
   id: string;
   timestamp: string;

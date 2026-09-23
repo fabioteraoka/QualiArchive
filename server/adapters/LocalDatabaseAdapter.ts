@@ -8,6 +8,8 @@ import {
   DetectedGroup,
   ExportPackageRecord,
   FirebaseConnectionStatus,
+  PreservationQueueItem,
+  QueueItemStatus,
 } from '../../src/types';
 import { resolveConfigPath } from '../pathUtils';
 import { DatabaseAdapter } from './interfaces';
@@ -23,6 +25,7 @@ export interface DatabaseSchema {
   exports: ExportPackageRecord[];
   agentStartedAt: string;
   detectedGroups?: DetectedGroup[];
+  preservationQueue?: PreservationQueueItem[];
 }
 
 export const INITIAL_GROUPS: WhitelistGroup[] = [
@@ -78,6 +81,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
         const parsed = JSON.parse(raw);
         if (!parsed.exports) parsed.exports = [];
         if (!parsed.detectedGroups) parsed.detectedGroups = [];
+        if (!parsed.preservationQueue) parsed.preservationQueue = [];
 
         parsed.documents = parsed.documents.map((d: any) => ({
           documentType: d.documentType || 'NAO_CLASSIFICADO',
@@ -103,6 +107,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
       exports: [],
       agentStartedAt: new Date().toISOString(),
       detectedGroups: [],
+      preservationQueue: [],
     };
     this.persistSync(defaultData);
     return defaultData;
@@ -213,6 +218,75 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
       group.updatedAt = new Date().toISOString();
     }
     this.persistSync(this.data);
+  }
+
+  public findDocumentByWhatsAppMessageId(messageId: string): DocumentRecord | undefined {
+    if (!messageId) return undefined;
+    return this.data.documents.find((d) => d.whatsappMessageId === messageId && d.status !== 'ERRO');
+  }
+
+  public getQueueItems(status?: QueueItemStatus): PreservationQueueItem[] {
+    this.data.preservationQueue = this.data.preservationQueue || [];
+    if (status) {
+      return this.data.preservationQueue.filter((item) => item.status === status);
+    }
+    return [...this.data.preservationQueue];
+  }
+
+  public getQueueItemByMessageId(messageId: string): PreservationQueueItem | undefined {
+    this.data.preservationQueue = this.data.preservationQueue || [];
+    return this.data.preservationQueue.find((item) => item.whatsappMessageId === messageId);
+  }
+
+  public async enqueuePreservationItem(
+    item: Omit<PreservationQueueItem, 'id' | 'createdAt' | 'updatedAt'>
+  ): Promise<PreservationQueueItem | null> {
+    this.data.preservationQueue = this.data.preservationQueue || [];
+    const existing = this.data.preservationQueue.find((q) => q.whatsappMessageId === item.whatsappMessageId);
+    if (existing) {
+      return null; // Já está na fila
+    }
+    const now = new Date().toISOString();
+    const newItem: PreservationQueueItem = {
+      ...item,
+      id: `queue_${item.whatsappMessageId}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.preservationQueue.push(newItem);
+    this.persistSync(this.data);
+    return newItem;
+  }
+
+  public async updateQueueItemStatus(
+    messageId: string,
+    status: QueueItemStatus,
+    extra?: Partial<PreservationQueueItem>
+  ): Promise<void> {
+    this.data.preservationQueue = this.data.preservationQueue || [];
+    const item = this.data.preservationQueue.find((q) => q.whatsappMessageId === messageId);
+    if (!item) return;
+    item.status = status;
+    item.updatedAt = new Date().toISOString();
+    if (extra) {
+      Object.assign(item, extra);
+    }
+    this.persistSync(this.data);
+  }
+
+  public isMessageProcessedOrQueued(messageId: string): boolean {
+    if (!messageId) return false;
+    // 1. Checar se já foi transformado em DocumentRecord válido
+    if (this.findDocumentByWhatsAppMessageId(messageId)) {
+      return true;
+    }
+    // 2. Checar se já existe na fila em estado ativo ou preservado
+    this.data.preservationQueue = this.data.preservationQueue || [];
+    const queueItem = this.data.preservationQueue.find((q) => q.whatsappMessageId === messageId);
+    if (queueItem && ['DISCOVERED', 'QUEUED', 'DOWNLOADING', 'PRESERVED'].includes(queueItem.status)) {
+      return true;
+    }
+    return false;
   }
 
   public async updateDocument(id: string, updates: Partial<DocumentRecord>): Promise<DocumentRecord | undefined> {
