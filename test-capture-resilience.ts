@@ -40,6 +40,14 @@ async function runTests() {
   const TEST_GROUP_JID = '120363024829384729@g.us';
   const TEST_GROUP_NAME = 'IMPACTO - TESTE';
 
+  // Garante que o grupo autorizado de teste existe na base
+  const existingTestGroup = db.getGroups().find((g) => g.jid === TEST_GROUP_JID);
+  if (!existingTestGroup) {
+    await db.addGroup(TEST_GROUP_NAME, 'Grupo principal de homologação e testes de campo', TEST_GROUP_JID);
+  } else if (existingTestGroup.status !== 'ATIVO') {
+    existingTestGroup.status = 'ATIVO';
+  }
+
   // -------------------------------------------------------------
   // TESTE A: Sincronização de grupos na conexão
   // -------------------------------------------------------------

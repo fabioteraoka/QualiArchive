@@ -330,6 +330,12 @@ class BaileysConnector {
       return;
     }
 
+    const mediaMessageContent: Record<string, any> = {};
+    if (docMsg) mediaMessageContent.documentMessage = { ...docMsg };
+    else if (imageMsg) mediaMessageContent.imageMessage = { ...imageMsg };
+    else if (videoMsg) mediaMessageContent.videoMessage = { ...videoMsg };
+    else if (audioMsg) mediaMessageContent.audioMessage = { ...audioMsg };
+
     const rawMessageData: MinimalMediaMessageData = {
       key: {
         remoteJid: m.key.remoteJid,
@@ -337,12 +343,7 @@ class BaileysConnector {
         fromMe: m.key.fromMe,
         participant: m.key.participant,
       },
-      message: {
-        documentMessage: docMsg ? { ...docMsg } : undefined,
-        imageMessage: imageMsg ? { ...imageMsg } : undefined,
-        videoMessage: videoMsg ? { ...videoMsg } : undefined,
-        audioMessage: audioMsg ? { ...audioMsg } : undefined,
-      },
+      message: mediaMessageContent,
       messageTimestamp: m.messageTimestamp ? Number(m.messageTimestamp) : Date.now(),
     };
 

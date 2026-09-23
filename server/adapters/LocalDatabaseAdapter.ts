@@ -61,6 +61,20 @@ export const INITIAL_GROUPS: WhitelistGroup[] = [
   },
 ];
 
+function sanitizeMediaMessageData(raw?: any): any {
+  if (!raw) return raw;
+  const cleaned: any = { ...raw };
+  if (raw.message && typeof raw.message === 'object') {
+    cleaned.message = {};
+    for (const [key, val] of Object.entries(raw.message)) {
+      if (val !== undefined && val !== null) {
+        cleaned.message[key] = val;
+      }
+    }
+  }
+  return cleaned;
+}
+
 export class LocalDatabaseAdapter implements DatabaseAdapter {
   public readonly mode: 'local' | 'firebase' = 'local';
   protected data: DatabaseSchema;
@@ -82,6 +96,10 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
         if (!parsed.exports) parsed.exports = [];
         if (!parsed.detectedGroups) parsed.detectedGroups = [];
         if (!parsed.preservationQueue) parsed.preservationQueue = [];
+        parsed.preservationQueue = parsed.preservationQueue.map((item: any) => ({
+          ...item,
+          rawMessageData: sanitizeMediaMessageData(item.rawMessageData),
+        }));
 
         parsed.documents = parsed.documents.map((d: any) => ({
           documentType: d.documentType || 'NAO_CLASSIFICADO',
@@ -249,6 +267,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
     const now = new Date().toISOString();
     const newItem: PreservationQueueItem = {
       ...item,
+      rawMessageData: sanitizeMediaMessageData(item.rawMessageData),
       id: `queue_${item.whatsappMessageId}`,
       createdAt: now,
       updatedAt: now,

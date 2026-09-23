@@ -11,6 +11,33 @@ export const MAX_CONCURRENT_DOWNLOADS = 2;
 export const MAX_ATTEMPTS = 3;
 export const BACKOFF_DELAYS_MS = [2000, 5000, 10000]; // 2s, 5s, 10s
 
+function restoreBuffers(obj: any): any {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (obj.type === 'Buffer' && Array.isArray(obj.data)) {
+    return Buffer.from(obj.data);
+  }
+  for (const k of Object.keys(obj)) {
+    obj[k] = restoreBuffers(obj[k]);
+  }
+  return obj;
+}
+
+function prepareMessageForDownload(rawMsg: MinimalMediaMessageData): any {
+  const cleanMsg: Record<string, any> = {};
+  if (rawMsg.message) {
+    for (const [key, val] of Object.entries(rawMsg.message)) {
+      if (val !== undefined && val !== null) {
+        cleanMsg[key] = restoreBuffers(JSON.parse(JSON.stringify(val)));
+      }
+    }
+  }
+
+  return {
+    ...rawMsg,
+    message: cleanMsg,
+  };
+}
+
 export class PreservationQueueService {
   private sock: WASocket | null = null;
   private activeDownloads: Set<string> = new Set();
@@ -196,8 +223,10 @@ export class PreservationQueueService {
           throw new Error('Metadados mínimos de mídia ausentes para download.');
         }
 
+        const msgToDownload = prepareMessageForDownload(rawMsg);
+
         buffer = (await downloadMediaMessage(
-          rawMsg as any,
+          msgToDownload as any,
           'buffer',
           {},
           {

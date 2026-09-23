@@ -36,13 +36,26 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   const fetchExports = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/exports');
-      if (res.ok) {
-        const json = await res.json();
-        setExports(json.data || []);
+      // Tenta rota principal /api/exports ou /api/v1/exports com validação estrita de JSON
+      let res = await fetch('/api/exports');
+      const contentType = res.headers.get('content-type') || '';
+
+      if (!res.ok || !contentType.includes('application/json')) {
+        // Tenta rota versionada /api/v1/exports como fallback resiliente
+        const fallbackRes = await fetch('/api/v1/exports');
+        const fallbackContentType = fallbackRes.headers.get('content-type') || '';
+        if (fallbackRes.ok && fallbackContentType.includes('application/json')) {
+          res = fallbackRes;
+        } else {
+          // Servidor em aquecimento ou resposta HTML inesperada
+          return;
+        }
       }
+
+      const json = await res.json();
+      setExports(json.data || []);
     } catch (err) {
-      console.error('Failed to fetch exports:', err);
+      console.warn('Falha temporária ao consultar pacotes de exportação:', err);
     } finally {
       setLoading(false);
     }
@@ -61,6 +74,10 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ year: selectedYear, month: selectedMonth }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Servidor retornou resposta não-JSON. Tente novamente em instantes.');
+      }
       const data = await res.json();
       if (res.ok) {
         setFeedback({
