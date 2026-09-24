@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { db } from './db';
 import { storage } from './storage';
-import { exportService } from './exportService';
+import { exportService, handleExportDownload } from './exportService';
 
 export const apiV1Router = Router();
 
@@ -165,6 +165,11 @@ apiV1Router.post('/exports', async (req: Request, res: Response) => {
     res.status(500).json({ error: err?.message || String(err) });
   }
 });
+
+/**
+ * GET /api/v1/exports/:id/download
+ */
+apiV1Router.get('/exports/:id/download', handleExportDownload);
 
 /**
  * POST /api/v1/documents/:id/validate-pre-delete

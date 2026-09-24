@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { ZipArchive } from 'archiver';
 import crypto from 'crypto';
+import AdmZip from 'adm-zip';
 import { db } from './db';
 import { storage } from './storage';
 import { DocumentRecord, ExportPackageRecord } from '../src/types';
@@ -34,6 +35,28 @@ export interface ValidationPreDeleteReport {
   warning?: string;
 }
 
+export interface ZipValidationResult {
+  valid: boolean;
+  entriesCount: number;
+  entries: string[];
+  missingEntries: string[];
+  hashesMatched: number;
+  error?: string;
+}
+
+/**
+ * Computes SHA-256 of a physical file via streaming without loading whole file into RAM.
+ */
+export async function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
+
 export class ExportService {
   constructor() {
     const exportsDir = this.getExportsDir();
@@ -45,7 +68,7 @@ export class ExportService {
   /**
    * Generates standard monthly export package:
    * documents.csv, documents.json, checksums.sha256, README.txt, and original untouched files.
-   * Compresses to ZIP, calculates SHA-256 of the ZIP package, and uploads to Cloud Storage.
+   * Compresses to ZIP, calculates SHA-256 of the physical ZIP package, and performs strict validation.
    */
   public async generateMonthlyExport(options: GenerateExportOptions): Promise<ExportPackageRecord> {
     const { year, month } = options;
@@ -53,9 +76,11 @@ export class ExportService {
     const periodFormatted = `${year}/${monthPadded}`;
     const periodQuery = `${year}-${monthPadded}`;
 
+    const exportId = `EXP-${year}-${monthPadded}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    console.log(`[Export] generation started id=${exportId}`);
+
     // 1. Fetch matching documents for that month
     const documents = db.queryDocuments({ month: periodQuery });
-    const exportId = `EXP-${year}-${monthPadded}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
 
     db.addLog({
       step: 'EXPORTACAO_INICIADA',
@@ -80,13 +105,26 @@ export class ExportService {
     const typesCount: Record<string, number> = {};
     const groupsCount: Record<string, number> = {};
 
-    // Prepare archive streaming promise
+    // Prepare archive streaming promise with robust event handling
     const archivePromise = new Promise<void>((resolve, reject) => {
-      outputStream.on('close', resolve);
-      archive.on('error', reject);
+      outputStream.on('close', () => resolve());
+      outputStream.on('error', (err) => {
+        reject(new Error(`Erro ao gravar stream do arquivo ZIP em disco: ${err.message}`));
+      });
+      archive.on('error', (err: any) => {
+        reject(new Error(`Erro na criação do arquivo ZIP: ${err?.message || err}`));
+      });
+      archive.on('warning', (err: any) => {
+        if (err.code !== 'ENOENT') {
+          console.warn('[Export] Archiver warning:', err);
+        }
+      });
     });
 
     archive.pipe(outputStream);
+
+    // Explicit directory entry for Windows File Explorer compatibility
+    archive.append(Buffer.alloc(0), { name: 'arquivos_originais/' });
 
     // 2. Add original files and calculate checksums
     for (const doc of documents) {
@@ -94,11 +132,14 @@ export class ExportService {
       typesCount[doc.documentType] = (typesCount[doc.documentType] || 0) + 1;
       groupsCount[doc.groupName] = (groupsCount[doc.groupName] || 0) + 1;
 
+      // Add subdirectory entry for this document
+      archive.append(Buffer.alloc(0), { name: `arquivos_originais/${doc.id}/` });
+
       // Retrieve original file buffer
       const fileData = await storage.getStoredFile(doc.storagePath, doc.storedFileName, doc.id);
       if (fileData?.buffer) {
         const calculatedSha = storage.computeSha256(fileData.buffer);
-        if (calculatedSha === doc.sha256) {
+        if (calculatedSha.toLowerCase() === doc.sha256.toLowerCase()) {
           hashesMatched += 1;
         }
 
@@ -242,19 +283,85 @@ estritamente independentes.
 `;
     archive.append(readmeContent, { name: 'README.txt' });
 
-    // Finalize ZIP creation
+    // Finalize ZIP creation and await outputStream closure
     await archive.finalize();
     await archivePromise;
 
-    // Calculate ZIP file SHA-256 & size
-    const zipBuffer = fs.readFileSync(zipLocalPath);
-    const zipSha256 = storage.computeSha256(zipBuffer);
-    const zipSizeBytes = zipBuffer.length;
+    console.log(`[Export] zip finalized id=${exportId}`);
+
+    // Verify physical file existence
+    if (!fs.existsSync(zipLocalPath)) {
+      const err = new Error(`Arquivo ZIP não encontrado no disco após finalização: ${zipLocalPath}`);
+      console.error(`[Export] validation failed id=${exportId}: ${err.message}`);
+      throw err;
+    }
+
+    const stat = fs.statSync(zipLocalPath);
+    const zipSizeBytes = stat.size;
+    if (zipSizeBytes === 0) {
+      const err = new Error(`Arquivo ZIP gerado possui 0 bytes: ${zipLocalPath}`);
+      console.error(`[Export] validation failed id=${exportId}: ${err.message}`);
+      throw err;
+    }
+    console.log(`[Export] physical file size=${zipSizeBytes}`);
+
+    // Compute SHA-256 of physical ZIP file via streaming
+    const zipSha256 = await computeFileSha256(zipLocalPath);
+    console.log(`[Export] sha256=${zipSha256}`);
+
+    // 7. Validate the physical ZIP structurally before marking CONCLUIDO
+    console.log(`[Export] zip validation started id=${exportId}`);
+    const validationResult = this.validateZipArchive(zipLocalPath, documents);
+
     const zipStoragePath = `exports/${year}/${monthPadded}/${zipFileName}`;
 
-    // Upload ZIP via StorageAdapter se suportado pelo adapter configurado
+    if (!validationResult.valid) {
+      console.error(`[Export] validation failed id=${exportId}: ${validationResult.error}`);
+
+      const failedRecord: ExportPackageRecord = {
+        id: exportId,
+        year,
+        month,
+        periodFormatted,
+        totalDocuments: documents.length,
+        totalSizeBytes,
+        zipStoragePath,
+        zipFileName,
+        zipSizeBytes,
+        checksumSha256: zipSha256,
+        generatedAt: new Date().toISOString(),
+        status: 'ERRO',
+        validation: {
+          documentsValidated: documents.length,
+          hashesMatched: validationResult.hashesMatched,
+          allMatch: false,
+          validatedAt: new Date().toISOString(),
+        },
+        summary: {
+          typesCount,
+          groupsCount,
+        },
+      };
+
+      await db.insertExport(failedRecord);
+
+      db.addLog({
+        step: 'ERRO',
+        message: `Falha na validação do pacote mensal de exportação ${exportId}: ${validationResult.error}`,
+        level: 'ERROR',
+        details: { exportId, validationError: validationResult.error },
+      });
+
+      throw new Error(`Falha na validação do pacote de exportação: ${validationResult.error}`);
+    }
+
+    console.log(`[Export] zip validation passed entries=${validationResult.entriesCount}`);
+
+    // Optional Upload to cloud adapter se configurado
     try {
       if (storage.saveExportFile) {
+        // Read file only if adapter requires it
+        const zipBuffer = fs.readFileSync(zipLocalPath);
         await storage.saveExportFile(zipStoragePath, zipBuffer, {
           exportId,
           year: String(year),
@@ -293,14 +400,193 @@ estritamente independentes.
 
     await db.insertExport(exportRecord);
 
+    console.log(`[Export] completed id=${exportId}`);
+
     db.addLog({
       step: 'EXPORTACAO_CONCLUIDA',
-      message: `Pacote mensal de exportação ${exportId} gerado com sucesso (${(zipSizeBytes / 1024).toFixed(1)} KB, SHA-256: ${zipSha256.substring(0, 12)}...).`,
+      message: `Pacote mensal de exportação ${exportId} gerado e validado com sucesso (${(zipSizeBytes / 1024).toFixed(1)} KB, SHA-256: ${zipSha256.substring(0, 12)}...).`,
       level: 'SUCCESS',
-      details: { exportId, totalDocuments: documents.length, zipStoragePath },
+      details: { exportId, totalDocuments: documents.length, zipStoragePath, zipSizeBytes, zipSha256 },
     });
 
     return exportRecord;
+  }
+
+  /**
+   * Structurally inspects and validates a physical ZIP file on disk.
+   */
+  public validateZipArchive(
+    zipPhysicalPath: string,
+    expectedDocuments: DocumentRecord[]
+  ): ZipValidationResult {
+    if (!fs.existsSync(zipPhysicalPath)) {
+      return {
+        valid: false,
+        entriesCount: 0,
+        entries: [],
+        missingEntries: ['ARQUIVO_ZIP_NAO_EXISTE'],
+        hashesMatched: 0,
+        error: `Arquivo ZIP físico não existe no caminho: ${zipPhysicalPath}`,
+      };
+    }
+
+    const stat = fs.statSync(zipPhysicalPath);
+    if (stat.size === 0) {
+      return {
+        valid: false,
+        entriesCount: 0,
+        entries: [],
+        missingEntries: ['ARQUIVO_ZIP_VAZIO'],
+        hashesMatched: 0,
+        error: 'Arquivo ZIP físico possui tamanho 0 bytes.',
+      };
+    }
+
+    let zip: AdmZip;
+    try {
+      zip = new AdmZip(zipPhysicalPath);
+    } catch (err: any) {
+      return {
+        valid: false,
+        entriesCount: 0,
+        entries: [],
+        missingEntries: [],
+        hashesMatched: 0,
+        error: `Estrutura de arquivo ZIP inválida ou corrompida: ${err?.message || err}`,
+      };
+    }
+
+    const entries = zip.getEntries();
+    const entryNames = new Set(entries.map((e) => e.entryName));
+    const missingEntries: string[] = [];
+
+    // Validar arquivos obrigatórios na raiz
+    const requiredRootFiles = ['documents.json', 'documents.csv', 'checksums.sha256', 'README.txt'];
+    for (const reqFile of requiredRootFiles) {
+      if (!entryNames.has(reqFile)) {
+        missingEntries.push(reqFile);
+      }
+    }
+
+    // Validar documents.json
+    try {
+      const docJsonText = zip.readAsText('documents.json');
+      if (!docJsonText || !docJsonText.trim()) {
+        missingEntries.push('documents.json (vazio)');
+      } else {
+        JSON.parse(docJsonText);
+      }
+    } catch (err: any) {
+      return {
+        valid: false,
+        entriesCount: entries.length,
+        entries: Array.from(entryNames),
+        missingEntries,
+        hashesMatched: 0,
+        error: `documents.json dentro do ZIP não é um JSON válido: ${err?.message || err}`,
+      };
+    }
+
+    // Validar documents.csv
+    const csvText = zip.readAsText('documents.csv');
+    if (!csvText || !csvText.trim()) {
+      missingEntries.push('documents.csv (vazio)');
+    }
+
+    // Validar checksums.sha256
+    const checksumsText = zip.readAsText('checksums.sha256');
+    if (checksumsText === null || checksumsText === undefined) {
+      missingEntries.push('checksums.sha256 (não legível)');
+    }
+
+    // Validar README.txt
+    const readmeText = zip.readAsText('README.txt');
+    if (!readmeText || !readmeText.trim()) {
+      missingEntries.push('README.txt (vazio)');
+    }
+
+    // Validar cada documento esperado
+    let hashesMatched = 0;
+    for (const doc of expectedDocuments) {
+      const originalPath = `arquivos_originais/${doc.id}/${doc.originalFileName}`;
+      const metaPath = `arquivos_originais/${doc.id}/metadata.json`;
+
+      if (!entryNames.has(originalPath)) {
+        missingEntries.push(originalPath);
+      } else {
+        const fileBuffer = zip.readFile(originalPath);
+        if (fileBuffer) {
+          const sha = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+          if (sha.toLowerCase() === doc.sha256.toLowerCase()) {
+            hashesMatched++;
+          } else {
+            return {
+              valid: false,
+              entriesCount: entries.length,
+              entries: Array.from(entryNames),
+              missingEntries,
+              hashesMatched,
+              error: `Hash do arquivo '${originalPath}' dentro do ZIP (${sha.substring(0, 8)}...) diverge do documento registrado (${doc.sha256.substring(0, 8)}...).`,
+            };
+          }
+        }
+      }
+
+      if (!entryNames.has(metaPath)) {
+        missingEntries.push(metaPath);
+      }
+    }
+
+    if (missingEntries.length > 0) {
+      return {
+        valid: false,
+        entriesCount: entries.length,
+        entries: Array.from(entryNames),
+        missingEntries,
+        hashesMatched,
+        error: `Arquivos esperados ausentes no ZIP: ${missingEntries.join(', ')}`,
+      };
+    }
+
+    return {
+      valid: true,
+      entriesCount: entries.length,
+      entries: Array.from(entryNames),
+      missingEntries: [],
+      hashesMatched,
+    };
+  }
+
+  /**
+   * Resolves the exact physical file path on disk without ambiguous prefix search.
+   */
+  public getPhysicalZipPath(exportId: string, zipFileName?: string): string | null {
+    const exportsDir = this.getExportsDir();
+    if (!fs.existsSync(exportsDir)) return null;
+
+    // 1. Caminho exato com ${exportId}_${zipFileName}
+    if (zipFileName) {
+      const exactCandidate = path.join(exportsDir, `${exportId}_${zipFileName}`);
+      if (fs.existsSync(exactCandidate) && fs.statSync(exactCandidate).isFile()) {
+        return exactCandidate;
+      }
+      const directCandidate = path.join(exportsDir, zipFileName);
+      if (fs.existsSync(directCandidate) && fs.statSync(directCandidate).isFile()) {
+        return directCandidate;
+      }
+    }
+
+    // 2. Busca estrita por prefixo delimitado `${exportId}_` para evitar colisões
+    const files = fs.readdirSync(exportsDir);
+    const prefixMatch = files.find((f) => f.startsWith(`${exportId}_`) && f.endsWith('.zip'));
+    if (prefixMatch) {
+      const matchPath = path.join(exportsDir, prefixMatch);
+      if (fs.existsSync(matchPath) && fs.statSync(matchPath).isFile()) {
+        return matchPath;
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -360,3 +646,59 @@ estritamente independentes.
 }
 
 export const exportService = new ExportService();
+
+/**
+ * Robust HTTP streaming handler for downloading export ZIP files.
+ * Verifies exact physical file existence, sends proper headers (application/zip, Content-Length),
+ * streams data without loading file into RAM, and produces standardized logs.
+ */
+export function handleExportDownload(req: any, res: any): void {
+  const id = req.params.id;
+  console.log(`[Export] download requested id=${id}`);
+
+  const exp = db.getExportById(id);
+  if (!exp) {
+    console.error(`[Export] export record not found id=${id}`);
+    res.status(404).json({ error: 'Pacote de exportação não encontrado.' });
+    return;
+  }
+
+  const physicalPath = exportService.getPhysicalZipPath(exp.id, exp.zipFileName);
+  if (!physicalPath || !fs.existsSync(physicalPath)) {
+    console.error(`[Export] physical file not found id=${id}`);
+    res.status(404).json({ error: 'Arquivo ZIP não encontrado no disco local.' });
+    return;
+  }
+
+  const stat = fs.statSync(physicalPath);
+  console.log(`[Export] file=${physicalPath}`);
+  console.log(`[Export] size=${stat.size}`);
+  console.log(`[Export] content-length=${stat.size}`);
+
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${encodeURIComponent(exp.zipFileName)}"`
+  );
+  res.setHeader('Content-Length', stat.size);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+  console.log(`[Export] streaming started id=${id}`);
+  const readStream = fs.createReadStream(physicalPath);
+
+  readStream.on('error', (err) => {
+    console.error(`[Export] streaming error id=${id}:`, err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Erro durante o streaming do arquivo ZIP.' });
+    } else {
+      res.destroy(err);
+    }
+  });
+
+  res.on('finish', () => {
+    console.log(`[Export] streaming completed id=${id}`);
+  });
+
+  readStream.pipe(res);
+}

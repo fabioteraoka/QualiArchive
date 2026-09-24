@@ -298,14 +298,21 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
                       )}
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <a
-                        href={`/api/exports/${exp.id}/download`}
-                        download={exp.zipFileName}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 transition-colors shadow-xs"
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>Baixar ZIP</span>
-                      </a>
+                      {exp.status === 'ERRO' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                          <AlertTriangle className="w-3 h-3" />
+                          Falha na Validação
+                        </span>
+                      ) : (
+                        <a
+                          href={`/api/exports/${exp.id}/download`}
+                          download={exp.zipFileName}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 transition-colors shadow-xs"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Baixar ZIP</span>
+                        </a>
+                      )}
                     </td>
                   </tr>
                 ))}

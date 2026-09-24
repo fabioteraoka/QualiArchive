@@ -9,7 +9,7 @@ import { agent } from './server/agent';
 import { testRunner } from './server/testRunner';
 import { baileysConnector } from './server/baileysConnector';
 import { apiV1Router } from './server/apiV1';
-import { exportService } from './server/exportService';
+import { exportService, handleExportDownload } from './server/exportService';
 import { preservationQueue } from './server/preservationQueue';
 import crypto from 'crypto';
 
@@ -285,26 +285,8 @@ async function startServer() {
   });
 
   // Download export package zip
-  app.get('/api/exports/:id/download', (req: Request, res: Response) => {
-    const exp = db.getExportById(req.params.id);
-    if (!exp) {
-      res.status(404).json({ error: 'Pacote de exportação não encontrado.' });
-      return;
-    }
-    const exportsDir = exportService.getExportsDir();
-    if (!fs.existsSync(exportsDir)) {
-      res.status(404).json({ error: 'Diretório de exportações não encontrado.' });
-      return;
-    }
-    const files = fs.readdirSync(exportsDir);
-    const targetFile = files.find(f => f.startsWith(exp.id));
-    if (!targetFile) {
-      res.status(404).json({ error: 'Arquivo ZIP não encontrado no disco local.' });
-      return;
-    }
-    const fullPath = path.join(exportsDir, targetFile);
-    res.download(fullPath, exp.zipFileName);
-  });
+  app.get('/api/exports/:id/download', handleExportDownload);
+  app.get('/exports/:id/download', handleExportDownload);
 
   // ==========================================
   // EXTENDED OPERATIONAL API ROUTES FOR POC
