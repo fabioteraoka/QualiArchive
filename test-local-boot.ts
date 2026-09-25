@@ -128,12 +128,33 @@ async function runTest() {
 
     // 2. Testar captura e integridade física de arquivo via API (preservação de bytes e SHA-256)
     console.log('[TEST] Testando endpoint /api/documents/capture para validar integridade de bytes e hash SHA-256...');
+    const groupsRes = await new Promise<{ id: string; status: string }[]>((resolve) => {
+      const gReq = http.request(
+        `http://127.0.0.1:${TEST_PORT}/api/groups`,
+        { method: 'GET', agent: false },
+        (res) => {
+          let b = '';
+          res.on('data', (c) => (b += c));
+          res.on('end', () => {
+            try {
+              resolve(JSON.parse(b));
+            } catch {
+              resolve([]);
+            }
+          });
+        }
+      );
+      gReq.on('error', () => resolve([]));
+      gReq.end();
+    });
+    const activeGroupId = groupsRes.find((g) => g.status === 'ATIVO')?.id || 'grp_01';
+
     const testBoundary = '---------------------------' + Date.now().toString(16);
     const testContent = Buffer.from('TESTE_QUALIDADE_INTEGRIDADE_ARQUIVO_ORIGINAL_ISO_SGQ_' + Date.now());
     const expectedSha256 = crypto.createHash('sha256').update(testContent).digest('hex');
 
     const postPayload = Buffer.concat([
-      Buffer.from(`--${testBoundary}\r\nContent-Disposition: form-data; name="groupId"\r\n\r\ngrp_01\r\n`),
+      Buffer.from(`--${testBoundary}\r\nContent-Disposition: form-data; name="groupId"\r\n\r\n${activeGroupId}\r\n`),
       Buffer.from(`--${testBoundary}\r\nContent-Disposition: form-data; name="file"; filename="documento_integridade.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
       testContent,
       Buffer.from(`\r\n--${testBoundary}--\r\n`),

@@ -144,7 +144,7 @@ export class PreservationQueueService {
             lastError: 'Download interrompido por encerramento do processo. Reenfileirado para nova tentativa.',
           });
         } else {
-          console.log(`[Queue] failed messageId=${item.whatsappMessageId} (excedeu tentativas antes do reinício)`);
+          console.warn(`[Queue] item excedeu tentativas antes do reinício messageId=${item.whatsappMessageId}`);
           await db.updateQueueItemStatus(item.whatsappMessageId, 'FAILED', {
             lastError: 'Excedeu limite de tentativas após recuperação de reinício.',
           });
@@ -275,8 +275,29 @@ export class PreservationQueueService {
       });
     } catch (err: any) {
       const errMsg = err?.message || String(err);
+      const isCdnExpired =
+        errMsg.includes('Failed to fetch stream') ||
+        errMsg.includes('404') ||
+        errMsg.includes('not found') ||
+        errMsg.includes('Media re-upload failed');
 
-      if (currentAttempt < MAX_ATTEMPTS) {
+      if (isCdnExpired) {
+        const friendlyError = 'Mídia expirada nos servidores do WhatsApp (CDN 404). Reenvio necessário pelo remetente.';
+        console.warn(`[Queue] media expired on WhatsApp CDN for messageId=${messageId} (${item.fileName})`);
+        db.addLog({
+          step: 'FILA_MIDIA_EXPIRADA',
+          message: `Mídia '${item.fileName}' (messageId: ${messageId}) não está mais acessível nos servidores do WhatsApp (CDN 404 / expirada).`,
+          level: 'WARN',
+          groupId: item.groupId,
+          groupName: item.groupName,
+          details: { messageId, fileName: item.fileName, originalError: errMsg },
+        });
+
+        await db.updateQueueItemStatus(messageId, 'FAILED', {
+          attempts: currentAttempt,
+          lastError: friendlyError,
+        });
+      } else if (currentAttempt < MAX_ATTEMPTS) {
         const delayMs = BACKOFF_DELAYS_MS[currentAttempt - 1] || 10000;
         console.log(`[Queue] retry messageId=${messageId} attempt=${currentAttempt}`);
         db.addLog({
@@ -298,11 +319,11 @@ export class PreservationQueueService {
           this.processQueue().catch(() => {});
         }, delayMs);
       } else {
-        console.log(`[Queue] failed messageId=${messageId}`);
+        console.warn(`[Queue] download attempts exceeded for messageId=${messageId}`);
         db.addLog({
-          step: 'FILA_FALHA_DEFINITIVA',
-          message: `[Queue] failed messageId=${messageId} após ${MAX_ATTEMPTS} tentativas: ${errMsg}`,
-          level: 'ERROR',
+          step: 'FILA_FALHA_DOWNLOAD',
+          message: `Download do item '${item.fileName}' (messageId: ${messageId}) não concluído após ${MAX_ATTEMPTS} tentativas: ${errMsg}`,
+          level: 'WARN',
           groupId: item.groupId,
           groupName: item.groupName,
         });

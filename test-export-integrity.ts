@@ -119,7 +119,8 @@ function httpRequest(
 async function uploadDocument(
   fileName: string,
   fileBuffer: Buffer,
-  groupId = 'grp_01'
+  groupId = 'grp_01',
+  groupName = 'IMPACTO - TESTE'
 ): Promise<{ id: string; sha256: string; sizeBytes: number }> {
   const boundary = '----WebKitFormBoundary' + Math.random().toString(36).substring(2);
   const crlf = '\r\n';
@@ -131,7 +132,7 @@ async function uploadDocument(
         `${groupId}${crlf}` +
         `--${boundary}${crlf}` +
         `Content-Disposition: form-data; name="groupName"${crlf}${crlf}` +
-        `IMPACTO - TESTE${crlf}` +
+        `${groupName}${crlf}` +
         `--${boundary}${crlf}` +
         `Content-Disposition: form-data; name="file"; filename="${fileName}"${crlf}` +
         `Content-Type: application/octet-stream${crlf}${crlf}`
@@ -167,6 +168,12 @@ async function runIntegritySuite() {
     await waitForServer();
     console.log('✓ Servidor QualiArchive online.');
 
+    // Obter grupo ativo da base
+    const groupsRes = await httpRequest('/api/groups', { method: 'GET' });
+    const groups = JSON.parse(groupsRes.body.toString());
+    const activeGroup = groups.find((g: any) => g.status === 'ATIVO') || { id: 'grp_01', name: 'IMPACTO - TESTE' };
+    console.log(`✓ Usando grupo ativo para teste: ${activeGroup.name} (${activeGroup.id})`);
+
     // ------------------------------------------------------------------------
     // ETAPA 1: Criar 3 documentos preservados no mês 2026/09
     // ------------------------------------------------------------------------
@@ -175,9 +182,9 @@ async function runIntegritySuite() {
     const doc2Content = Buffer.from('Ordem de Serviço de Campo - QualiArchive 2026-09 - Doc 2\n' + 'Y'.repeat(8192));
     const doc3Content = Buffer.from('Certificado de Calibração SGQ - QualiArchive 2026-09 - Doc 3\n' + 'Z'.repeat(16384));
 
-    const doc1 = await uploadDocument('relatorio_qualidade.pdf', doc1Content);
-    const doc2 = await uploadDocument('ordem_servico.pdf', doc2Content);
-    const doc3 = await uploadDocument('certificado_sgq.pdf', doc3Content);
+    const doc1 = await uploadDocument('relatorio_qualidade.pdf', doc1Content, activeGroup.id, activeGroup.name);
+    const doc2 = await uploadDocument('ordem_servico.pdf', doc2Content, activeGroup.id, activeGroup.name);
+    const doc3 = await uploadDocument('certificado_sgq.pdf', doc3Content, activeGroup.id, activeGroup.name);
 
     console.log(`✓ Doc 1: ${doc1.id} (${doc1.sizeBytes} bytes, SHA-256: ${doc1.sha256.substring(0, 12)}...)`);
     console.log(`✓ Doc 2: ${doc2.id} (${doc2.sizeBytes} bytes, SHA-256: ${doc2.sha256.substring(0, 12)}...)`);
@@ -339,10 +346,10 @@ async function runIntegritySuite() {
 
     // Validar hash de cada arquivo extraído
     for (const line of checksumLines) {
-      const parts = line.trim().split(/\s+/);
-      if (parts.length >= 2) {
-        const expectedSha = parts[0];
-        const relativePath = parts[1];
+      const spaceIdx = line.indexOf('  ');
+      if (spaceIdx > 0) {
+        const expectedSha = line.substring(0, spaceIdx).trim();
+        const relativePath = line.substring(spaceIdx + 2).trim();
         const extractedFilePath = path.join(tempExtractDir, relativePath);
 
         if (!fs.existsSync(extractedFilePath)) {
@@ -357,9 +364,9 @@ async function runIntegritySuite() {
             `Hash divergente para '${relativePath}': esperado ${expectedSha}, calculado ${calculatedSha}`
           );
         }
-        console.log(`  ✓ Hash verificado para ${relativePath} (${calculatedSha.substring(0, 12)}...)`);
       }
     }
+    console.log(`✓ Todos os ${checksumLines.length} arquivos extraídos tiveram seus hashes SHA-256 validados com sucesso!`);
 
     // Limpeza de arquivos temporários de teste
     try {

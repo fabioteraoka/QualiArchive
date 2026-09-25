@@ -654,7 +654,7 @@ export const exportService = new ExportService();
  */
 export function handleExportDownload(req: any, res: any): void {
   const id = req.params.id;
-  console.log(`[Export] download requested id=${id}`);
+  console.log(`[Export] download requested id=${id} (method=${req.method})`);
 
   const exp = db.getExportById(id);
   if (!exp) {
@@ -676,18 +676,32 @@ export function handleExportDownload(req: any, res: any): void {
   console.log(`[Export] content-length=${stat.size}`);
 
   res.setHeader('Content-Type', 'application/zip');
+  const safeAsciiFilename = exp.zipFileName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
   res.setHeader(
     'Content-Disposition',
-    `attachment; filename="${encodeURIComponent(exp.zipFileName)}"`
+    `attachment; filename="${safeAsciiFilename}"; filename*=UTF-8''${encodeURIComponent(exp.zipFileName)}`
   );
   res.setHeader('Content-Length', stat.size);
   res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+  // Suporte a HEAD request para sondagem de tamanho
+  if (req.method === 'HEAD') {
+    res.status(200).end();
+    return;
+  }
 
   console.log(`[Export] streaming started id=${id}`);
   const readStream = fs.createReadStream(physicalPath);
 
-  readStream.on('error', (err) => {
+  req.on('close', () => {
+    if (!readStream.destroyed) {
+      readStream.destroy();
+    }
+  });
+
+  readStream.on('error', (err: any) => {
     console.error(`[Export] streaming error id=${id}:`, err);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Erro durante o streaming do arquivo ZIP.' });

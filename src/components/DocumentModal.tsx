@@ -299,8 +299,11 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
             {document.status !== 'ERRO' && (
               <a
                 href={`/api/documents/${document.id}/file`}
+                target="_blank"
+                rel="noopener noreferrer"
                 download={document.originalFileName}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-xs transition-colors"
+                title="Abre em nova aba para contornar restrições de iframe"
               >
                 <Download className="w-3.5 h-3.5" />
                 Baixar Arquivo Original
