@@ -379,8 +379,12 @@ class BaileysConnector {
 
       for (const group of groupsList) {
         if (group && group.id && group.subject) {
-          db.recordDetectedGroup(group.id, group.subject);
-          db.updateGroupNameByJid(group.id, group.subject);
+          if (typeof (db as any).syncParticipatingGroup === 'function') {
+            (db as any).syncParticipatingGroup(group.id, group.subject);
+          } else {
+            db.recordDetectedGroup(group.id, group.subject);
+            db.updateGroupNameByJid(group.id, group.subject);
+          }
         }
       }
 

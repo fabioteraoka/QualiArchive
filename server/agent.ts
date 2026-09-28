@@ -244,7 +244,7 @@ export class WhatsAppCaptureAgent {
         groupName: authorizedGroup.name,
       });
 
-      // 10. Register Document in Firestore & local database
+      // 10. Register Document in SQLite database
       const docRecord: DocumentRecord = {
         id: docId,
         source: 'WHATSAPP',
@@ -265,6 +265,7 @@ export class WhatsAppCaptureAgent {
         capturedAt: new Date().toISOString(),
         status,
         storagePath: storageResult.storagePath,
+        physicalPath: storageResult.absoluteFilePath,
         retryCount: 0,
         duplicateDetected,
         duplicateOf,
@@ -282,7 +283,7 @@ export class WhatsAppCaptureAgent {
 
       db.addLog({
         step: 'DOCUMENTO_REGISTRADO',
-        message: `Documento ${docId} registrado com sucesso no Cloud Firestore com status '${status}'. Tipo: ${classification.documentType} | Hash: ${sha256.substring(0, 10)}...`,
+        message: `Documento ${docId} registrado com sucesso no SQLite local com status '${status}'. Nome físico: '${storageResult.storedFileName}' | Hash: ${sha256.substring(0, 10)}...`,
         level: 'SUCCESS',
         documentId: docId,
         groupId: authorizedGroup.id,

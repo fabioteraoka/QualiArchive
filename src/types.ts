@@ -50,6 +50,7 @@ export interface DocumentRecord {
   createdAt: string; // ISO String
   
   // Compatibilidade e metadados auxiliares
+  physicalPath?: string;
   internalFileName?: string;
   retryCount?: number;
   lastError?: string | null;
@@ -63,6 +64,8 @@ export interface WhitelistGroup {
   name: string;
   status: 'ATIVO' | 'INATIVO';
   description?: string;
+  authorized?: boolean;
+  knownJids?: string[];
   capturedCount: number;
   createdAt: string;
   updatedAt: string;

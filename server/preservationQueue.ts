@@ -197,6 +197,19 @@ export class PreservationQueueService {
    */
   private async processItem(item: PreservationQueueItem): Promise<void> {
     const messageId = item.whatsappMessageId;
+
+    // Antes de baixar, verificar whatsappMessageId para evitar duplicação
+    const existingDoc = db.findDocumentByWhatsAppMessageId(messageId);
+    if (existingDoc) {
+      console.log(`[Queue] Mensagem ${messageId} já preservada anteriormente (${existingDoc.id}). Marcando como PRESERVED.`);
+      await db.updateQueueItemStatus(messageId, 'PRESERVED', {
+        documentId: existingDoc.id,
+        lastError: null,
+      });
+      this.activeDownloads.delete(messageId);
+      return;
+    }
+
     const currentAttempt = item.attempts + 1;
 
     console.log(`[Queue] downloading messageId=${messageId}`);

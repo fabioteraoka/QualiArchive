@@ -1,6 +1,6 @@
 import { StorageAdapter, DatabaseAdapter } from './interfaces';
 import { LocalStorageAdapter } from './LocalStorageAdapter';
-import { LocalDatabaseAdapter } from './LocalDatabaseAdapter';
+import { SqliteDatabaseAdapter } from './SqliteDatabaseAdapter';
 
 export interface StorageConfig {
   mode?: string;
@@ -64,7 +64,7 @@ export function createDatabaseAdapter(config?: StorageConfig): DatabaseAdapter {
     const FirebaseDatabaseAdapterClass = getFirebaseDatabaseAdapterClass();
     cachedDatabaseAdapter = new FirebaseDatabaseAdapterClass();
   } else {
-    cachedDatabaseAdapter = new LocalDatabaseAdapter();
+    cachedDatabaseAdapter = new SqliteDatabaseAdapter();
   }
 
   return cachedDatabaseAdapter;

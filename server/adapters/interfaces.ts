@@ -95,6 +95,7 @@ export interface DatabaseAdapter {
     updates: { name?: string; description?: string; status?: 'ATIVO' | 'INATIVO' }
   ): Promise<WhitelistGroup | undefined>;
   updateGroupNameByJid(jid: string, name: string): void;
+  syncParticipatingGroup?(jid: string, name: string): void;
   recordDetectedGroup(jid: string, name: string, senderName?: string): void;
   getDetectedGroups(): DetectedGroup[];
   authorizeDetectedGroup(jid: string, customName?: string): Promise<WhitelistGroup>;

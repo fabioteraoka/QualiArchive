@@ -4,8 +4,18 @@ import crypto from 'crypto';
 import { DocumentRecord } from '../../src/types';
 import { StorageAdapter, StorageSaveResult } from './interfaces';
 import { resolveConfigPath } from '../pathUtils';
+import { generateFriendlyFileName, resolveFileExtension } from '../namingService';
 
-const BASE_STORAGE_PATH = resolveConfigPath(process.env.STORAGE_PATH, 'storage');
+function resolveLocalStoragePath(): string {
+  const envPath = process.env.LOCAL_ARCHIVE_PATH || process.env.STORAGE_PATH;
+  if (envPath && envPath !== './storage' && envPath !== 'storage') {
+    return resolveConfigPath(envPath, 'data/arquivos');
+  }
+  return resolveConfigPath(undefined, 'data/arquivos');
+}
+
+// Estrutura padrão: data/arquivos (ou LOCAL_ARCHIVE_PATH / STORAGE_PATH especificado)
+const BASE_STORAGE_PATH = resolveLocalStoragePath();
 
 export class LocalStorageAdapter implements StorageAdapter {
   public readonly mode = 'local' as const;
@@ -34,21 +44,28 @@ export class LocalStorageAdapter implements StorageAdapter {
         return matches.length;
       }
     } catch {
-      // Non-critical
+      // Não crítico
     }
     return undefined;
   }
 
+  /**
+   * Constrói caminho relativo conforme Seção 2:
+   * <groupId>/YYYY/MM/DD/<friendlyFileName>
+   */
   public getStoragePath(
     date: Date,
     groupId: string,
-    docId: string,
-    extension: string
+    _docId: string,
+    _extension: string,
+    friendlyFileName?: string
   ): string {
     const year = String(date.getFullYear());
     const month = String(date.getMonth() + 1).padStart(2, '0');
-    const safeGroupId = encodeURIComponent(groupId).replace(/%/g, '_');
-    return `documents/${year}/${month}/${safeGroupId}/${docId}/original.${extension}`;
+    const day = String(date.getDate()).padStart(2, '0');
+    const safeGroupId = encodeURIComponent(groupId).replace(/%/g, '_').replace(/[:@/\\]/g, '_');
+    const fileName = friendlyFileName || `documento.${_extension}`;
+    return path.join(safeGroupId, year, month, day, fileName).replace(/\\/g, '/');
   }
 
   public async saveOriginalFile(
@@ -69,45 +86,62 @@ export class LocalStorageAdapter implements StorageAdapter {
     groupId: string,
     documentMetadata: Partial<DocumentRecord>
   ): Promise<StorageSaveResult> {
-    const now = new Date();
+    const now = documentMetadata.receivedAt ? new Date(documentMetadata.receivedAt) : new Date();
+    const validDate = isNaN(now.getTime()) ? new Date() : now;
     const docId = documentMetadata.id || `DOC-${Date.now()}`;
 
-    // Compute cryptographic SHA-256
+    // 1. Calcular SHA-256 criptográfico imediatamente
     const sha256 = this.computeSha256(fileBuffer);
     const sizeBytes = fileBuffer.length;
+    const extension = resolveFileExtension(originalFileName, documentMetadata.mimeType);
 
-    // Detect extension
-    const extMatch = originalFileName.match(/\.([a-zA-Z0-9]+)$/);
-    const extension = extMatch ? extMatch[1].toLowerCase() : 'bin';
-    const storedFileName = `original.${extension}`;
+    // 2. Resolver diretório físico de destino: <baseDir>/<groupId>/YYYY/MM/DD/
+    const year = String(validDate.getFullYear());
+    const month = String(validDate.getMonth() + 1).padStart(2, '0');
+    const day = String(validDate.getDate()).padStart(2, '0');
+    const safeGroupId = encodeURIComponent(groupId).replace(/%/g, '_').replace(/[:@/\\]/g, '_');
 
-    const storagePath = this.getStoragePath(now, groupId, docId, extension);
-    const absoluteFilePath = path.join(this.baseDir, storagePath);
-    const targetDir = path.dirname(absoluteFilePath);
-
+    const targetDir = path.join(this.baseDir, safeGroupId, year, month, day);
     if (!fs.existsSync(targetDir)) {
       fs.mkdirSync(targetDir, { recursive: true });
     }
 
-    // 1. Gravar binário original com preservação estrita
+    // 3. Gerar Nome Amigável (Seção 3)
+    const storedFileName = generateFriendlyFileName({
+      originalFileName,
+      receivedAt: validDate,
+      documentType: documentMetadata.documentType,
+      documentNumber: documentMetadata.documentNumber,
+      mimeType: documentMetadata.mimeType,
+      targetDir,
+    });
+
+    const absoluteFilePath = path.join(targetDir, storedFileName);
+    const storagePath = path.join(safeGroupId, year, month, day, storedFileName).replace(/\\/g, '/');
+
+    // 4. Salvar binário original com preservação estrita (bytes 100% originais)
     fs.writeFileSync(absoluteFilePath, fileBuffer);
 
-    // Gravar metadata.json localmente
-    const metaPath = path.join(targetDir, 'metadata.json');
-    const fullMeta = {
-      ...documentMetadata,
-      id: docId,
-      originalFileName,
-      storedFileName,
-      sha256,
-      sizeBytes,
-      extension,
-      groupId,
-      storagePath,
-      persistedAt: now.toISOString(),
-    };
-    const metaJsonStr = JSON.stringify(fullMeta, null, 2);
-    fs.writeFileSync(metaPath, metaJsonStr, 'utf-8');
+    // 5. Salvar metadados locais (.meta.json) de forma não-bloqueante
+    try {
+      const metaPath = `${absoluteFilePath}.meta.json`;
+      const fullMeta = {
+        ...documentMetadata,
+        id: docId,
+        originalFileName,
+        storedFileName,
+        sha256,
+        sizeBytes,
+        extension,
+        groupId,
+        storagePath,
+        physicalPath: absoluteFilePath,
+        persistedAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(metaPath, JSON.stringify(fullMeta, null, 2), 'utf-8');
+    } catch (metaErr) {
+      console.warn('[LocalStorage] Aviso ao gravar arquivo auxiliar de metadados:', metaErr);
+    }
 
     return {
       storagePath,
@@ -125,52 +159,62 @@ export class LocalStorageAdapter implements StorageAdapter {
     storedFileName: string,
     localDocId?: string
   ): Promise<{ buffer: Buffer; filePath?: string } | null> {
-    // 1. Verificar no caminho direto
-    const localCandidate = path.join(this.baseDir, storagePath);
-    if (fs.existsSync(localCandidate)) {
-      const stat = fs.statSync(localCandidate);
-      if (stat.isFile()) {
-        return { buffer: fs.readFileSync(localCandidate), filePath: localCandidate };
-      }
-      if (stat.isDirectory()) {
-        const fileInDir = path.join(localCandidate, storedFileName);
-        if (fs.existsSync(fileInDir) && fs.statSync(fileInDir).isFile()) {
-          return { buffer: fs.readFileSync(fileInDir), filePath: fileInDir };
+    // 1. Verificar caminho direto em baseDir (data/arquivos)
+    const candidates = [
+      path.isAbsolute(storagePath) ? storagePath : path.join(this.baseDir, storagePath),
+      path.join(this.baseDir, storedFileName),
+      // Legado em storage/
+      path.join(process.cwd(), 'storage', storagePath),
+      path.join(process.cwd(), storagePath),
+    ];
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        const stat = fs.statSync(candidate);
+        if (stat.isFile()) {
+          return { buffer: fs.readFileSync(candidate), filePath: candidate };
         }
-        const files = fs.readdirSync(localCandidate);
-        const orig = files.find(f => f.startsWith('original.'));
-        if (orig) {
-          const origPath = path.join(localCandidate, orig);
-          if (fs.statSync(origPath).isFile()) {
-            return { buffer: fs.readFileSync(origPath), filePath: origPath };
+        if (stat.isDirectory()) {
+          const directFile = path.join(candidate, storedFileName);
+          if (fs.existsSync(directFile) && fs.statSync(directFile).isFile()) {
+            return { buffer: fs.readFileSync(directFile), filePath: directFile };
+          }
+          const files = fs.readdirSync(candidate);
+          const anyMatch = files.find((f) => !f.endsWith('.meta.json') && !f.endsWith('.json'));
+          if (anyMatch) {
+            const anyPath = path.join(candidate, anyMatch);
+            if (fs.statSync(anyPath).isFile()) {
+              return { buffer: fs.readFileSync(anyPath), filePath: anyPath };
+            }
           }
         }
       }
     }
 
-    // 2. Busca recursiva por docId
-    if (localDocId) {
-      const findFileRecursive = (dir: string): string | null => {
-        if (!fs.existsSync(dir)) return null;
+    // 2. Busca recursiva por docId ou storedFileName
+    const searchDirs = [this.baseDir, path.join(process.cwd(), 'storage')];
+    for (const sDir of searchDirs) {
+      if (!fs.existsSync(sDir)) continue;
+
+      const findRecursive = (dir: string): string | null => {
         const entries = fs.readdirSync(dir, { withFileTypes: true });
         for (const entry of entries) {
           const full = path.join(dir, entry.name);
           if (entry.isDirectory()) {
-            if (entry.name === localDocId) {
+            if (localDocId && entry.name === localDocId) {
               const fileInDir = path.join(full, storedFileName);
-              if (fs.existsSync(fileInDir)) return fileInDir;
-              const files = fs.readdirSync(full);
-              const orig = files.find(f => f.startsWith('original.'));
-              if (orig) return path.join(full, orig);
+              if (fs.existsSync(fileInDir) && fs.statSync(fileInDir).isFile()) return fileInDir;
             }
-            const found = findFileRecursive(full);
+            const found = findRecursive(full);
             if (found) return found;
+          } else if (entry.isFile() && entry.name === storedFileName) {
+            return full;
           }
         }
         return null;
       };
 
-      const foundPath = findFileRecursive(this.baseDir);
+      const foundPath = findRecursive(sDir);
       if (foundPath) {
         return { buffer: fs.readFileSync(foundPath), filePath: foundPath };
       }
@@ -179,26 +223,29 @@ export class LocalStorageAdapter implements StorageAdapter {
     return null;
   }
 
-  public async deletePhysicalFile(storagePath: string): Promise<{ success: boolean; cloudDeleted: boolean; localDeleted: boolean }> {
+  public async deletePhysicalFile(
+    storagePath: string
+  ): Promise<{ success: boolean; cloudDeleted: boolean; localDeleted: boolean }> {
+    const filePath = path.isAbsolute(storagePath) ? storagePath : path.join(this.baseDir, storagePath);
     let localDeleted = false;
-    try {
-      const localCandidate = path.join(this.baseDir, storagePath);
-      if (fs.existsSync(localCandidate)) {
-        fs.unlinkSync(localCandidate);
+
+    if (fs.existsSync(filePath)) {
+      try {
+        fs.unlinkSync(filePath);
         localDeleted = true;
+        const metaPath = `${filePath}.meta.json`;
+        if (fs.existsSync(metaPath)) {
+          fs.unlinkSync(metaPath);
+        }
+      } catch (err) {
+        console.error('[LocalStorage] Erro ao deletar arquivo físico:', err);
       }
-    } catch {
-      // ignore
     }
 
-    return { success: localDeleted, cloudDeleted: false, localDeleted };
-  }
-
-  public async saveExportFile(
-    _zipStoragePath: string,
-    _zipBuffer: Buffer,
-    _metadata?: Record<string, any>
-  ): Promise<void> {
-    // No modo local, o ZIP gerado já se encontra no diretório local de exports.
+    return {
+      success: localDeleted,
+      cloudDeleted: false,
+      localDeleted,
+    };
   }
 }
