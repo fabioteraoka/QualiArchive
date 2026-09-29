@@ -22,16 +22,18 @@ export const DiagnosticView: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
-  const fetchDiagnostic = async () => {
+  const fetchDiagnostic = async (signal?: AbortSignal) => {
     try {
       setRefreshing(true);
-      const res = await fetch('/api/diagnostic');
+      const res = await fetch('/api/diagnostic', { signal });
       if (res.ok) {
         const data = await res.json();
         setDiagnostic(data);
       }
-    } catch (err) {
-      console.error('Failed to load diagnostic data:', err);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.warn('Aviso ao consultar diagnóstico do servidor:', err?.message || err);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -39,9 +41,13 @@ export const DiagnosticView: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchDiagnostic();
-    const interval = setInterval(fetchDiagnostic, 5000);
-    return () => clearInterval(interval);
+    const controller = new AbortController();
+    fetchDiagnostic(controller.signal);
+    const interval = setInterval(() => fetchDiagnostic(controller.signal), 5000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
   }, []);
 
   const getStatusBadge = (status?: string) => {
@@ -99,7 +105,7 @@ export const DiagnosticView: React.FC = () => {
         </div>
 
         <button
-          onClick={fetchDiagnostic}
+          onClick={() => fetchDiagnostic()}
           disabled={refreshing}
           className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer self-start md:self-auto"
         >

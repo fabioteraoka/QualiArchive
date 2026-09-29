@@ -40,40 +40,54 @@ export default function App() {
   };
 
   // Fetch all core data
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [resStatus, resDocs, resGroups, resLogs] = await Promise.all([
-        fetch('/api/status'),
-        fetch('/api/documents'),
-        fetch('/api/groups'),
-        fetch('/api/logs?limit=100'),
+      const results = await Promise.allSettled([
+        fetch('/api/status', { signal }),
+        fetch('/api/documents', { signal }),
+        fetch('/api/groups', { signal }),
+        fetch('/api/logs?limit=100', { signal }),
       ]);
 
-      const [newStatus, newDocs, newGroups, newLogs] = await Promise.all([
-        parseJsonSafely<AgentStatusInfo | null>(resStatus, null),
-        parseJsonSafely<DocumentRecord[] | null>(resDocs, null),
-        parseJsonSafely<WhitelistGroup[] | null>(resGroups, null),
-        parseJsonSafely<CaptureLogEntry[] | null>(resLogs, null),
-      ]);
+      const [resStatus, resDocs, resGroups, resLogs] = results;
 
-      if (newStatus) setStatus(newStatus);
-      if (newDocs) setDocuments(newDocs);
-      if (newGroups) setGroups(newGroups);
-      if (newLogs) setLogs(newLogs);
-    } catch (err) {
-      console.error('Failed to fetch data:', err);
+      if (resStatus.status === 'fulfilled' && resStatus.value.ok) {
+        const data = await parseJsonSafely<AgentStatusInfo | null>(resStatus.value, null);
+        if (data) setStatus(data);
+      }
+      if (resDocs.status === 'fulfilled' && resDocs.value.ok) {
+        const data = await parseJsonSafely<DocumentRecord[] | null>(resDocs.value, null);
+        if (data) setDocuments(data);
+      }
+      if (resGroups.status === 'fulfilled' && resGroups.value.ok) {
+        const data = await parseJsonSafely<WhitelistGroup[] | null>(resGroups.value, null);
+        if (data) setGroups(data);
+      }
+      if (resLogs.status === 'fulfilled' && resLogs.value.ok) {
+        const data = await parseJsonSafely<CaptureLogEntry[] | null>(resLogs.value, null);
+        if (data) setLogs(data);
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.warn('Falha transitória na atualização periódica:', err?.message || err);
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
+    const controller = new AbortController();
+    fetchData(controller.signal);
 
     const interval = setInterval(() => {
-      fetchData();
+      fetchData(controller.signal);
     }, 3000);
-    return () => clearInterval(interval);
+
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
   }, [fetchData]);
 
   // Handle group status toggle

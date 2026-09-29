@@ -286,7 +286,9 @@ async function startServer() {
 
   // Download export package zip
   app.get('/api/exports/:id/download', handleExportDownload);
+  app.head('/api/exports/:id/download', handleExportDownload);
   app.get('/exports/:id/download', handleExportDownload);
+  app.head('/exports/:id/download', handleExportDownload);
 
   // ==========================================
   // EXTENDED OPERATIONAL API ROUTES FOR POC
@@ -356,8 +358,54 @@ async function startServer() {
     const group = await db.authorizeDetectedGroup(jid, name);
     res.json({
       success: true,
-      message: `Grupo ${group.name} autorizado com sucesso.`,
+      message: `Grupo ${group.name} autorizado com sucesso no banco local.`,
       group,
+    });
+  });
+
+  // POST /api/baileys/authorize-all-groups (1-click bulk authorization)
+  app.post('/api/baileys/authorize-all-groups', async (req: Request, res: Response) => {
+    if (typeof db.authorizeAllDetectedGroups === 'function') {
+      const result = await db.authorizeAllDetectedGroups();
+      res.json({
+        success: true,
+        message: `${result.authorizedCount} grupo(s) autorizado(s) no banco local com sucesso.`,
+        ...result,
+      });
+    } else {
+      res.status(501).json({ error: 'Operação não suportada pelo adaptador atual.' });
+    }
+  });
+
+  // GET & POST /api/baileys/auto-authorize
+  app.get('/api/baileys/auto-authorize', (req: Request, res: Response) => {
+    const enabled = typeof db.isAutoAuthorizeEnabled === 'function' ? db.isAutoAuthorizeEnabled() : false;
+    res.json({ autoAuthorize: enabled });
+  });
+
+  app.post('/api/baileys/auto-authorize', (req: Request, res: Response) => {
+    const enabled = Boolean(req.body.enabled);
+    if (typeof db.setAutoAuthorizeEnabled === 'function') {
+      db.setAutoAuthorizeEnabled(enabled);
+      res.json({
+        success: true,
+        autoAuthorize: enabled,
+        message: enabled
+          ? 'Auto-autorização ativada: novos grupos detectados serão autorizados automaticamente no banco local.'
+          : 'Auto-autorização desativada.',
+      });
+    } else {
+      res.status(501).json({ error: 'Operação não suportada pelo adaptador atual.' });
+    }
+  });
+
+  // POST /api/baileys/sync-groups (Forces active groups resync)
+  app.post('/api/baileys/sync-groups', async (req: Request, res: Response) => {
+    await baileysConnector.syncActiveGroups();
+    res.json({
+      success: true,
+      message: 'Grupos do WhatsApp sincronizados com sucesso.',
+      detectedGroups: db.getDetectedGroups(),
     });
   });
 
@@ -734,6 +782,18 @@ async function startServer() {
       total: items.length,
       items,
     });
+  });
+
+  // Global API error handler ensuring structured JSON responses and preventing raw HTML 500
+  app.use((err: any, req: Request, res: Response, next: any) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/documents') || req.path.startsWith('/groups')) {
+      console.error(`[API Error] ${req.method} ${req.path}:`, err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: err?.message || 'Erro interno no servidor' });
+        return;
+      }
+    }
+    next(err);
   });
 
   // ==========================================

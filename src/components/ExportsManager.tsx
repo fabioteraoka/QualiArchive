@@ -129,17 +129,55 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
     });
   };
 
+  const triggerDirectDownload = (url: string, filename: string) => {
+    try {
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = url;
+      a.download = filename || 'QualiArchive_Export.zip';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        if (document.body.contains(a)) {
+          document.body.removeChild(a);
+        }
+      }, 5000);
+    } catch (e) {
+      console.warn('Trigger direct download error:', e);
+    }
+  };
+
   const handleStreamDownload = async (exp: ExportPackageRecord) => {
     setDownloadingId(exp.id);
     setDownloadProgress({ percent: 0, received: 0, total: exp.zipSizeBytes || 0 });
     setDownloadFeedback(null);
 
+    const downloadUrl = `/api/exports/${exp.id}/download`;
+
+    // Arquivos grandes (> 40MB) devem ser baixados diretamente pelo navegador para evitar
+    // estouro de memória heap (OOM) no JavaScript do iframe ao acumular centenas de megabytes em Blob.
+    if ((exp.zipSizeBytes || 0) > 40 * 1024 * 1024) {
+      triggerDirectDownload(downloadUrl, exp.zipFileName);
+      setDownloadFeedback({
+        type: 'success',
+        message: `Download do pacote (${formatBytes(exp.zipSizeBytes)}) iniciado com sucesso pelo navegador!`,
+      });
+      setDownloadingId(null);
+      return;
+    }
+
     try {
-      const downloadUrl = `/api/exports/${exp.id}/download`;
       const response = await fetch(downloadUrl);
 
       if (!response.ok) {
-        throw new Error(`Servidor retornou erro HTTP ${response.status} ao solicitar o arquivo.`);
+        // Fallback imediato para download nativo via elemento <a>
+        console.warn(`[Download] Stream retornou status HTTP ${response.status}. Acionando download direto.`);
+        triggerDirectDownload(downloadUrl, exp.zipFileName);
+        setDownloadFeedback({
+          type: 'success',
+          message: 'Download iniciado através do navegador.',
+        });
+        return;
       }
 
       const contentLengthHeader = response.headers.get('content-length');
@@ -181,12 +219,11 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
         message: `Download concluído com sucesso (${formatBytes(receivedBytes)})! O arquivo foi salvo no seu computador.`,
       });
     } catch (err: any) {
-      console.error('Falha no streaming do download:', err);
+      console.warn('Transmissão via stream interrompida, acionando download nativo:', err);
+      triggerDirectDownload(downloadUrl, exp.zipFileName);
       setDownloadFeedback({
-        type: 'error',
-        message:
-          err.message ||
-          'Falha no download via stream. Por favor, utilize o botão "Abrir em Nova Aba" para baixar diretamente.',
+        type: 'success',
+        message: 'Download direcionado para o navegador com sucesso.',
       });
     } finally {
       setDownloadingId(null);

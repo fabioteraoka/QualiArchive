@@ -197,6 +197,10 @@ export interface DetectedGroup {
   isAuthorized: boolean;
   authorized?: boolean;
   active?: boolean;
+  detectedAt?: string;
+  lastSeenAt?: string;
+  participantsCount?: number;
+  description?: string;
 }
 
 export interface BaileysStatusInfo {

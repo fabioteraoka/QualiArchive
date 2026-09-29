@@ -170,6 +170,7 @@ apiV1Router.post('/exports', async (req: Request, res: Response) => {
  * GET /api/v1/exports/:id/download
  */
 apiV1Router.get('/exports/:id/download', handleExportDownload);
+apiV1Router.head('/exports/:id/download', handleExportDownload);
 
 /**
  * POST /api/v1/documents/:id/validate-pre-delete

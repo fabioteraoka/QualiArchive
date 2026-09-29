@@ -1,5 +1,25 @@
 import React, { useState, useEffect } from 'react';
-import { QrCode, Smartphone, Wifi, WifiOff, CheckCircle2, AlertTriangle, ShieldCheck, Users, RefreshCw, Power, LogOut, Terminal, ArrowRight, Info } from 'lucide-react';
+import {
+  QrCode,
+  Smartphone,
+  Wifi,
+  WifiOff,
+  CheckCircle2,
+  AlertTriangle,
+  ShieldCheck,
+  Users,
+  RefreshCw,
+  Power,
+  LogOut,
+  Terminal,
+  ArrowRight,
+  Info,
+  Database,
+  Sparkles,
+  CheckCheck,
+  Save,
+  Check,
+} from 'lucide-react';
 import { BaileysStatusInfo, DetectedGroup } from '../types';
 
 interface BaileysLocalManagerProps {
@@ -12,25 +32,44 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
   const [actionLoading, setActionLoading] = useState<boolean>(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [authorizingJid, setAuthorizingJid] = useState<string | null>(null);
+  const [autoAuthorize, setAutoAuthorize] = useState<boolean>(true);
+  const [isSavingAutoAuth, setIsSavingAutoAuth] = useState<boolean>(false);
+  const [isAuthorizingAll, setIsAuthorizingAll] = useState<boolean>(false);
+  const [isSyncingGroups, setIsSyncingGroups] = useState<boolean>(false);
 
-  const fetchStatus = async () => {
+  const fetchStatus = async (signal?: AbortSignal) => {
     try {
-      const res = await fetch('/api/baileys/status');
-      if (res.ok) {
-        const data = await res.json();
+      const [resStatus, resAutoAuth] = await Promise.allSettled([
+        fetch('/api/baileys/status', { signal }),
+        fetch('/api/baileys/auto-authorize', { signal }),
+      ]);
+      if (resStatus.status === 'fulfilled' && resStatus.value.ok) {
+        const data = await resStatus.value.json();
         setBaileys(data);
       }
-    } catch (err) {
-      console.error('Falha ao obter status Baileys:', err);
+      if (resAutoAuth.status === 'fulfilled' && resAutoAuth.value.ok) {
+        const autoAuthData = await resAutoAuth.value.json();
+        if (typeof autoAuthData.autoAuthorize === 'boolean') {
+          setAutoAuthorize(autoAuthData.autoAuthorize);
+        }
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.warn('Aviso ao consultar status do Baileys:', err?.message || err);
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchStatus();
-    const interval = setInterval(fetchStatus, 3000);
-    return () => clearInterval(interval);
+    const controller = new AbortController();
+    fetchStatus(controller.signal);
+    const interval = setInterval(() => fetchStatus(controller.signal), 3000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
   }, []);
 
   const handleConnect = async () => {
@@ -103,6 +142,8 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
         body: JSON.stringify({ jid: group.jid, name: group.name }),
       });
       if (res.ok) {
+        setActionMessage(`Grupo "${group.name || group.jid}" registrado com sucesso no banco local SQLite!`);
+        setTimeout(() => setActionMessage(null), 3500);
         await fetchStatus();
         if (onGroupAuthorized) onGroupAuthorized();
       }
@@ -110,6 +151,71 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
       console.error('Erro ao autorizar grupo detectado:', err);
     } finally {
       setAuthorizingJid(null);
+    }
+  };
+
+  const handleToggleAutoAuthorize = async (enabled: boolean) => {
+    try {
+      setIsSavingAutoAuth(true);
+      const res = await fetch('/api/baileys/auto-authorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      const data = await res.json();
+      setAutoAuthorize(enabled);
+      setActionMessage(
+        enabled
+          ? 'Auto-autorização ativada: novos grupos conectados do WhatsApp serão registrados automaticamente no banco local SQLite por JID.'
+          : 'Auto-autorização desativada. Grupos precisarão ser autorizados individualmente ou em lote.'
+      );
+      setTimeout(() => setActionMessage(null), 4000);
+      await fetchStatus();
+      if (onGroupAuthorized) onGroupAuthorized();
+    } catch (err) {
+      console.error('Erro ao salvar auto-autorização:', err);
+    } finally {
+      setIsSavingAutoAuth(false);
+    }
+  };
+
+  const handleAuthorizeAllGroups = async () => {
+    try {
+      setIsAuthorizingAll(true);
+      const res = await fetch('/api/baileys/authorize-all-groups', {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setActionMessage(data.message || 'Todos os grupos foram gravados e autorizados no banco local SQLite com sucesso!');
+        setTimeout(() => setActionMessage(null), 4000);
+        await fetchStatus();
+        if (onGroupAuthorized) onGroupAuthorized();
+      }
+    } catch (err) {
+      console.error('Erro ao autorizar todos os grupos:', err);
+    } finally {
+      setIsAuthorizingAll(false);
+    }
+  };
+
+  const handleSyncActiveGroups = async () => {
+    try {
+      setIsSyncingGroups(true);
+      const res = await fetch('/api/baileys/sync-groups', {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setActionMessage('Grupos do WhatsApp sincronizados com o banco local com sucesso.');
+        setTimeout(() => setActionMessage(null), 3500);
+        await fetchStatus();
+        if (onGroupAuthorized) onGroupAuthorized();
+      }
+    } catch (err) {
+      console.error('Erro ao sincronizar grupos:', err);
+    } finally {
+      setIsSyncingGroups(false);
     }
   };
 
@@ -187,7 +293,7 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
           )}
 
           <button
-            onClick={fetchStatus}
+            onClick={() => fetchStatus()}
             title="Atualizar status"
             className="p-2 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer"
           >
@@ -333,19 +439,114 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
 
       {/* Automatic Group Discovery Section (Items 5, 6, 7, 8) */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+        {/* Section Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div>
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Users className="w-4 h-4 text-purple-600" />
-              <span>Grupos Detectados Automaticamente pelo Tráfego Real</span>
+              <span>Grupos do WhatsApp Detectados &amp; Whitelist Local</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Envie qualquer mensagem em um grupo do WhatsApp. O agente captura o JID real e exibe aqui para você autorizá-lo com 1 clique.
+              Conexão direta ao WhatsApp. Os grupos e suas autorizações são persistidos por JID no banco de dados local SQLite.
             </p>
           </div>
-          <span className="text-xs font-mono font-medium text-slate-400 self-start sm:self-auto">
+          <span className="text-xs font-mono font-medium text-slate-500 self-start sm:self-auto bg-slate-100 px-2.5 py-1 rounded-md">
             Total: {baileys?.detectedGroups?.length || 0} grupo(s)
           </span>
+        </div>
+
+        {/* Local SQLite Database Persistence Banner */}
+        <div className="bg-slate-900 border border-slate-800 text-white rounded-xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2 bg-purple-600/30 text-purple-300 rounded-lg shrink-0 mt-0.5 border border-purple-500/30">
+              <Database className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-slate-100">Banco de Dados Local: SQLite</span>
+                <span className="text-[10px] font-mono bg-purple-950 text-purple-300 px-2 py-0.5 rounded border border-purple-800">
+                  data/qualiarchive.db
+                </span>
+                <span className="text-[10px] font-semibold bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800">
+                  Persistência Permanente por JID
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+                O JID do grupo WhatsApp (<code className="text-purple-300 font-mono">@g.us</code>) é único e idêntico em qualquer celular que participe do grupo. Ao autorizar ou auto-autorizar, o grupo fica gravado no banco de dados local e permanecerá autorizado mesmo que você desconecte, conecte outro celular ou reinicie o aplicativo.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-start md:self-auto shrink-0 flex-wrap">
+            <button
+              onClick={handleSyncActiveGroups}
+              disabled={isSyncingGroups || !isConnected}
+              title="Sincronizar grupos diretamente da conta WhatsApp conectada"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingGroups ? 'animate-spin' : ''}`} />
+              <span>{isSyncingGroups ? 'Sincronizando...' : 'Sincronizar Grupos'}</span>
+            </button>
+
+            {(() => {
+              const detectedList = baileys?.detectedGroups || [];
+              const unauthorizedList = detectedList.filter((g) => !g.isAuthorized);
+              const unauthCount = unauthorizedList.length;
+
+              return (
+                <button
+                  onClick={handleAuthorizeAllGroups}
+                  disabled={isAuthorizingAll || unauthCount === 0}
+                  title="Autorizar e gravar todos os grupos detectados no banco local SQLite com 1 clique"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg shadow-sm transition-all cursor-pointer ${
+                    unauthCount > 0
+                      ? 'bg-purple-600 hover:bg-purple-500 text-white'
+                      : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                  }`}
+                >
+                  <Sparkles className={`w-4 h-4 ${isAuthorizingAll ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isAuthorizingAll
+                      ? 'Gravando no SQLite...'
+                      : unauthCount > 0
+                      ? `Autorizar Todos no Banco (${unauthCount})`
+                      : 'Todos Autorizados no Banco'}
+                  </span>
+                </button>
+              );
+            })()}
+          </div>
+        </div>
+
+        {/* Auto-Authorize Switch Setting Bar */}
+        <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5">
+            <div className="p-1.5 bg-purple-200 text-purple-800 rounded-md">
+              <CheckCheck className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="font-bold text-purple-950">Auto-autorização de grupos no Banco Local SQLite:</span>
+              <p className="text-[11px] text-purple-700 mt-0.5">
+                {autoAuthorize
+                  ? 'Ativa: todo grupo do WhatsApp detectado na conexão é salvo automaticamente como ATIVO no banco local SQLite por JID.'
+                  : 'Desativada: novos grupos precisarão ser aprovados manualmente um a um.'}
+              </p>
+            </div>
+          </div>
+
+          <label className="relative inline-flex items-center cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={autoAuthorize}
+              disabled={isSavingAutoAuth}
+              onChange={(e) => handleToggleAutoAuthorize(e.target.checked)}
+              className="sr-only peer"
+            />
+            <div className="w-11 h-6 bg-slate-300 peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-600"></div>
+            <span className="ml-2 font-bold text-xs text-purple-900">
+              {autoAuthorize ? 'Ativado (Automático)' : 'Desativado (Manual)'}
+            </span>
+          </label>
         </div>
 
         {baileys?.detectedGroups && baileys.detectedGroups.length > 0 ? (
@@ -357,7 +558,7 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                   <th className="py-2.5 px-3">Último Remetente</th>
                   <th className="py-2.5 px-3">Última Mensagem</th>
                   <th className="py-2.5 px-3">Mensagens</th>
-                  <th className="py-2.5 px-3">Status na Whitelist</th>
+                  <th className="py-2.5 px-3">Status no Banco Local</th>
                   <th className="py-2.5 px-3 text-right">Ação</th>
                 </tr>
               </thead>
@@ -390,7 +591,12 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                             <span>{isRefreshingThis ? 'Buscando...' : 'Atualizar nome'}</span>
                           </button>
                         </div>
-                        <div className="font-mono text-[11px] text-slate-400 select-all mt-0.5">{g.jid}</div>
+                        <div className="font-mono text-[11px] text-slate-400 select-all mt-0.5 flex items-center gap-1">
+                          <span>{g.jid}</span>
+                          <span className="text-[9px] bg-slate-100 text-slate-500 px-1 py-0.2 rounded border border-slate-200">
+                            JID WhatsApp
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-slate-700">{g.lastSenderName || 'Desconhecido'}</td>
                       <td className="py-3 px-3 text-slate-500">
@@ -399,9 +605,14 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                       <td className="py-3 px-3 font-mono">{g.messageCount}</td>
                       <td className="py-3 px-3">
                         {g.isAuthorized ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                            <CheckCircle2 className="w-3 h-3" /> AUTORIZADO
-                          </span>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded w-fit">
+                              <CheckCircle2 className="w-3 h-3" /> AUTORIZADO
+                            </span>
+                            <span className="text-[10px] text-emerald-600 font-mono flex items-center gap-0.5">
+                              <Save className="w-2.5 h-2.5" /> Salvo no SQLite Local
+                            </span>
+                          </div>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
                             <AlertTriangle className="w-3 h-3" /> NÃO AUTORIZADO
@@ -410,15 +621,17 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                       </td>
                       <td className="py-3 px-3 text-right">
                         {g.isAuthorized ? (
-                          <span className="text-[11px] text-emerald-600 font-medium">Captura Ativa</span>
+                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
+                            <Check className="w-3 h-3" /> Captura Ativa
+                          </span>
                         ) : (
                           <button
                             onClick={() => handleAuthorizeGroup(g)}
                             disabled={authorizingJid === g.jid}
                             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-lg shadow-xs transition-colors cursor-pointer"
                           >
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            <span>{authorizingJid === g.jid ? 'Autorizando...' : 'Autorizar Grupo'}</span>
+                            <Save className="w-3.5 h-3.5" />
+                            <span>{authorizingJid === g.jid ? 'Gravando...' : 'Gravar no Banco Local'}</span>
                           </button>
                         )}
                       </td>

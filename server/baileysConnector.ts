@@ -192,8 +192,12 @@ class BaileysConnector {
       this.sock.ev.on('groups.upsert', (groups) => {
         for (const g of groups) {
           if (g.id && g.subject) {
-            db.updateGroupNameByJid(g.id, g.subject);
-            db.recordDetectedGroup(g.id, g.subject);
+            if (typeof (db as any).syncParticipatingGroup === 'function') {
+              (db as any).syncParticipatingGroup(g.id, g.subject);
+            } else {
+              db.updateGroupNameByJid(g.id, g.subject);
+              db.recordDetectedGroup(g.id, g.subject);
+            }
           }
         }
       });
@@ -201,8 +205,12 @@ class BaileysConnector {
       this.sock.ev.on('groups.update', (groups) => {
         for (const g of groups) {
           if (g.id && g.subject) {
-            db.updateGroupNameByJid(g.id, g.subject);
-            db.recordDetectedGroup(g.id, g.subject);
+            if (typeof (db as any).syncParticipatingGroup === 'function') {
+              (db as any).syncParticipatingGroup(g.id, g.subject);
+            } else {
+              db.updateGroupNameByJid(g.id, g.subject);
+              db.recordDetectedGroup(g.id, g.subject);
+            }
           }
         }
       });
@@ -248,9 +256,13 @@ class BaileysConnector {
         });
       }
 
-      db.recordDetectedGroup(remoteJid, groupSubject || 'Nome indisponível', senderName);
-      if (groupSubject) {
-        db.updateGroupNameByJid(remoteJid, groupSubject);
+      if (typeof (db as any).syncParticipatingGroup === 'function') {
+        (db as any).syncParticipatingGroup(remoteJid, groupSubject || 'Nome indisponível');
+      } else {
+        db.recordDetectedGroup(remoteJid, groupSubject || 'Nome indisponível', senderName);
+        if (groupSubject) {
+          db.updateGroupNameByJid(remoteJid, groupSubject);
+        }
       }
     }
 

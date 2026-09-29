@@ -12,6 +12,8 @@ import {
   Copy,
   Check,
   Info,
+  Database,
+  Sparkles,
 } from 'lucide-react';
 import { WhitelistGroup } from '../types';
 
@@ -51,6 +53,25 @@ export const WhitelistManager: React.FC<WhitelistManagerProps> = ({
   // Refresh Name State (Parte 1)
   const [refreshingJid, setRefreshingJid] = useState<string | null>(null);
   const [copiedJid, setCopiedJid] = useState<string | null>(null);
+  const [isAuthorizingAll, setIsAuthorizingAll] = useState(false);
+
+  const handleAuthorizeAllDetected = async () => {
+    setIsAuthorizingAll(true);
+    try {
+      const res = await fetch('/api/baileys/authorize-all-groups', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        showFeedback(data.message || 'Todos os grupos detectados foram autorizados e gravados no banco local SQLite com sucesso.');
+        setTimeout(() => window.location.reload(), 1200);
+      } else {
+        showFeedback(data.error || 'Falha ao autorizar grupos.', 'error');
+      }
+    } catch {
+      showFeedback('Falha ao comunicar com o servidor.', 'error');
+    } finally {
+      setIsAuthorizingAll(false);
+    }
+  };
 
   const showFeedback = (message: string, type: 'success' | 'error' = 'success') => {
     setNotification({ type, message });
@@ -253,13 +274,36 @@ export const WhitelistManager: React.FC<WhitelistManagerProps> = ({
             </p>
           </div>
 
-          <button
-            onClick={() => setShowAddForm(!showAddForm)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {showAddForm ? 'Cancelar' : 'Cadastrar Grupo Manual'}
-          </button>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              onClick={handleAuthorizeAllDetected}
+              disabled={isAuthorizingAll}
+              title="Autorizar todos os grupos detectados no WhatsApp e gravá-los no banco local SQLite"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Sparkles className={`w-3.5 h-3.5 ${isAuthorizingAll ? 'animate-spin' : ''}`} />
+              <span>{isAuthorizingAll ? 'Gravando no SQLite...' : 'Autorizar Todos Detectados'}</span>
+            </button>
+
+            <button
+              onClick={() => setShowAddForm(!showAddForm)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {showAddForm ? 'Cancelar' : 'Cadastrar Grupo Manual'}
+            </button>
+          </div>
+        </div>
+
+        {/* Database info banner */}
+        <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap text-xs text-slate-500">
+          <div className="flex items-center gap-2">
+            <Database className="w-3.5 h-3.5 text-purple-600" />
+            <span>Armazenamento local persistente: <strong className="text-slate-700">SQLite (data/qualiarchive.db)</strong></span>
+          </div>
+          <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-medium">
+            JID único preservado mesmo conectando outro aparelho celular
+          </span>
         </div>
 
         {/* Add Group Form */}

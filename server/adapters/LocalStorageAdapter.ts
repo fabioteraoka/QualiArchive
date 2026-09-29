@@ -72,7 +72,7 @@ export class LocalStorageAdapter implements StorageAdapter {
     docId: string,
     originalFileName: string,
     fileBuffer: Buffer,
-    documentMetadata: Partial<DocumentRecord>
+    documentMetadata: Partial<DocumentRecord> = {}
   ): Promise<StorageSaveResult> {
     return this.saveFile(fileBuffer, originalFileName, documentMetadata.groupId || 'default_group', {
       ...documentMetadata,
@@ -84,7 +84,7 @@ export class LocalStorageAdapter implements StorageAdapter {
     fileBuffer: Buffer,
     originalFileName: string,
     groupId: string,
-    documentMetadata: Partial<DocumentRecord>
+    documentMetadata: Partial<DocumentRecord> = {}
   ): Promise<StorageSaveResult> {
     const now = documentMetadata.receivedAt ? new Date(documentMetadata.receivedAt) : new Date();
     const validDate = isNaN(now.getTime()) ? new Date() : now;
@@ -146,6 +146,7 @@ export class LocalStorageAdapter implements StorageAdapter {
     return {
       storagePath,
       absoluteFilePath,
+      physicalPath: absoluteFilePath,
       storedFileName,
       sha256,
       sizeBytes,

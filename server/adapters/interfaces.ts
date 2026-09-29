@@ -12,6 +12,7 @@ import {
 export interface StorageSaveResult {
   storagePath: string;
   absoluteFilePath: string;
+  physicalPath?: string;
   storedFileName: string;
   sha256: string;
   sizeBytes: number;
@@ -74,6 +75,7 @@ export interface DatabaseAdapter {
   enqueuePreservationItem(
     item: Omit<PreservationQueueItem, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<PreservationQueueItem | null>;
+  resetRecoverableQueueItems?(): number;
   updateQueueItemStatus(
     messageId: string,
     status: QueueItemStatus,
@@ -99,6 +101,9 @@ export interface DatabaseAdapter {
   recordDetectedGroup(jid: string, name: string, senderName?: string): void;
   getDetectedGroups(): DetectedGroup[];
   authorizeDetectedGroup(jid: string, customName?: string): Promise<WhitelistGroup>;
+  authorizeAllDetectedGroups?(): Promise<{ authorizedCount: number; groups: WhitelistGroup[] }>;
+  isAutoAuthorizeEnabled?(): boolean;
+  setAutoAuthorizeEnabled?(enabled: boolean): void;
   getExports(): ExportPackageRecord[];
   getExportById(id: string): ExportPackageRecord | undefined;
   insertExport(exp: ExportPackageRecord): Promise<void>;

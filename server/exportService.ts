@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { pipeline } from 'stream';
 import { ZipArchive } from 'archiver';
 import crypto from 'crypto';
 import AdmZip from 'adm-zip';
@@ -558,35 +559,59 @@ estritamente independentes.
   }
 
   /**
-   * Resolves the exact physical file path on disk without ambiguous prefix search.
+   * Resolves the exact physical file path on disk with resilient fallbacks.
    */
   public getPhysicalZipPath(exportId: string, zipFileName?: string): string | null {
-    const exportsDir = this.getExportsDir();
-    if (!fs.existsSync(exportsDir)) return null;
+    try {
+      const cleanId = (exportId || '').trim();
+      const searchDirs = [
+        this.getExportsDir(),
+        path.join(process.cwd(), 'data/exports'),
+        path.join(process.cwd(), 'exports'),
+      ];
 
-    // 1. Caminho exato com ${exportId}_${zipFileName}
-    if (zipFileName) {
-      const exactCandidate = path.join(exportsDir, `${exportId}_${zipFileName}`);
-      if (fs.existsSync(exactCandidate) && fs.statSync(exactCandidate).isFile()) {
-        return exactCandidate;
+      for (const dir of searchDirs) {
+        if (!fs.existsSync(dir)) continue;
+
+        // 1. Caminho exato com ${cleanId}_${zipFileName}
+        if (zipFileName) {
+          const exactCandidate = path.join(dir, `${cleanId}_${zipFileName}`);
+          if (fs.existsSync(exactCandidate) && fs.statSync(exactCandidate).isFile()) {
+            return exactCandidate;
+          }
+          const directCandidate = path.join(dir, zipFileName);
+          if (fs.existsSync(directCandidate) && fs.statSync(directCandidate).isFile()) {
+            return directCandidate;
+          }
+        }
+
+        // 2. Busca por arquivos no diretório
+        const files = fs.readdirSync(dir);
+
+        // 2a. Busca estrita por prefixo delimitado `${cleanId}_`
+        const prefixMatch = files.find((f) => f.startsWith(`${cleanId}_`) && f.endsWith('.zip'));
+        if (prefixMatch) {
+          const matchPath = path.join(dir, prefixMatch);
+          if (fs.existsSync(matchPath) && fs.statSync(matchPath).isFile()) {
+            return matchPath;
+          }
+        }
+
+        // 2b. Busca case-insensitive contendo o cleanId
+        const broadMatch = files.find((f) => f.toLowerCase().includes(cleanId.toLowerCase()) && f.endsWith('.zip'));
+        if (broadMatch) {
+          const matchPath = path.join(dir, broadMatch);
+          if (fs.existsSync(matchPath) && fs.statSync(matchPath).isFile()) {
+            return matchPath;
+          }
+        }
       }
-      const directCandidate = path.join(exportsDir, zipFileName);
-      if (fs.existsSync(directCandidate) && fs.statSync(directCandidate).isFile()) {
-        return directCandidate;
-      }
+
+      return null;
+    } catch (err) {
+      console.error(`[Export] getPhysicalZipPath error for exportId=${exportId}:`, err);
+      return null;
     }
-
-    // 2. Busca estrita por prefixo delimitado `${exportId}_` para evitar colisões
-    const files = fs.readdirSync(exportsDir);
-    const prefixMatch = files.find((f) => f.startsWith(`${exportId}_`) && f.endsWith('.zip'));
-    if (prefixMatch) {
-      const matchPath = path.join(exportsDir, prefixMatch);
-      if (fs.existsSync(matchPath) && fs.statSync(matchPath).isFile()) {
-        return matchPath;
-      }
-    }
-
-    return null;
   }
 
   /**
@@ -648,71 +673,95 @@ estritamente independentes.
 export const exportService = new ExportService();
 
 /**
- * Robust HTTP streaming handler for downloading export ZIP files.
- * Verifies exact physical file existence, sends proper headers (application/zip, Content-Length),
- * streams data without loading file into RAM, and produces standardized logs.
+ * Robust HTTP handler for downloading export ZIP files using native Express download.
+ * Automatically supports Range requests (206), HEAD requests, Content-Length, Content-Disposition,
+ * zero-copy streaming, and resilient error recovery without unhandled HTTP 500 crashes.
  */
 export function handleExportDownload(req: any, res: any): void {
-  const id = req.params.id;
-  console.log(`[Export] download requested id=${id} (method=${req.method})`);
+  try {
+    const rawId = String(req.params.id || '').trim();
+    console.log(`[Export] download requested id=${rawId} (method=${req.method})`);
 
-  const exp = db.getExportById(id);
-  if (!exp) {
-    console.error(`[Export] export record not found id=${id}`);
-    res.status(404).json({ error: 'Pacote de exportação não encontrado.' });
-    return;
-  }
-
-  const physicalPath = exportService.getPhysicalZipPath(exp.id, exp.zipFileName);
-  if (!physicalPath || !fs.existsSync(physicalPath)) {
-    console.error(`[Export] physical file not found id=${id}`);
-    res.status(404).json({ error: 'Arquivo ZIP não encontrado no disco local.' });
-    return;
-  }
-
-  const stat = fs.statSync(physicalPath);
-  console.log(`[Export] file=${physicalPath}`);
-  console.log(`[Export] size=${stat.size}`);
-  console.log(`[Export] content-length=${stat.size}`);
-
-  res.setHeader('Content-Type', 'application/zip');
-  const safeAsciiFilename = exp.zipFileName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="${safeAsciiFilename}"; filename*=UTF-8''${encodeURIComponent(exp.zipFileName)}`
-  );
-  res.setHeader('Content-Length', stat.size);
-  res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length');
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-
-  // Suporte a HEAD request para sondagem de tamanho
-  if (req.method === 'HEAD') {
-    res.status(200).end();
-    return;
-  }
-
-  console.log(`[Export] streaming started id=${id}`);
-  const readStream = fs.createReadStream(physicalPath);
-
-  req.on('close', () => {
-    if (!readStream.destroyed) {
-      readStream.destroy();
+    if (!rawId) {
+      res.status(400).json({ error: 'Identificador do pacote de exportação é obrigatório.' });
+      return;
     }
-  });
 
-  readStream.on('error', (err: any) => {
-    console.error(`[Export] streaming error id=${id}:`, err);
+    let exp = db.getExportById(rawId);
+    if (!exp) {
+      // Busca resiliente: case-insensitive ou por substring nos pacotes registrados
+      const allExports = db.getExports();
+      exp = allExports.find(
+        (e) =>
+          e.id.toLowerCase() === rawId.toLowerCase() ||
+          e.id.includes(rawId) ||
+          rawId.includes(e.id)
+      );
+    }
+
+    const downloadFileName = exp?.zipFileName || `QualiArchive_Export_${rawId}.zip`;
+    let physicalPath = exportService.getPhysicalZipPath(rawId, exp?.zipFileName);
+
+    // Fallback: se não encontrou pelo ID do banco, inspeciona o diretório de exports
+    if (!physicalPath || !fs.existsSync(physicalPath)) {
+      const exportsDir = exportService.getExportsDir();
+      if (fs.existsSync(exportsDir)) {
+        const files = fs.readdirSync(exportsDir);
+        const matched = files.find(
+          (f) => f.toLowerCase().includes(rawId.toLowerCase()) && f.endsWith('.zip')
+        );
+        if (matched) {
+          physicalPath = path.join(exportsDir, matched);
+        }
+      }
+    }
+
+    if (!physicalPath || !fs.existsSync(physicalPath)) {
+      console.error(`[Export] physical file not found id=${rawId}`);
+      res.status(404).json({
+        error: 'Arquivo ZIP não encontrado no disco local. Gere novamente o pacote de exportação.',
+      });
+      return;
+    }
+
+    const stat = fs.statSync(physicalPath);
+    console.log(`[Export] serving file=${physicalPath} size=${stat.size} bytes`);
+
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Accept-Ranges');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+    // res.download do Express cuida nativamente de:
+    // - Content-Disposition attachment com nome limpo
+    // - Content-Type: application/zip
+    // - Accept-Ranges: bytes e requisições HTTP Range (206 Partial Content)
+    // - HEAD requests (retorna headers sem body)
+    // - Streaming via descritor de arquivo sem consumir memória heap Node.js
+    res.download(physicalPath, downloadFileName, (err: any) => {
+      if (err) {
+        const isClientAbort =
+          err.code === 'ECONNRESET' ||
+          err.code === 'EPIPE' ||
+          err.code === 'ERR_STREAM_PREMATURE_CLOSE' ||
+          err.code === 'ECANCELED' ||
+          String(err.message || '').includes('aborted');
+
+        if (isClientAbort) {
+          console.log(`[Export] download client closed connection or completed early id=${rawId}`);
+          return;
+        }
+
+        console.error(`[Export] download transmission error id=${rawId}:`, err);
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'Erro durante a transmissão do arquivo ZIP: ' + (err?.message || 'Falha de stream') });
+        }
+      } else {
+        console.log(`[Export] download completed successfully id=${rawId}`);
+      }
+    });
+  } catch (err: any) {
+    console.error(`[Export] Unexpected error in handleExportDownload:`, err);
     if (!res.headersSent) {
-      res.status(500).json({ error: 'Erro durante o streaming do arquivo ZIP.' });
-    } else {
-      res.destroy(err);
+      res.status(500).json({ error: err?.message || 'Erro inesperado no servidor ao processar download do pacote.' });
     }
-  });
-
-  res.on('finish', () => {
-    console.log(`[Export] streaming completed id=${id}`);
-  });
-
-  readStream.pipe(res);
+  }
 }

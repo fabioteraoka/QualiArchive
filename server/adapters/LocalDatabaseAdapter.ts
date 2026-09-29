@@ -488,6 +488,57 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
     return newGroup;
   }
 
+  public async authorizeAllDetectedGroups(): Promise<{ authorizedCount: number; groups: WhitelistGroup[] }> {
+    const detected = this.getDetectedGroups();
+    const authorizedList: WhitelistGroup[] = [];
+    for (const d of detected) {
+      if (!d.isAuthorized && d.jid) {
+        const grp = await this.authorizeDetectedGroup(d.jid, d.name);
+        authorizedList.push(grp);
+      }
+    }
+    return {
+      authorizedCount: authorizedList.length,
+      groups: this.getGroups(),
+    };
+  }
+
+  public syncParticipatingGroup(jid: string, name: string): void {
+    const cleanJid = (jid || '').trim();
+    if (!cleanJid) return;
+
+    let existing = this.getGroupByIdOrName(cleanJid);
+    if (!existing && name && name !== 'Nome indisponível') {
+      existing = this.getGroupByIdOrName(name);
+    }
+
+    if (existing) {
+      if (name && name !== 'Nome indisponível') {
+        existing.name = name;
+      }
+      existing.status = 'ATIVO';
+      existing.updatedAt = new Date().toISOString();
+      this.persistSync(this.data);
+    } else if (this.isAutoAuthorizeEnabled()) {
+      const groupName = name && name !== 'Nome indisponível' ? name : `Grupo WhatsApp (${cleanJid.replace(/@.*$/, '')})`;
+      this.addGroup(groupName, 'Autorizado e registrado automaticamente no banco local', cleanJid);
+    }
+
+    this.recordDetectedGroup(cleanJid, name);
+  }
+
+  public isAutoAuthorizeEnabled(): boolean {
+    if ((this.data as any).autoAuthorizeGroups === undefined) {
+      return true; // Ativado por padrão
+    }
+    return (this.data as any).autoAuthorizeGroups === true;
+  }
+
+  public setAutoAuthorizeEnabled(enabled: boolean): void {
+    (this.data as any).autoAuthorizeGroups = enabled;
+    this.persistSync(this.data);
+  }
+
   public getExports(): ExportPackageRecord[] {
     return [...(this.data.exports || [])].sort(
       (a, b) => new Date(b.generatedAt).getTime() - new Date(a.generatedAt).getTime()
