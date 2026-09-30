@@ -32,6 +32,15 @@ export class LocalStorageAdapter implements StorageAdapter {
     return this.baseDir;
   }
 
+  public setBaseDir(newBaseDir: string): string {
+    const resolved = resolveConfigPath(newBaseDir, 'data/arquivos');
+    if (!fs.existsSync(resolved)) {
+      fs.mkdirSync(resolved, { recursive: true });
+    }
+    this.baseDir = resolved;
+    return this.baseDir;
+  }
+
   public computeSha256(buffer: Buffer): string {
     return crypto.createHash('sha256').update(buffer).digest('hex');
   }

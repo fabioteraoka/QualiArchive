@@ -11,6 +11,7 @@ import { baileysConnector } from './server/baileysConnector';
 import { apiV1Router } from './server/apiV1';
 import { exportService, handleExportDownload } from './server/exportService';
 import { preservationQueue } from './server/preservationQueue';
+import { exec } from 'child_process';
 import crypto from 'crypto';
 
 dotenv.config();
@@ -23,6 +24,15 @@ const upload = multer({
 
 async function startServer() {
   const app = express();
+
+  // Restaura diretório customizado de gravação de arquivos salvo no banco local
+  if (typeof (db as any).getMeta === 'function') {
+    const savedStoragePath = (db as any).getMeta('storagePath');
+    if (savedStoragePath && typeof (storage as any).setBaseDir === 'function') {
+      (storage as any).setBaseDir(savedStoragePath);
+      console.log(`[Storage] Diretório de arquivos configurado no banco local: ${savedStoragePath}`);
+    }
+  }
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -363,6 +373,38 @@ async function startServer() {
     });
   });
 
+  // POST /api/baileys/deauthorize-group (Revokes authorization for a specific group)
+  app.post('/api/baileys/deauthorize-group', async (req: Request, res: Response) => {
+    const { jid } = req.body;
+    if (!jid || typeof jid !== 'string') {
+      res.status(400).json({ error: 'JID do grupo é obrigatório.' });
+      return;
+    }
+    if (typeof (db as any).deauthorizeDetectedGroup === 'function') {
+      const group = await (db as any).deauthorizeDetectedGroup(jid);
+      if (group) {
+        res.json({
+          success: true,
+          message: `Grupo ${group.name} desautorizado com sucesso.`,
+          group,
+        });
+        return;
+      }
+    }
+    // Fallback: busca pelo JID e inativa
+    const existing = db.getGroupByIdOrName(jid);
+    if (existing) {
+      const updated = await db.updateGroup(existing.id, { status: 'INATIVO' });
+      res.json({
+        success: true,
+        message: `Grupo ${existing.name} desautorizado com sucesso.`,
+        group: updated,
+      });
+      return;
+    }
+    res.status(404).json({ error: 'Grupo não encontrado no banco de dados.' });
+  });
+
   // POST /api/baileys/authorize-all-groups (1-click bulk authorization)
   app.post('/api/baileys/authorize-all-groups', async (req: Request, res: Response) => {
     if (typeof db.authorizeAllDetectedGroups === 'function') {
@@ -416,6 +458,187 @@ async function startServer() {
       message: 'Agente reiniciado com sucesso. Dados preservados.',
       ...result,
       status: db.getAgentStatus(),
+    });
+  });
+
+  // ==========================================
+  // STORAGE DIRECTORY CONFIGURATION & EXPLORER API
+  // ==========================================
+
+  // Helper to count files and calculate size recursively
+  const getStorageFolderStats = (dir: string) => {
+    let totalFiles = 0;
+    let totalSizeBytes = 0;
+    const scan = (curr: string) => {
+      if (!fs.existsSync(curr)) return;
+      try {
+        const entries = fs.readdirSync(curr, { withFileTypes: true });
+        for (const entry of entries) {
+          const full = path.join(curr, entry.name);
+          if (entry.isDirectory()) {
+            scan(full);
+          } else if (entry.isFile() && !entry.name.endsWith('.meta.json')) {
+            totalFiles++;
+            try {
+              totalSizeBytes += fs.statSync(full).size;
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    };
+    scan(dir);
+    return { totalFiles, totalSizeBytes };
+  };
+
+  // GET /api/storage/config
+  app.get('/api/storage/config', (req: Request, res: Response) => {
+    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+    const defaultPath = path.join(process.cwd(), 'data/arquivos');
+    const stats = getStorageFolderStats(currentBaseDir);
+    const customPath = typeof (db as any).getMeta === 'function' ? (db as any).getMeta('storagePath') : undefined;
+
+    res.json({
+      currentPath: currentBaseDir,
+      defaultPath,
+      isCustom: Boolean(customPath && customPath !== defaultPath),
+      exists: fs.existsSync(currentBaseDir),
+      totalFiles: stats.totalFiles,
+      totalSizeBytes: stats.totalSizeBytes,
+      platform: process.platform,
+    });
+  });
+
+  // POST /api/storage/config
+  app.post('/api/storage/config', (req: Request, res: Response) => {
+    const { path: newPath } = req.body;
+    if (!newPath || typeof newPath !== 'string' || !newPath.trim()) {
+      res.status(400).json({ error: 'Caminho da pasta é obrigatório.' });
+      return;
+    }
+
+    try {
+      const cleanPath = newPath.trim();
+      let resolved = cleanPath;
+      if (typeof (storage as any).setBaseDir === 'function') {
+        resolved = (storage as any).setBaseDir(cleanPath);
+      } else {
+        if (!fs.existsSync(cleanPath)) {
+          fs.mkdirSync(cleanPath, { recursive: true });
+        }
+      }
+
+      if (typeof (db as any).setMeta === 'function') {
+        (db as any).setMeta('storagePath', resolved);
+      }
+
+      db.addLog({
+        step: 'STORAGE_PATH_ATUALIZADO',
+        message: `Diretório de gravação de arquivos alterado para: ${resolved}`,
+        level: 'INFO',
+        details: { newPath: resolved },
+      });
+
+      const stats = getStorageFolderStats(resolved);
+
+      res.json({
+        success: true,
+        message: `Pasta de gravação atualizada com sucesso para: ${resolved}`,
+        currentPath: resolved,
+        exists: fs.existsSync(resolved),
+        totalFiles: stats.totalFiles,
+        totalSizeBytes: stats.totalSizeBytes,
+      });
+    } catch (err: any) {
+      console.error('[StorageConfig] Erro ao alterar pasta:', err);
+      res.status(500).json({ error: `Não foi possível configurar a pasta: ${err?.message || err}` });
+    }
+  });
+
+  // GET /api/storage/explore
+  app.get('/api/storage/explore', (req: Request, res: Response) => {
+    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+    if (!fs.existsSync(currentBaseDir)) {
+      res.json({
+        currentPath: currentBaseDir,
+        exists: false,
+        files: [],
+        subdirectories: [],
+        totalFiles: 0,
+        totalSizeBytes: 0,
+      });
+      return;
+    }
+
+    const filesList: Array<{
+      name: string;
+      relativePath: string;
+      fullPath: string;
+      sizeBytes: number;
+      mtime: string;
+      extension: string;
+    }> = [];
+    const subdirsSet = new Set<string>();
+
+    const traverse = (dir: string) => {
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          const full = path.join(dir, entry.name);
+          const rel = path.relative(currentBaseDir, full);
+          if (entry.isDirectory()) {
+            subdirsSet.add(rel.replace(/\\/g, '/'));
+            traverse(full);
+          } else if (entry.isFile() && !entry.name.endsWith('.meta.json')) {
+            try {
+              const stat = fs.statSync(full);
+              filesList.push({
+                name: entry.name,
+                relativePath: rel.replace(/\\/g, '/'),
+                fullPath: full,
+                sizeBytes: stat.size,
+                mtime: stat.mtime.toISOString(),
+                extension: path.extname(entry.name).replace(/^\./, ''),
+              });
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    };
+
+    traverse(currentBaseDir);
+    filesList.sort((a, b) => new Date(b.mtime).getTime() - new Date(a.mtime).getTime());
+    const totalSizeBytes = filesList.reduce((acc, f) => acc + f.sizeBytes, 0);
+
+    res.json({
+      currentPath: currentBaseDir,
+      exists: true,
+      files: filesList.slice(0, 100),
+      totalFiles: filesList.length,
+      totalSizeBytes,
+      subdirectories: Array.from(subdirsSet).sort(),
+    });
+  });
+
+  // POST /api/storage/open-folder
+  app.post('/api/storage/open-folder', (req: Request, res: Response) => {
+    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+
+    let command = '';
+    if (process.platform === 'win32') {
+      command = `explorer.exe "${currentBaseDir.replace(/\//g, '\\')}"`;
+    } else if (process.platform === 'darwin') {
+      command = `open "${currentBaseDir}"`;
+    } else {
+      command = `xdg-open "${currentBaseDir}" 2>/dev/null || true`;
+    }
+
+    exec(command, () => {
+      res.json({
+        success: true,
+        currentPath: currentBaseDir,
+        commandExecuted: command,
+        message: `Pasta: ${currentBaseDir}`,
+      });
     });
   });
 

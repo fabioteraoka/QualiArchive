@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldCheck, Radio, Server, HardDrive, FileText, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Radio, Server, HardDrive, FileText, CheckCircle2, FolderOpen } from 'lucide-react';
 import { AgentStatusInfo } from '../types';
 
 interface NavbarProps {
@@ -9,6 +9,7 @@ interface NavbarProps {
   onOpenSimulator: () => void;
   onRestartAgent: () => void;
   restarting: boolean;
+  onOpenStorageFolder?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -18,6 +19,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenSimulator,
   onRestartAgent,
   restarting,
+  onOpenStorageFolder,
 }) => {
   return (
     <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-30 text-white shadow-md">
@@ -68,6 +70,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {status?.firebase?.storageMode || 'LOCAL'}
               </span>
             </div>
+
+            {onOpenStorageFolder && (
+              <button
+                onClick={onOpenStorageFolder}
+                title="Acessar pasta dos arquivos no computador e configurar local de gravação"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-700 text-emerald-300 hover:text-white transition-colors cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="font-semibold">Pasta de Arquivos</span>
+              </button>
+            )}
 
             <button
               onClick={onRestartAgent}

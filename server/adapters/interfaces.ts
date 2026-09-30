@@ -23,6 +23,7 @@ export interface StorageSaveResult {
 export interface StorageAdapter {
   readonly mode: 'local' | 'firebase';
   getBaseDir(): string;
+  setBaseDir?(newBaseDir: string): string;
   computeSha256(buffer: Buffer): string;
   countPdfPages(buffer: Buffer): number | undefined;
   getStoragePath(date: Date, groupId: string, docId: string, extension: string): string;
@@ -101,6 +102,7 @@ export interface DatabaseAdapter {
   recordDetectedGroup(jid: string, name: string, senderName?: string): void;
   getDetectedGroups(): DetectedGroup[];
   authorizeDetectedGroup(jid: string, customName?: string): Promise<WhitelistGroup>;
+  deauthorizeDetectedGroup?(jid: string): Promise<WhitelistGroup | undefined>;
   authorizeAllDetectedGroups?(): Promise<{ authorizedCount: number; groups: WhitelistGroup[] }>;
   isAutoAuthorizeEnabled?(): boolean;
   setAutoAuthorizeEnabled?(enabled: boolean): void;
@@ -112,5 +114,7 @@ export interface DatabaseAdapter {
   getAgentStatus(): AgentStatusInfo;
   restartAgent(): { previousStartedAt: string; newStartedAt: string };
   getDbFilePath(): string;
+  getMeta?(key: string): string | undefined;
+  setMeta?(key: string, value: string): void;
   clearTestArtifacts?(): void;
 }

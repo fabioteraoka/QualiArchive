@@ -225,8 +225,9 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
         value TEXT NOT NULL
       );
 
-      -- Garante auto-autorização habilitada por padrão no banco local SQLite
-      INSERT OR IGNORE INTO agent_meta (key, value) VALUES ('autoAuthorizeGroups', 'true');
+      -- Auto-autorização desabilitada por padrão: somente grupos explicitamente autorizados são salvos
+      UPDATE agent_meta SET value = 'false' WHERE key = 'autoAuthorizeGroups';
+      INSERT OR IGNORE INTO agent_meta (key, value) VALUES ('autoAuthorizeGroups', 'false');
     `);
   }
 
@@ -995,14 +996,11 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     const cleanJid = (jid || '').trim();
     if (!cleanJid) return;
 
-    // 1. Tenta achar grupo existente por JID ou nome
+    // 1. Tenta achar grupo existente por JID
     let existing = this.getGroupByIdOrName(cleanJid);
-    if (!existing && name && name !== 'Nome indisponível') {
-      existing = this.getGroupByIdOrName(name);
-    }
 
+    // Se já foi cadastrado e autorizado previamente pelo usuário, apenas sincroniza metadados sem mudar o status
     if (existing) {
-      // PRESERVA E REFORÇA A AUTORIZAÇÃO EXISTENTE NO BANCO LOCAL
       const knownJids = existing.knownJids ? [...existing.knownJids] : [];
       if (!knownJids.includes(cleanJid)) {
         knownJids.push(cleanJid);
@@ -1010,16 +1008,15 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       this.db.prepare(`
         UPDATE groups
         SET jid = CASE WHEN jid LIKE 'grp_%@g.us' OR jid = '' THEN ? ELSE jid END,
-            name = CASE WHEN ? != 'Nome indisponível' THEN ? ELSE name END,
+            name = CASE WHEN ? != 'Nome indisponível' AND ? != '' THEN ? ELSE name END,
             known_jids = ?,
             updated_at = ?
         WHERE id = ?
-      `).run(cleanJid, name, name, JSON.stringify(knownJids), new Date().toISOString(), existing.id);
-    } else if (this.isAutoAuthorizeEnabled()) {
-      // Se auto-autorização estiver ligada (padrão true), grava automaticamente como ATIVO no banco local SQLite!
-      const groupName = name && name !== 'Nome indisponível' ? name : `Grupo WhatsApp (${cleanJid.replace(/@.*$/, '')})`;
-      this.addGroup(groupName, 'Autorizado e registrado automaticamente no banco local SQLite', cleanJid);
+      `).run(cleanJid, name, name, name, JSON.stringify(knownJids), new Date().toISOString(), existing.id);
     }
+    // IMPORTANTE: NÃO autoriza automaticamente grupos novos ao logar no WhatsApp!
+    // Todos os grupos do celular são gravados exclusivamente em detected_groups,
+    // aguardando que o usuário selecione explicitamente qual grupo deseja autorizar ("quando autorizar fique salvo somente ele").
 
     // Registra/atualiza em detected_groups para que a lista fique sempre sincronizada
     this.recordDetectedGroup(cleanJid, name);
@@ -1130,6 +1127,20 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     return group;
   }
 
+  public async deauthorizeDetectedGroup(jid: string): Promise<WhitelistGroup | undefined> {
+    const group = this.getGroupByIdOrName(jid);
+    if (!group) return undefined;
+
+    const now = new Date().toISOString();
+    this.db.prepare('UPDATE groups SET status = ?, authorized = 0, updated_at = ? WHERE id = ?').run(
+      'INATIVO',
+      now,
+      group.id
+    );
+
+    return this.getGroupByIdOrName(group.id);
+  }
+
   public async authorizeAllDetectedGroups(): Promise<{ authorizedCount: number; groups: WhitelistGroup[] }> {
     const detected = this.getDetectedGroups();
     const authorizedList: WhitelistGroup[] = [];
@@ -1150,14 +1161,20 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
 
   public isAutoAuthorizeEnabled(): boolean {
     const row = this.db.prepare('SELECT value FROM agent_meta WHERE key = ?').get('autoAuthorizeGroups') as { value: string } | undefined;
-    if (!row) {
-      return true; // Ativado por padrão para persistir automaticamente os grupos do WhatsApp no SQLite
-    }
-    return row.value === 'true' || row.value === '1';
+    return row?.value === 'true' || row?.value === '1';
   }
 
   public setAutoAuthorizeEnabled(enabled: boolean): void {
     this.db.prepare('INSERT OR REPLACE INTO agent_meta (key, value) VALUES (?, ?)').run('autoAuthorizeGroups', enabled ? 'true' : 'false');
+  }
+
+  public getMeta(key: string): string | undefined {
+    const row = this.db.prepare('SELECT value FROM agent_meta WHERE key = ?').get(key) as { value: string } | undefined;
+    return row?.value;
+  }
+
+  public setMeta(key: string, value: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO agent_meta (key, value) VALUES (?, ?)').run(key, value);
   }
 
   // ==========================================

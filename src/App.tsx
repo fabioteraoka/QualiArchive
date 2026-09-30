@@ -11,8 +11,9 @@ import { UploadSimulatorModal } from './components/UploadSimulatorModal';
 import { TechnicalAnalysisView } from './components/TechnicalAnalysisView';
 import { BaileysLocalManager } from './components/BaileysLocalManager';
 import { ExportsManager } from './components/ExportsManager';
+import { StorageFolderModal } from './components/StorageFolderModal';
 import { DocumentRecord, WhitelistGroup, CaptureLogEntry, AgentStatusInfo } from './types';
-import { ShieldCheck, RefreshCw, FileText, ArrowRight } from 'lucide-react';
+import { ShieldCheck, RefreshCw, FileText, ArrowRight, FolderOpen } from 'lucide-react';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('overview');
@@ -22,6 +23,7 @@ export default function App() {
   const [logs, setLogs] = useState<CaptureLogEntry[]>([]);
   const [selectedDoc, setSelectedDoc] = useState<DocumentRecord | null>(null);
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
+  const [isStorageFolderOpen, setIsStorageFolderOpen] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -198,6 +200,7 @@ export default function App() {
         onOpenSimulator={() => setIsSimulatorOpen(true)}
         onRestartAgent={handleRestartAgent}
         restarting={restarting}
+        onOpenStorageFolder={() => setIsStorageFolderOpen(true)}
       />
 
       {/* Main Content Container */}
@@ -226,6 +229,30 @@ export default function App() {
               onNavigateToDocs={() => setActiveTab('documents')}
               onNavigateToGroups={() => setActiveTab('groups')}
             />
+
+            {/* Quick Banner for Storage Folder */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-emerald-50 text-emerald-700 rounded-lg">
+                  <FolderOpen className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Pasta de Gravação dos Arquivos no Computador
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Acesse diretamente a pasta física dos arquivos preservados no Windows/Mac/Linux ou configure onde deseja gravar.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsStorageFolderOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Acessar / Configurar Pasta</span>
+              </button>
+            </div>
 
             {/* Quick Banner for Gate Validation */}
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -283,6 +310,7 @@ export default function App() {
                   documents={documents}
                   onSelectDocument={(doc) => setSelectedDoc(doc)}
                   onRefresh={fetchData}
+                  onOpenStorageFolder={() => setIsStorageFolderOpen(true)}
                 />
               </div>
 
@@ -295,7 +323,10 @@ export default function App() {
 
         {/* TAB: BAILEYS LOCAL CONNECTOR (Item 1 a 8) */}
         {activeTab === 'baileys' && (
-          <BaileysLocalManager onGroupAuthorized={fetchData} />
+          <BaileysLocalManager
+            onGroupAuthorized={fetchData}
+            onOpenStorageFolder={() => setIsStorageFolderOpen(true)}
+          />
         )}
 
         {/* TAB 2: ARQUIVOS CAPTURADOS */}
@@ -305,6 +336,7 @@ export default function App() {
               documents={documents}
               onSelectDocument={(doc) => setSelectedDoc(doc)}
               onRefresh={fetchData}
+              onOpenStorageFolder={() => setIsStorageFolderOpen(true)}
             />
           </div>
         )}
@@ -371,6 +403,11 @@ export default function App() {
         isOpen={isSimulatorOpen}
         onClose={() => setIsSimulatorOpen(false)}
         onSuccess={fetchData}
+      />
+
+      <StorageFolderModal
+        isOpen={isStorageFolderOpen}
+        onClose={() => setIsStorageFolderOpen(false)}
       />
     </div>
   );

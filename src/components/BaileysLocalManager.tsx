@@ -19,39 +19,44 @@ import {
   CheckCheck,
   Save,
   Check,
+  FolderOpen,
+  HardDrive,
+  Copy,
+  XCircle,
 } from 'lucide-react';
 import { BaileysStatusInfo, DetectedGroup } from '../types';
 
 interface BaileysLocalManagerProps {
   onGroupAuthorized?: () => void;
+  onOpenStorageFolder?: () => void;
 }
 
-export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGroupAuthorized }) => {
+export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
+  onGroupAuthorized,
+  onOpenStorageFolder,
+}) => {
   const [baileys, setBaileys] = useState<BaileysStatusInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [actionLoading, setActionLoading] = useState<boolean>(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [authorizingJid, setAuthorizingJid] = useState<string | null>(null);
-  const [autoAuthorize, setAutoAuthorize] = useState<boolean>(true);
-  const [isSavingAutoAuth, setIsSavingAutoAuth] = useState<boolean>(false);
+  const [deauthorizingJid, setDeauthorizingJid] = useState<string | null>(null);
   const [isAuthorizingAll, setIsAuthorizingAll] = useState<boolean>(false);
   const [isSyncingGroups, setIsSyncingGroups] = useState<boolean>(false);
 
+  // Storage path state
+  const [storagePath, setStoragePath] = useState<string>('');
+  const [customPathInput, setCustomPathInput] = useState<string>('');
+  const [isSavingPath, setIsSavingPath] = useState<boolean>(false);
+  const [copiedPath, setCopiedPath] = useState<boolean>(false);
+  const [openingFolder, setOpeningFolder] = useState<boolean>(false);
+
   const fetchStatus = async (signal?: AbortSignal) => {
     try {
-      const [resStatus, resAutoAuth] = await Promise.allSettled([
-        fetch('/api/baileys/status', { signal }),
-        fetch('/api/baileys/auto-authorize', { signal }),
-      ]);
-      if (resStatus.status === 'fulfilled' && resStatus.value.ok) {
-        const data = await resStatus.value.json();
+      const resStatus = await fetch('/api/baileys/status', { signal });
+      if (resStatus.ok) {
+        const data = await resStatus.json();
         setBaileys(data);
-      }
-      if (resAutoAuth.status === 'fulfilled' && resAutoAuth.value.ok) {
-        const autoAuthData = await resAutoAuth.value.json();
-        if (typeof autoAuthData.autoAuthorize === 'boolean') {
-          setAutoAuthorize(autoAuthData.autoAuthorize);
-        }
       }
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
@@ -62,9 +67,21 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
     }
   };
 
+  const fetchStorageConfig = async () => {
+    try {
+      const res = await fetch('/api/storage/config');
+      if (res.ok) {
+        const data = await res.json();
+        setStoragePath(data.currentPath || '');
+        setCustomPathInput(data.currentPath || '');
+      }
+    } catch (_) {}
+  };
+
   useEffect(() => {
     const controller = new AbortController();
     fetchStatus(controller.signal);
+    fetchStorageConfig();
     const interval = setInterval(() => fetchStatus(controller.signal), 3000);
     return () => {
       controller.abort();
@@ -154,49 +171,77 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
     }
   };
 
-  const handleToggleAutoAuthorize = async (enabled: boolean) => {
+  const handleDeauthorizeGroup = async (group: DetectedGroup) => {
     try {
-      setIsSavingAutoAuth(true);
-      const res = await fetch('/api/baileys/auto-authorize', {
+      setDeauthorizingJid(group.jid);
+      const res = await fetch('/api/baileys/deauthorize-group', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify({ jid: group.jid }),
       });
-      const data = await res.json();
-      setAutoAuthorize(enabled);
-      setActionMessage(
-        enabled
-          ? 'Auto-autorização ativada: novos grupos conectados do WhatsApp serão registrados automaticamente no banco local SQLite por JID.'
-          : 'Auto-autorização desativada. Grupos precisarão ser autorizados individualmente ou em lote.'
-      );
-      setTimeout(() => setActionMessage(null), 4000);
-      await fetchStatus();
-      if (onGroupAuthorized) onGroupAuthorized();
-    } catch (err) {
-      console.error('Erro ao salvar auto-autorização:', err);
-    } finally {
-      setIsSavingAutoAuth(false);
-    }
-  };
-
-  const handleAuthorizeAllGroups = async () => {
-    try {
-      setIsAuthorizingAll(true);
-      const res = await fetch('/api/baileys/authorize-all-groups', {
-        method: 'POST',
-      });
-      const data = await res.json();
       if (res.ok) {
-        setActionMessage(data.message || 'Todos os grupos foram gravados e autorizados no banco local SQLite com sucesso!');
-        setTimeout(() => setActionMessage(null), 4000);
+        setActionMessage(`Grupo "${group.name || group.jid}" desautorizado com sucesso.`);
+        setTimeout(() => setActionMessage(null), 3500);
         await fetchStatus();
         if (onGroupAuthorized) onGroupAuthorized();
       }
     } catch (err) {
-      console.error('Erro ao autorizar todos os grupos:', err);
+      console.error('Erro ao desautorizar grupo:', err);
     } finally {
-      setIsAuthorizingAll(false);
+      setDeauthorizingJid(null);
     }
+  };
+
+  const handleOpenStorageFolder = async () => {
+    try {
+      setOpeningFolder(true);
+      const res = await fetch('/api/storage/open-folder', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setActionMessage(`Comando enviado para abrir pasta: ${data.currentPath}`);
+        setTimeout(() => setActionMessage(null), 4000);
+      }
+    } catch (_) {
+      setActionMessage('Não foi possível abrir automaticamente. Você pode copiar o caminho.');
+      setTimeout(() => setActionMessage(null), 4000);
+    } finally {
+      setOpeningFolder(false);
+    }
+  };
+
+  const handleSaveStoragePath = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customPathInput.trim()) return;
+    try {
+      setIsSavingPath(true);
+      const res = await fetch('/api/storage/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: customPathInput.trim() }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setStoragePath(data.currentPath);
+        setActionMessage(`Caminho de gravação de arquivos salvo: ${data.currentPath}`);
+        setTimeout(() => setActionMessage(null), 4000);
+        fetchStorageConfig();
+      } else {
+        setActionMessage(data.error || 'Erro ao alterar pasta.');
+        setTimeout(() => setActionMessage(null), 4000);
+      }
+    } catch (_) {
+      setActionMessage('Erro na comunicação com o servidor.');
+      setTimeout(() => setActionMessage(null), 4000);
+    } finally {
+      setIsSavingPath(false);
+    }
+  };
+
+  const handleCopyStoragePath = () => {
+    if (!storagePath) return;
+    navigator.clipboard?.writeText(storagePath);
+    setCopiedPath(true);
+    setTimeout(() => setCopiedPath(false), 2000);
   };
 
   const handleSyncActiveGroups = async () => {
@@ -437,6 +482,98 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
         </div>
       </div>
 
+      {/* Card: Onde Gravar os Arquivos no Computador (Item solicitado pelo usuário) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-emerald-100 text-emerald-700 rounded-lg">
+              <HardDrive className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <span>Pasta de Gravação dos Arquivos no Computador</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Defina onde você quer salvar os arquivos capturados do WhatsApp e acesse a pasta com 1 clique no seu computador.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={handleOpenStorageFolder}
+              disabled={openingFolder}
+              title="Abrir pasta no Windows Explorer, Mac Finder ou Linux"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>{openingFolder ? 'Abrindo...' : 'Acessar Pasta no Computador'}</span>
+            </button>
+
+            {onOpenStorageFolder && (
+              <button
+                onClick={onOpenStorageFolder}
+                title="Abrir gerenciador avançado de arquivos e pastas"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer"
+              >
+                <span>Explorar Arquivos Custodiados</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Input para escrever onde quer gravar os arquivos */}
+        <form onSubmit={handleSaveStoragePath} className="space-y-2">
+          <label className="block text-xs font-semibold text-slate-700">
+            Escreva o caminho da pasta onde quer gravar os arquivos:
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                value={customPathInput}
+                onChange={(e) => setCustomPathInput(e.target.value)}
+                placeholder="Ex: C:\MeusDocumentos\WhatsApp_Arquivos ou /home/usuario/arquivos"
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isSavingPath || !customPathInput.trim()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{isSavingPath ? 'Salvando...' : 'Salvar Local de Gravação'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyStoragePath}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer shrink-0"
+            >
+              {copiedPath ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="text-emerald-700 font-bold">Copiado!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Copiar Caminho</span>
+                </>
+              )}
+            </button>
+          </div>
+          {storagePath && (
+            <p className="text-[11px] text-slate-500 font-mono">
+              Caminho ativo atualmente:{' '}
+              <span className="text-slate-800 font-semibold bg-slate-100 px-1 py-0.5 rounded border border-slate-200 select-all">
+                {storagePath}
+              </span>
+            </p>
+          )}
+        </form>
+      </div>
+
       {/* Automatic Group Discovery Section (Items 5, 6, 7, 8) */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
         {/* Section Header */}
@@ -447,106 +584,38 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
               <span>Grupos do WhatsApp Detectados &amp; Whitelist Local</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Conexão direta ao WhatsApp. Os grupos e suas autorizações são persistidos por JID no banco de dados local SQLite.
+              Ao conectar seu WhatsApp, nenhum grupo é autorizado automaticamente. Selecione abaixo apenas o grupo que deseja autorizar.
             </p>
           </div>
-          <span className="text-xs font-mono font-medium text-slate-500 self-start sm:self-auto bg-slate-100 px-2.5 py-1 rounded-md">
-            Total: {baileys?.detectedGroups?.length || 0} grupo(s)
-          </span>
-        </div>
-
-        {/* Local SQLite Database Persistence Banner */}
-        <div className="bg-slate-900 border border-slate-800 text-white rounded-xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="p-2 bg-purple-600/30 text-purple-300 rounded-lg shrink-0 mt-0.5 border border-purple-500/30">
-              <Database className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold text-sm text-slate-100">Banco de Dados Local: SQLite</span>
-                <span className="text-[10px] font-mono bg-purple-950 text-purple-300 px-2 py-0.5 rounded border border-purple-800">
-                  data/qualiarchive.db
-                </span>
-                <span className="text-[10px] font-semibold bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800">
-                  Persistência Permanente por JID
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                O JID do grupo WhatsApp (<code className="text-purple-300 font-mono">@g.us</code>) é único e idêntico em qualquer celular que participe do grupo. Ao autorizar ou auto-autorizar, o grupo fica gravado no banco de dados local e permanecerá autorizado mesmo que você desconecte, conecte outro celular ou reinicie o aplicativo.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 self-start md:self-auto shrink-0 flex-wrap">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-mono font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md">
+              Total: {baileys?.detectedGroups?.length || 0} grupo(s)
+            </span>
             <button
               onClick={handleSyncActiveGroups}
               disabled={isSyncingGroups || !isConnected}
               title="Sincronizar grupos diretamente da conta WhatsApp conectada"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncingGroups ? 'animate-spin' : ''}`} />
-              <span>{isSyncingGroups ? 'Sincronizando...' : 'Sincronizar Grupos'}</span>
+              <span>{isSyncingGroups ? 'Sincronizando...' : 'Atualizar Grupos'}</span>
             </button>
-
-            {(() => {
-              const detectedList = baileys?.detectedGroups || [];
-              const unauthorizedList = detectedList.filter((g) => !g.isAuthorized);
-              const unauthCount = unauthorizedList.length;
-
-              return (
-                <button
-                  onClick={handleAuthorizeAllGroups}
-                  disabled={isAuthorizingAll || unauthCount === 0}
-                  title="Autorizar e gravar todos os grupos detectados no banco local SQLite com 1 clique"
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg shadow-sm transition-all cursor-pointer ${
-                    unauthCount > 0
-                      ? 'bg-purple-600 hover:bg-purple-500 text-white'
-                      : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
-                  }`}
-                >
-                  <Sparkles className={`w-4 h-4 ${isAuthorizingAll ? 'animate-spin' : ''}`} />
-                  <span>
-                    {isAuthorizingAll
-                      ? 'Gravando no SQLite...'
-                      : unauthCount > 0
-                      ? `Autorizar Todos no Banco (${unauthCount})`
-                      : 'Todos Autorizados no Banco'}
-                  </span>
-                </button>
-              );
-            })()}
           </div>
         </div>
 
-        {/* Auto-Authorize Switch Setting Bar */}
-        <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5">
-            <div className="p-1.5 bg-purple-200 text-purple-800 rounded-md">
-              <CheckCheck className="w-4 h-4" />
-            </div>
-            <div>
-              <span className="font-bold text-purple-950">Auto-autorização de grupos no Banco Local SQLite:</span>
-              <p className="text-[11px] text-purple-700 mt-0.5">
-                {autoAuthorize
-                  ? 'Ativa: todo grupo do WhatsApp detectado na conexão é salvo automaticamente como ATIVO no banco local SQLite por JID.'
-                  : 'Desativada: novos grupos precisarão ser aprovados manualmente um a um.'}
-              </p>
-            </div>
+        {/* Regra de Autorização Estrita: Nenhum grupo é autorizado automaticamente */}
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 flex items-start gap-3">
+          <div className="p-1 bg-blue-100 text-blue-800 rounded-md shrink-0 mt-0.5">
+            <ShieldCheck className="w-4 h-4" />
           </div>
-
-          <label className="relative inline-flex items-center cursor-pointer shrink-0">
-            <input
-              type="checkbox"
-              checked={autoAuthorize}
-              disabled={isSavingAutoAuth}
-              onChange={(e) => handleToggleAutoAuthorize(e.target.checked)}
-              className="sr-only peer"
-            />
-            <div className="w-11 h-6 bg-slate-300 peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-600"></div>
-            <span className="ml-2 font-bold text-xs text-purple-900">
-              {autoAuthorize ? 'Ativado (Automático)' : 'Desativado (Manual)'}
-            </span>
-          </label>
+          <div className="text-xs text-blue-900 space-y-1">
+            <p className="font-bold">
+              Regra de Autorização Estrita: Ao logar, nenhum grupo é presumido como autorizado.
+            </p>
+            <p className="text-blue-700 leading-relaxed">
+              Todos os grupos existentes no seu celular aparecem como <strong>NÃO AUTORIZADOS</strong>. Quando você clica em <strong>"Autorizar Somente Este Grupo"</strong>, apenas aquele grupo específico é gravado no banco de dados local SQLite como ativo. Se desejar revogar posteriormente, basta clicar em <strong>"Desautorizar"</strong>.
+            </p>
+          </div>
         </div>
 
         {baileys?.detectedGroups && baileys.detectedGroups.length > 0 ? (
@@ -557,7 +626,6 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                   <th className="py-2.5 px-3">Nome / JID do Grupo</th>
                   <th className="py-2.5 px-3">Último Remetente</th>
                   <th className="py-2.5 px-3">Última Mensagem</th>
-                  <th className="py-2.5 px-3">Mensagens</th>
                   <th className="py-2.5 px-3">Status no Banco Local</th>
                   <th className="py-2.5 px-3 text-right">Ação</th>
                 </tr>
@@ -600,9 +668,8 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                       </td>
                       <td className="py-3 px-3 text-slate-700">{g.lastSenderName || 'Desconhecido'}</td>
                       <td className="py-3 px-3 text-slate-500">
-                        {new Date(g.lastMessageAt).toLocaleTimeString('pt-BR')}
+                        {g.lastMessageAt ? new Date(g.lastMessageAt).toLocaleTimeString('pt-BR') : '-'}
                       </td>
-                      <td className="py-3 px-3 font-mono">{g.messageCount}</td>
                       <td className="py-3 px-3">
                         {g.isAuthorized ? (
                           <div className="flex flex-col gap-0.5">
@@ -621,17 +688,29 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({ onGrou
                       </td>
                       <td className="py-3 px-3 text-right">
                         {g.isAuthorized ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
-                            <Check className="w-3 h-3" /> Captura Ativa
-                          </span>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
+                              <Check className="w-3 h-3" /> Captura Ativa
+                            </span>
+                            <button
+                              onClick={() => handleDeauthorizeGroup(g)}
+                              disabled={deauthorizingJid === g.jid}
+                              title="Desautorizar este grupo na Whitelist local"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>{deauthorizingJid === g.jid ? 'Desautorizando...' : 'Desautorizar'}</span>
+                            </button>
+                          </div>
                         ) : (
                           <button
                             onClick={() => handleAuthorizeGroup(g)}
                             disabled={authorizingJid === g.jid}
+                            title="Autorizar exclusivamente este grupo no banco local SQLite"
                             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-lg shadow-xs transition-colors cursor-pointer"
                           >
                             <Save className="w-3.5 h-3.5" />
-                            <span>{authorizingJid === g.jid ? 'Gravando...' : 'Gravar no Banco Local'}</span>
+                            <span>{authorizingJid === g.jid ? 'Gravando...' : 'Autorizar Somente Este'}</span>
                           </button>
                         )}
                       </td>

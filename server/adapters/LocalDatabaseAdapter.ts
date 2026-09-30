@@ -508,34 +508,44 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
     if (!cleanJid) return;
 
     let existing = this.getGroupByIdOrName(cleanJid);
-    if (!existing && name && name !== 'Nome indisponível') {
-      existing = this.getGroupByIdOrName(name);
-    }
 
     if (existing) {
       if (name && name !== 'Nome indisponível') {
         existing.name = name;
       }
-      existing.status = 'ATIVO';
       existing.updatedAt = new Date().toISOString();
       this.persistSync(this.data);
-    } else if (this.isAutoAuthorizeEnabled()) {
-      const groupName = name && name !== 'Nome indisponível' ? name : `Grupo WhatsApp (${cleanJid.replace(/@.*$/, '')})`;
-      this.addGroup(groupName, 'Autorizado e registrado automaticamente no banco local', cleanJid);
     }
+    // IMPORTANTE: NÃO autoriza automaticamente novos grupos ao sincronizar
 
     this.recordDetectedGroup(cleanJid, name);
   }
 
+  public async deauthorizeDetectedGroup(jid: string): Promise<WhitelistGroup | undefined> {
+    const group = this.getGroupByIdOrName(jid);
+    if (!group) return undefined;
+    group.status = 'INATIVO';
+    group.authorized = false;
+    group.updatedAt = new Date().toISOString();
+    this.persistSync(this.data);
+    return group;
+  }
+
   public isAutoAuthorizeEnabled(): boolean {
-    if ((this.data as any).autoAuthorizeGroups === undefined) {
-      return true; // Ativado por padrão
-    }
     return (this.data as any).autoAuthorizeGroups === true;
   }
 
   public setAutoAuthorizeEnabled(enabled: boolean): void {
     (this.data as any).autoAuthorizeGroups = enabled;
+    this.persistSync(this.data);
+  }
+
+  public getMeta(key: string): string | undefined {
+    return (this.data as any)[`meta_${key}`];
+  }
+
+  public setMeta(key: string, value: string): void {
+    (this.data as any)[`meta_${key}`] = value;
     this.persistSync(this.data);
   }
 
