@@ -48,8 +48,10 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
   const [storagePath, setStoragePath] = useState<string>('');
   const [customPathInput, setCustomPathInput] = useState<string>('');
   const [isSavingPath, setIsSavingPath] = useState<boolean>(false);
+  const [isVerifyingPath, setIsVerifyingPath] = useState<boolean>(false);
   const [copiedPath, setCopiedPath] = useState<boolean>(false);
   const [openingFolder, setOpeningFolder] = useState<boolean>(false);
+  const [storageFeedback, setStorageFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const fetchStatus = async (signal?: AbortSignal) => {
     try {
@@ -72,8 +74,10 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
       const res = await fetch('/api/storage/config');
       if (res.ok) {
         const data = await res.json();
-        setStoragePath(data.currentPath || '');
-        setCustomPathInput(data.currentPath || '');
+        const activePath = data.configuredPath || data.currentPath || '';
+        setStoragePath(activePath);
+        // Só atualiza input se estiver vazio para não sobrescrever enquanto o usuário digita
+        setCustomPathInput((prev) => prev ? prev : activePath);
       }
     } catch (_) {}
   };
@@ -214,6 +218,7 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
     if (!customPathInput.trim()) return;
     try {
       setIsSavingPath(true);
+      setStorageFeedback(null);
       const res = await fetch('/api/storage/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -221,19 +226,55 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
       });
       const data = await res.json();
       if (res.ok) {
-        setStoragePath(data.currentPath);
-        setActionMessage(`Caminho de gravação de arquivos salvo: ${data.currentPath}`);
-        setTimeout(() => setActionMessage(null), 4000);
-        fetchStorageConfig();
+        const saved = data.configuredPath || data.currentPath;
+        setStoragePath(saved);
+        setCustomPathInput(saved);
+        setStorageFeedback({
+          type: 'success',
+          message: data.message || `Pasta de gravação atualizada com sucesso para: ${saved}`,
+        });
+        setTimeout(() => setStorageFeedback(null), 5000);
       } else {
-        setActionMessage(data.error || 'Erro ao alterar pasta.');
-        setTimeout(() => setActionMessage(null), 4000);
+        setStorageFeedback({
+          type: 'error',
+          message: data.error || 'Erro ao alterar pasta.',
+        });
       }
     } catch (_) {
-      setActionMessage('Erro na comunicação com o servidor.');
-      setTimeout(() => setActionMessage(null), 4000);
+      setStorageFeedback({
+        type: 'error',
+        message: 'Erro na comunicação com o servidor.',
+      });
     } finally {
       setIsSavingPath(false);
+    }
+  };
+
+  const handleVerifyStoragePath = async () => {
+    try {
+      setIsVerifyingPath(true);
+      setStorageFeedback(null);
+      const res = await fetch('/api/storage/verify', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setStorageFeedback({
+          type: 'success',
+          message: data.message || 'Pasta testada: permissão de leitura e gravação confirmada com sucesso!',
+        });
+        setTimeout(() => setStorageFeedback(null), 5000);
+      } else {
+        setStorageFeedback({
+          type: 'error',
+          message: data.error || 'Falha ao testar permissões na pasta.',
+        });
+      }
+    } catch (_) {
+      setStorageFeedback({
+        type: 'error',
+        message: 'Erro ao verificar pasta no servidor.',
+      });
+    } finally {
+      setIsVerifyingPath(false);
     }
   };
 
@@ -547,6 +588,16 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
             </button>
             <button
               type="button"
+              onClick={handleVerifyStoragePath}
+              disabled={isVerifyingPath}
+              title="Testar permissões de gravação na pasta"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer shrink-0"
+            >
+              <CheckCircle2 className={`w-3.5 h-3.5 text-emerald-600 ${isVerifyingPath ? 'animate-spin' : ''}`} />
+              <span>{isVerifyingPath ? 'Testando...' : 'Testar Pasta'}</span>
+            </button>
+            <button
+              type="button"
               onClick={handleCopyStoragePath}
               className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer shrink-0"
             >
@@ -563,6 +614,32 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
               )}
             </button>
           </div>
+
+          {/* Sugestões Rápidas de Pastas */}
+          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+            <span className="text-[11px] text-slate-400 font-medium">Sugestões rápidas:</span>
+            <button
+              type="button"
+              onClick={() => setCustomPathInput('data/arquivos')}
+              className="text-[10px] font-mono bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded border border-slate-200 cursor-pointer"
+            >
+              data/arquivos (Padrão)
+            </button>
+            <button
+              type="button"
+              onClick={() => setCustomPathInput('C:\\QualiArchive\\Arquivos')}
+              className="text-[10px] font-mono bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded border border-slate-200 cursor-pointer"
+            >
+              C:\QualiArchive\Arquivos
+            </button>
+            <button
+              type="button"
+              onClick={() => setCustomPathInput('C:\\Users\\Public\\Documents\\WhatsApp_Arquivos')}
+              className="text-[10px] font-mono bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded border border-slate-200 cursor-pointer"
+            >
+              C:\Users\Public\Documents\WhatsApp_Arquivos
+            </button>
+          </div>
           {storagePath && (
             <p className="text-[11px] text-slate-500 font-mono">
               Caminho ativo atualmente:{' '}
@@ -570,6 +647,32 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
                 {storagePath}
               </span>
             </p>
+          )}
+
+          {storageFeedback && (
+            <div
+              className={`p-3 rounded-lg text-xs flex items-center justify-between gap-2 shadow-xs transition-all ${
+                storageFeedback.type === 'success'
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-rose-50 text-rose-800 border border-rose-200'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {storageFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                )}
+                <span className="font-medium">{storageFeedback.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStorageFeedback(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
           )}
         </form>
       </div>

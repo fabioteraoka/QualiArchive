@@ -13,6 +13,7 @@ import { exportService, handleExportDownload } from './server/exportService';
 import { preservationQueue } from './server/preservationQueue';
 import { exec } from 'child_process';
 import crypto from 'crypto';
+import { resolveConfigPath } from './server/pathUtils';
 
 dotenv.config();
 
@@ -275,18 +276,21 @@ async function startServer() {
   app.post('/api/exports', async (req: Request, res: Response) => {
     try {
       const now = new Date();
+      const allDocuments = req.body.allDocuments === true;
       const year = req.body.year ? parseInt(req.body.year, 10) : now.getFullYear();
       const month = req.body.month ? parseInt(req.body.month, 10) : now.getMonth() + 1;
 
-      if (month < 1 || month > 12) {
+      if (!allDocuments && (month < 1 || month > 12)) {
         res.status(400).json({ error: 'Mês inválido. Deve ser entre 1 e 12.' });
         return;
       }
 
-      const exportRecord = await exportService.generateMonthlyExport({ year, month });
+      const exportRecord = await exportService.generateMonthlyExport({ year, month, allDocuments });
       res.status(201).json({
         success: true,
-        message: `Pacote de exportação mensal para ${year}/${String(month).padStart(2, '0')} gerado com sucesso.`,
+        message: allDocuments
+          ? 'Pacote de exportação com todo o acervo local gerado com sucesso.'
+          : `Pacote de exportação mensal para ${year}/${String(month).padStart(2, '0')} gerado com sucesso.`,
         export: exportRecord,
       });
     } catch (err: any) {
@@ -493,12 +497,17 @@ async function startServer() {
   // GET /api/storage/config
   app.get('/api/storage/config', (req: Request, res: Response) => {
     const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+    const configuredPath = typeof (storage as any).getConfiguredPath === 'function'
+      ? (storage as any).getConfiguredPath()
+      : (typeof (db as any).getMeta === 'function' ? (db as any).getMeta('storagePath') : currentBaseDir);
     const defaultPath = path.join(process.cwd(), 'data/arquivos');
     const stats = getStorageFolderStats(currentBaseDir);
     const customPath = typeof (db as any).getMeta === 'function' ? (db as any).getMeta('storagePath') : undefined;
 
     res.json({
-      currentPath: currentBaseDir,
+      currentPath: configuredPath || currentBaseDir,
+      configuredPath: configuredPath || currentBaseDir,
+      physicalPath: currentBaseDir,
       defaultPath,
       isCustom: Boolean(customPath && customPath !== defaultPath),
       exists: fs.existsSync(currentBaseDir),
@@ -517,40 +526,70 @@ async function startServer() {
     }
 
     try {
-      const cleanPath = newPath.trim();
-      let resolved = cleanPath;
+      const cleanPath = newPath.trim().replace(/^["']|["']$/g, '').trim();
+      let configured = cleanPath;
+      let physicalDir = cleanPath;
+
       if (typeof (storage as any).setBaseDir === 'function') {
-        resolved = (storage as any).setBaseDir(cleanPath);
+        configured = (storage as any).setBaseDir(cleanPath);
+        physicalDir = (storage as any).getBaseDir();
       } else {
-        if (!fs.existsSync(cleanPath)) {
-          fs.mkdirSync(cleanPath, { recursive: true });
+        const resolved = resolveConfigPath(cleanPath, 'data/arquivos');
+        physicalDir = resolved;
+        if (!fs.existsSync(resolved)) {
+          fs.mkdirSync(resolved, { recursive: true });
         }
       }
 
       if (typeof (db as any).setMeta === 'function') {
-        (db as any).setMeta('storagePath', resolved);
+        (db as any).setMeta('storagePath', cleanPath);
       }
 
       db.addLog({
         step: 'STORAGE_PATH_ATUALIZADO',
-        message: `Diretório de gravação de arquivos alterado para: ${resolved}`,
+        message: `Diretório de gravação de arquivos alterado para: ${cleanPath}`,
         level: 'INFO',
-        details: { newPath: resolved },
+        details: { newPath: cleanPath, physicalDir },
       });
 
-      const stats = getStorageFolderStats(resolved);
+      const stats = getStorageFolderStats(physicalDir);
 
       res.json({
         success: true,
-        message: `Pasta de gravação atualizada com sucesso para: ${resolved}`,
-        currentPath: resolved,
-        exists: fs.existsSync(resolved),
+        message: `Pasta de gravação atualizada com sucesso para: ${cleanPath}`,
+        currentPath: cleanPath,
+        configuredPath: cleanPath,
+        physicalPath: physicalDir,
+        exists: fs.existsSync(physicalDir),
         totalFiles: stats.totalFiles,
         totalSizeBytes: stats.totalSizeBytes,
       });
     } catch (err: any) {
       console.error('[StorageConfig] Erro ao alterar pasta:', err);
       res.status(500).json({ error: `Não foi possível configurar a pasta: ${err?.message || err}` });
+    }
+  });
+
+  // POST /api/storage/verify
+  app.post('/api/storage/verify', (req: Request, res: Response) => {
+    try {
+      const physicalDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+      if (!fs.existsSync(physicalDir)) {
+        fs.mkdirSync(physicalDir, { recursive: true });
+      }
+      const testFile = path.join(physicalDir, `.test_write_${Date.now()}.tmp`);
+      fs.writeFileSync(testFile, 'qualiarchive_test_ok', 'utf-8');
+      fs.unlinkSync(testFile);
+      res.json({
+        success: true,
+        message: `Pasta validada com sucesso! Leitura e gravação operando normalmente em: ${physicalDir}`,
+        physicalDir,
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        error: `Falha ao testar permissões na pasta: ${err?.message || err}`,
+      });
     }
   });
 
@@ -670,6 +709,74 @@ async function startServer() {
       }
 
       res.status(201).json(result);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // POST /api/documents/custody-and-package (Guarda localmente no computador e ao mesmo tempo empacota)
+  app.post('/api/documents/custody-and-package', upload.single('file'), async (req: Request, res: Response) => {
+    try {
+      if (!req.file) {
+        res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+        return;
+      }
+
+      const { groupId, groupName, senderName, packageNow } = req.body;
+      const originalFileName = req.file.originalname || 'documento_local.bin';
+      const mimeType = req.file.mimetype || 'application/octet-stream';
+
+      // 1. Processa e salva arquivo intacto no caminho físico local do computador
+      let targetGroupId = groupId || 'grp_01';
+      let targetGroupName = groupName || 'IMPACTO - TESTE';
+
+      let grp: any = (await Promise.resolve(db.getGroupByIdOrName(targetGroupId))) || (await Promise.resolve(db.getGroupByIdOrName(targetGroupName)));
+      if (!grp) {
+        grp = await Promise.resolve(db.addGroup(targetGroupName, 'Grupo cadastrado para custódia de documentos'));
+      } else if (grp.status !== 'ATIVO') {
+        await Promise.resolve(db.toggleGroupStatus(grp.id));
+      }
+      if (grp) {
+        targetGroupId = grp.id;
+        targetGroupName = grp.name;
+      }
+
+      const result = await agent.processIncomingAttachment({
+        groupId: targetGroupId,
+        groupName: targetGroupName,
+        senderId: 'sistema_local@qualiarchive',
+        senderName: senderName || 'Operador Local QualiArchive',
+        fileName: originalFileName,
+        mimeType,
+        fileBuffer: req.file.buffer,
+      });
+
+      if (!result.success) {
+        res.status(result.reason === 'GRUPO_NAO_AUTORIZADO' ? 403 : 500).json(result);
+        return;
+      }
+
+      // Se solicitado empacotamento imediato
+      let exportRecord = undefined;
+      const shouldPackage = packageNow === true || packageNow === 'true';
+      if (shouldPackage) {
+        const now = new Date();
+        exportRecord = await exportService.generateMonthlyExport({
+          year: now.getFullYear(),
+          month: now.getMonth() + 1,
+          allDocuments: true,
+        });
+      }
+
+      res.status(201).json({
+        success: true,
+        message: shouldPackage
+          ? `Documento '${originalFileName}' guardado com sucesso na pasta local do computador e empacotado no ZIP ${exportRecord?.id}!`
+          : `Documento '${originalFileName}' guardado com sucesso na pasta local do computador!`,
+        document: result.document,
+        export: exportRecord,
+      });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       res.status(500).json({ error: msg });

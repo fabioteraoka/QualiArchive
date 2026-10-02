@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   Plus,
@@ -14,6 +14,8 @@ import {
   Info,
   Database,
   Sparkles,
+  Users,
+  Save,
 } from 'lucide-react';
 import { WhitelistGroup } from '../types';
 
@@ -54,6 +56,77 @@ export const WhitelistManager: React.FC<WhitelistManagerProps> = ({
   const [refreshingJid, setRefreshingJid] = useState<string | null>(null);
   const [copiedJid, setCopiedJid] = useState<string | null>(null);
   const [isAuthorizingAll, setIsAuthorizingAll] = useState(false);
+
+  // Tab switch between registered whitelist groups and detected phone groups
+  const [activeTab, setActiveTab] = useState<'whitelist' | 'detected'>('whitelist');
+  const [detectedGroups, setDetectedGroups] = useState<any[]>([]);
+  const [loadingDetected, setLoadingDetected] = useState(false);
+  const [authorizingJid, setAuthorizingJid] = useState<string | null>(null);
+  const [deauthorizingJid, setDeauthorizingJid] = useState<string | null>(null);
+
+  const fetchDetectedGroups = async () => {
+    try {
+      setLoadingDetected(true);
+      const res = await fetch('/api/baileys/detected-groups');
+      if (res.ok) {
+        const data = await res.json();
+        setDetectedGroups(Array.isArray(data) ? data : []);
+      }
+    } catch (_) {
+    } finally {
+      setLoadingDetected(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchDetectedGroups();
+  }, []);
+
+  const handleAuthorizeSingleDetected = async (g: any) => {
+    try {
+      setAuthorizingJid(g.jid);
+      const res = await fetch('/api/baileys/authorize-group', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jid: g.jid, name: g.name }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showFeedback(`Grupo "${g.name || g.jid}" autorizado! O JID foi gravado permanentemente no SQLite.`);
+        await fetchDetectedGroups();
+        setTimeout(() => window.location.reload(), 1000);
+      } else {
+        showFeedback(data.error || 'Erro ao autorizar grupo.', 'error');
+      }
+    } catch {
+      showFeedback('Erro na comunicação com o servidor.', 'error');
+    } finally {
+      setAuthorizingJid(null);
+    }
+  };
+
+  const handleDeauthorizeSingleDetected = async (g: any) => {
+    try {
+      setDeauthorizingJid(g.jid);
+      const res = await fetch('/api/baileys/deauthorize-group', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jid: g.jid }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showFeedback(`Grupo "${g.name || g.jid}" desautorizado.`);
+        await fetchDetectedGroups();
+        setTimeout(() => window.location.reload(), 1000);
+      } else {
+        showFeedback(data.error || 'Erro ao desautorizar grupo.', 'error');
+      }
+    } catch {
+      showFeedback('Erro na comunicação com o servidor.', 'error');
+    } finally {
+      setDeauthorizingJid(null);
+    }
+  };
 
   const handleAuthorizeAllDetected = async () => {
     setIsAuthorizingAll(true);
@@ -373,7 +446,162 @@ export const WhitelistManager: React.FC<WhitelistManagerProps> = ({
         )}
       </div>
 
-      {/* Groups Grid */}
+      {/* Tab Switcher: Whitelist vs WhatsApp Detectados */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('whitelist')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'whitelist'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <span>Grupos na Whitelist Local ({groups.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('detected');
+              fetchDetectedGroups();
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'detected'
+                ? 'bg-purple-600 text-white shadow-xs'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <Users className="w-4 h-4 text-purple-200" />
+            <span>Grupos do WhatsApp Conectado ({detectedGroups.length})</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={fetchDetectedGroups}
+          disabled={loadingDetected}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-800 bg-white border border-slate-200 rounded-lg cursor-pointer self-start sm:self-auto"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loadingDetected ? 'animate-spin' : ''}`} />
+          <span>Atualizar do WhatsApp</span>
+        </button>
+      </div>
+
+      {/* RENDER DETECTED WHATSAPP GROUPS VIEW */}
+      {activeTab === 'detected' && (
+        <div className="space-y-4">
+          <div className="bg-purple-50 border border-purple-200 rounded-xl p-4 flex items-start gap-3">
+            <div className="p-1.5 bg-purple-100 text-purple-800 rounded-lg shrink-0 mt-0.5">
+              <ShieldCheck className="w-4 h-4" />
+            </div>
+            <div className="text-xs text-purple-950 space-y-1">
+              <p className="font-bold">
+                Controle Estrito de Grupos do WhatsApp Conectado
+              </p>
+              <p className="text-purple-800 leading-relaxed">
+                Ao conectar o seu celular, nenhum grupo é monitorado automaticamente. Selecione abaixo apenas os grupos autorizados. Quando você clica em <strong>"Autorizar Somente Este"</strong>, o JID real do WhatsApp é gravado permanentemente no banco local SQLite, garantindo que mesmo após deslogar e logar novamente no aplicativo, o grupo continue salvo e monitorado.
+              </p>
+            </div>
+          </div>
+
+          {detectedGroups.length > 0 ? (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 uppercase text-[10px]">
+                    <tr>
+                      <th className="py-3 px-4">Grupo do WhatsApp</th>
+                      <th className="py-3 px-4">JID WhatsApp Gravado</th>
+                      <th className="py-3 px-4">Status de Monitoramento</th>
+                      <th className="py-3 px-4 text-right">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {detectedGroups.map((g) => {
+                      const isAuth = g.isAuthorized || g.authorized;
+                      const isAuthorizingThis = authorizingJid === g.jid;
+                      const isDeauthorizingThis = deauthorizingJid === g.jid;
+
+                      return (
+                        <tr key={g.jid} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-3.5 px-4">
+                            <span className="font-bold text-slate-900 block text-xs">
+                              {g.subject || g.name || 'Grupo WhatsApp'}
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              Último remetente: {g.lastSenderName || 'Desconhecido'}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-[11px] text-slate-600 select-all">
+                            <div className="flex items-center gap-1.5">
+                              <span className="bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                                {g.jid}
+                              </span>
+                              <button
+                                onClick={() => copyToClipboard(g.jid)}
+                                title="Copiar JID"
+                                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                              >
+                                {copiedJid === g.jid ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                              </button>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            {isAuth ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md">
+                                <CheckCircle2 className="w-3.5 h-3.5" /> ATIVO (Gravado no SQLite)
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md">
+                                <AlertTriangle className="w-3.5 h-3.5" /> NÃO AUTORIZADO
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            {isAuth ? (
+                              <button
+                                onClick={() => handleDeauthorizeSingleDetected(g)}
+                                disabled={isDeauthorizingThis}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>{isDeauthorizingThis ? 'Pausando...' : 'Pausar Monitoramento'}</span>
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => handleAuthorizeSingleDetected(g)}
+                                disabled={isAuthorizingThis}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-lg shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                <Save className="w-3.5 h-3.5" />
+                                <span>{isAuthorizingThis ? 'Gravando JID...' : 'Autorizar Somente Este'}</span>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-white border border-dashed border-slate-300 rounded-xl p-8 text-center text-slate-500 text-xs space-y-2">
+              <Users className="w-8 h-8 text-slate-400 mx-auto" />
+              <p className="font-semibold text-slate-700">Nenhum grupo detectado do WhatsApp no momento.</p>
+              <p className="text-slate-400 max-w-md mx-auto">
+                Conecte seu WhatsApp na aba "WhatsApp Baileys". Os grupos do seu celular aparecerão listados aqui automaticamente para você autorizar apenas os necessários.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* RENDER WHITELIST GROUPS GRID */}
+      {activeTab === 'whitelist' && (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {groups.map((group) => {
           const isActive = group.status === 'ATIVO';
@@ -486,8 +714,9 @@ export const WhitelistManager: React.FC<WhitelistManagerProps> = ({
           );
         })}
       </div>
+      )}
 
-      {groups.length === 0 && (
+      {activeTab === 'whitelist' && groups.length === 0 && (
         <div className="bg-white border border-dashed border-slate-300 rounded-xl p-8 text-center text-slate-500 text-xs">
           Nenhum grupo cadastrado na Whitelist. Conecte o WhatsApp para detectar grupos automaticamente ou cadastre manualmente.
         </div>

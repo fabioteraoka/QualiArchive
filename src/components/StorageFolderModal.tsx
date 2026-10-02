@@ -24,6 +24,8 @@ interface StorageFolderModalProps {
 
 interface StorageConfigData {
   currentPath: string;
+  configuredPath?: string;
+  physicalPath?: string;
   defaultPath: string;
   isCustom: boolean;
   exists: boolean;
@@ -46,6 +48,7 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
   const [customInputPath, setCustomInputPath] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [copied, setCopied] = useState(false);
   const [openingFolder, setOpeningFolder] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -64,7 +67,7 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
       if (resConfig.ok) {
         const configData: StorageConfigData = await resConfig.json();
         setConfig(configData);
-        setCustomInputPath(configData.currentPath);
+        setCustomInputPath(configData.configuredPath || configData.currentPath || '');
       }
 
       if (resExplore.ok) {
@@ -150,6 +153,29 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
       setFeedback({ type: 'error', message: 'Falha ao restaurar pasta padrão.' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleVerifyFolder = async () => {
+    try {
+      setVerifying(true);
+      const res = await fetch('/api/storage/verify', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setFeedback({
+          type: 'success',
+          message: data.message || 'Pasta testada: permissão de leitura e gravação confirmada com sucesso!',
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          message: data.error || 'Falha ao testar permissões na pasta.',
+        });
+      }
+    } catch {
+      setFeedback({ type: 'error', message: 'Erro ao verificar pasta no servidor.' });
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -318,12 +344,12 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Caminho do Diretório de Gravação:
                 </label>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     value={customInputPath}
                     onChange={(e) => setCustomInputPath(e.target.value)}
-                    placeholder="Ex: C:\QualiArchive\Arquivos ou /home/usuario/documentos"
+                    placeholder="Ex: C:\QualiArchive\Arquivos ou data/arquivos"
                     className="flex-1 px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-slate-900 font-mono"
                     required
                   />
@@ -331,10 +357,21 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
                   <button
                     type="submit"
                     disabled={saving || !customInputPath.trim()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     <Save className="w-3.5 h-3.5" />
                     <span>{saving ? 'Gravando...' : 'Salvar Nova Pasta'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleVerifyFolder}
+                    disabled={verifying}
+                    title="Testar permissões de gravação na pasta configurada"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl transition-colors cursor-pointer shrink-0"
+                  >
+                    <CheckCircle2 className={`w-3.5 h-3.5 text-emerald-600 ${verifying ? 'animate-spin' : ''}`} />
+                    <span>{verifying ? 'Testando...' : 'Testar Pasta'}</span>
                   </button>
 
                   {config?.isCustom && (
@@ -343,7 +380,7 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
                       onClick={handleResetDefault}
                       disabled={saving}
                       title="Voltar para a pasta padrão do sistema (./data/arquivos)"
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl transition-colors cursor-pointer shrink-0"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Restaurar Padrão</span>
@@ -352,14 +389,40 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
                 </div>
               </div>
 
-              <div className="text-[11px] text-slate-500 flex items-center justify-between">
+              {/* Sugestões Rápidas de Pastas */}
+              <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                <span className="text-[11px] text-slate-400 font-medium">Sugestões rápidas:</span>
+                <button
+                  type="button"
+                  onClick={() => setCustomInputPath('data/arquivos')}
+                  className="text-[10px] font-mono bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded border border-slate-200 cursor-pointer"
+                >
+                  data/arquivos (Padrão)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCustomInputPath('C:\\QualiArchive\\Arquivos')}
+                  className="text-[10px] font-mono bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded border border-slate-200 cursor-pointer"
+                >
+                  C:\QualiArchive\Arquivos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCustomInputPath('C:\\Users\\Public\\Documents\\WhatsApp_Arquivos')}
+                  className="text-[10px] font-mono bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded border border-slate-200 cursor-pointer"
+                >
+                  C:\Users\Public\Documents\WhatsApp_Arquivos
+                </button>
+              </div>
+
+              <div className="text-[11px] text-slate-500 flex items-center justify-between pt-1">
                 <span>
                   Pasta padrão do sistema:{' '}
                   <code className="bg-slate-100 px-1 py-0.5 rounded font-mono text-[10px] text-slate-700">
                     {config?.defaultPath || './data/arquivos'}
                   </code>
                 </span>
-                <span>Configuração gravada no banco local SQLite</span>
+                <span className="text-emerald-700 font-medium">Configuração gravada no banco local SQLite</span>
               </div>
             </form>
           </div>

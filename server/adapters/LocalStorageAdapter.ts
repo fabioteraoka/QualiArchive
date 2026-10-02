@@ -3,7 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { DocumentRecord } from '../../src/types';
 import { StorageAdapter, StorageSaveResult } from './interfaces';
-import { resolveConfigPath } from '../pathUtils';
+import { resolveConfigPath, sanitizeFolderName } from '../pathUtils';
 import { generateFriendlyFileName, resolveFileExtension } from '../namingService';
 
 function resolveLocalStoragePath(): string {
@@ -20,6 +20,7 @@ const BASE_STORAGE_PATH = resolveLocalStoragePath();
 export class LocalStorageAdapter implements StorageAdapter {
   public readonly mode = 'local' as const;
   private baseDir: string;
+  private configuredPath?: string;
 
   constructor(baseDir = BASE_STORAGE_PATH) {
     this.baseDir = baseDir;
@@ -32,13 +33,28 @@ export class LocalStorageAdapter implements StorageAdapter {
     return this.baseDir;
   }
 
+  public getConfiguredPath(): string {
+    return this.configuredPath || this.baseDir;
+  }
+
   public setBaseDir(newBaseDir: string): string {
-    const resolved = resolveConfigPath(newBaseDir, 'data/arquivos');
-    if (!fs.existsSync(resolved)) {
-      fs.mkdirSync(resolved, { recursive: true });
+    const clean = (newBaseDir || '').trim().replace(/^["']|["']$/g, '').trim();
+    this.configuredPath = clean;
+    try {
+      const resolved = resolveConfigPath(clean, 'data/arquivos');
+      if (!fs.existsSync(resolved)) {
+        fs.mkdirSync(resolved, { recursive: true });
+      }
+      this.baseDir = resolved;
+    } catch (mkdirErr) {
+      console.warn('[LocalStorage] Aviso ao criar pasta física:', mkdirErr);
+      const safeFallback = path.join(process.cwd(), 'data', 'arquivos_custom');
+      if (!fs.existsSync(safeFallback)) {
+        fs.mkdirSync(safeFallback, { recursive: true });
+      }
+      this.baseDir = safeFallback;
     }
-    this.baseDir = resolved;
-    return this.baseDir;
+    return this.configuredPath;
   }
 
   public computeSha256(buffer: Buffer): string {
@@ -67,14 +83,15 @@ export class LocalStorageAdapter implements StorageAdapter {
     groupId: string,
     _docId: string,
     _extension: string,
-    friendlyFileName?: string
+    friendlyFileName?: string,
+    groupName?: string
   ): string {
     const year = String(date.getFullYear());
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
-    const safeGroupId = encodeURIComponent(groupId).replace(/%/g, '_').replace(/[:@/\\]/g, '_');
+    const groupFolderName = sanitizeFolderName(groupName || groupId);
     const fileName = friendlyFileName || `documento.${_extension}`;
-    return path.join(safeGroupId, year, month, day, fileName).replace(/\\/g, '/');
+    return path.join(groupFolderName, year, month, day, fileName).replace(/\\/g, '/');
   }
 
   public async saveOriginalFile(
@@ -104,13 +121,13 @@ export class LocalStorageAdapter implements StorageAdapter {
     const sizeBytes = fileBuffer.length;
     const extension = resolveFileExtension(originalFileName, documentMetadata.mimeType);
 
-    // 2. Resolver diretório físico de destino: <baseDir>/<groupId>/YYYY/MM/DD/
+    // 2. Resolver diretório físico de destino: <baseDir>/<NomeAmigavelGrupo>/YYYY/MM/DD/
     const year = String(validDate.getFullYear());
     const month = String(validDate.getMonth() + 1).padStart(2, '0');
     const day = String(validDate.getDate()).padStart(2, '0');
-    const safeGroupId = encodeURIComponent(groupId).replace(/%/g, '_').replace(/[:@/\\]/g, '_');
+    const groupFolderName = sanitizeFolderName(documentMetadata.groupName || groupId);
 
-    const targetDir = path.join(this.baseDir, safeGroupId, year, month, day);
+    const targetDir = path.join(this.baseDir, groupFolderName, year, month, day);
     if (!fs.existsSync(targetDir)) {
       fs.mkdirSync(targetDir, { recursive: true });
     }
@@ -126,7 +143,7 @@ export class LocalStorageAdapter implements StorageAdapter {
     });
 
     const absoluteFilePath = path.join(targetDir, storedFileName);
-    const storagePath = path.join(safeGroupId, year, month, day, storedFileName).replace(/\\/g, '/');
+    const storagePath = path.join(groupFolderName, year, month, day, storedFileName).replace(/\\/g, '/');
 
     // 4. Salvar binário original com preservação estrita (bytes 100% originais)
     fs.writeFileSync(absoluteFilePath, fileBuffer);
@@ -167,12 +184,25 @@ export class LocalStorageAdapter implements StorageAdapter {
   public async getStoredFile(
     storagePath: string,
     storedFileName: string,
-    localDocId?: string
+    localDocId?: string,
+    physicalPath?: string
   ): Promise<{ buffer: Buffer; filePath?: string } | null> {
+    // 0. Se physicalPath direto for fornecido e existir no disco
+    if (physicalPath && fs.existsSync(physicalPath)) {
+      try {
+        const stat = fs.statSync(physicalPath);
+        if (stat.isFile()) {
+          return { buffer: fs.readFileSync(physicalPath), filePath: physicalPath };
+        }
+      } catch (_) {}
+    }
+
     // 1. Verificar caminho direto em baseDir (data/arquivos)
     const candidates = [
       path.isAbsolute(storagePath) ? storagePath : path.join(this.baseDir, storagePath),
       path.join(this.baseDir, storedFileName),
+      path.join(process.cwd(), 'data', 'arquivos', storagePath),
+      path.join(process.cwd(), 'data', 'arquivos', storedFileName),
       // Legado em storage/
       path.join(process.cwd(), 'storage', storagePath),
       path.join(process.cwd(), storagePath),
@@ -202,7 +232,11 @@ export class LocalStorageAdapter implements StorageAdapter {
     }
 
     // 2. Busca recursiva por docId ou storedFileName
-    const searchDirs = [this.baseDir, path.join(process.cwd(), 'storage')];
+    const searchDirs = [
+      this.baseDir,
+      path.join(process.cwd(), 'data'),
+      path.join(process.cwd(), 'storage'),
+    ];
     for (const sDir of searchDirs) {
       if (!fs.existsSync(sDir)) continue;
 

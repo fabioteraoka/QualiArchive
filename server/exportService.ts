@@ -7,7 +7,7 @@ import AdmZip from 'adm-zip';
 import { db } from './db';
 import { storage } from './storage';
 import { DocumentRecord, ExportPackageRecord } from '../src/types';
-import { resolveConfigPath } from './pathUtils';
+import { resolveConfigPath, sanitizeFolderName } from './pathUtils';
 
 const DEFAULT_EXPORTS_DIR = resolveConfigPath(process.env.EXPORTS_PATH, 'data/exports');
 
@@ -19,8 +19,10 @@ function createZipArchive(options?: any) {
 }
 
 export interface GenerateExportOptions {
-  year: number;
-  month: number;
+  year?: number;
+  month?: number;
+  allDocuments?: boolean;
+  fallbackToAllIfEmpty?: boolean;
 }
 
 export interface ValidationPreDeleteReport {
@@ -72,16 +74,34 @@ export class ExportService {
    * Compresses to ZIP, calculates SHA-256 of the physical ZIP package, and performs strict validation.
    */
   public async generateMonthlyExport(options: GenerateExportOptions): Promise<ExportPackageRecord> {
-    const { year, month } = options;
+    const isAll = options.allDocuments === true;
+    const now = new Date();
+    const year = options.year || now.getFullYear();
+    const month = options.month || now.getMonth() + 1;
     const monthPadded = String(month).padStart(2, '0');
-    const periodFormatted = `${year}/${monthPadded}`;
+    const periodFormatted = isAll ? 'TODOS_OS_PERIODOS' : `${year}/${monthPadded}`;
     const periodQuery = `${year}-${monthPadded}`;
 
-    const exportId = `EXP-${year}-${monthPadded}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    const exportId = isAll
+      ? `EXP-TODOS-${Math.random().toString(36).substring(2, 6).toUpperCase()}`
+      : `EXP-${year}-${monthPadded}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
     console.log(`[Export] generation started id=${exportId}`);
 
-    // 1. Fetch matching documents for that month
-    const documents = db.queryDocuments({ month: periodQuery });
+    // 1. Fetch matching documents for that month or all documents
+    let documents = isAll ? db.getAllDocuments() : db.queryDocuments({ month: periodQuery });
+
+    // Se a busca mensal retornou vazia mas existem documentos no acervo e não foi proibido fallback
+    if (documents.length === 0 && !isAll && options.fallbackToAllIfEmpty !== false) {
+      const allDocs = db.getAllDocuments();
+      if (allDocs.length > 0) {
+        documents = allDocs;
+        console.log(`[Export] 0 documentos encontrados para período ${periodFormatted}. Incluindo acervo completo (${documents.length} docs) para evitar pacote vazio.`);
+      }
+    }
+
+    if (documents.length === 0) {
+      console.log(`[Export] 0 documentos encontrados para período ${periodFormatted}.`);
+    }
 
     db.addLog({
       step: 'EXPORTACAO_INICIADA',
@@ -94,7 +114,9 @@ export class ExportService {
       fs.mkdirSync(exportsDir, { recursive: true });
     }
 
-    const zipFileName = `QualiArchive_Export_${year}_${monthPadded}.zip`;
+    const zipFileName = isAll
+      ? `QualiArchive_Export_Acervo_Completo.zip`
+      : `QualiArchive_Export_${year}_${monthPadded}.zip`;
     const zipLocalPath = path.join(exportsDir, `${exportId}_${zipFileName}`);
     const outputStream = fs.createWriteStream(zipLocalPath);
     const archive = createZipArchive({ zlib: { level: 9 } });
@@ -124,8 +146,20 @@ export class ExportService {
 
     archive.pipe(outputStream);
 
-    // Explicit directory entry for Windows File Explorer compatibility
-    archive.append(Buffer.alloc(0), { name: 'arquivos_originais/' });
+    const addedEntries = new Set<string>();
+    const safeAppend = (data: Buffer | string, entryPath: string) => {
+      const normalizedPath = entryPath.replace(/\\/g, '/');
+      if (!addedEntries.has(normalizedPath)) {
+        addedEntries.add(normalizedPath);
+        archive.append(data, { name: normalizedPath });
+      }
+    };
+
+    // Explicit directory entries for Windows File Explorer compatibility
+    safeAppend(Buffer.alloc(0), '01_Documentos_por_Obra_e_Grupo/');
+    safeAppend(Buffer.alloc(0), '01_Documentos_por_Grupo/');
+    safeAppend(Buffer.alloc(0), '02_Documentos_por_Categoria/');
+    safeAppend(Buffer.alloc(0), 'arquivos_originais/');
 
     // 2. Add original files and calculate checksums
     for (const doc of documents) {
@@ -133,28 +167,118 @@ export class ExportService {
       typesCount[doc.documentType] = (typesCount[doc.documentType] || 0) + 1;
       groupsCount[doc.groupName] = (groupsCount[doc.groupName] || 0) + 1;
 
-      // Add subdirectory entry for this document
-      archive.append(Buffer.alloc(0), { name: `arquivos_originais/${doc.id}/` });
+      // Add subdirectory entry for this document (compatibilidade técnica forense)
+      safeAppend(Buffer.alloc(0), `arquivos_originais/${doc.id}/`);
 
       // Retrieve original file buffer
-      const fileData = await storage.getStoredFile(doc.storagePath, doc.storedFileName, doc.id);
+      const fileData = await storage.getStoredFile(doc.storagePath, doc.storedFileName, doc.id, doc.physicalPath);
       if (fileData?.buffer) {
         const calculatedSha = storage.computeSha256(fileData.buffer);
         if (calculatedSha.toLowerCase() === doc.sha256.toLowerCase()) {
           hashesMatched += 1;
         }
 
+        // 1. Caminho forense para compatibilidade com testes e auditoria técnica
         const relativeZipPath = `arquivos_originais/${doc.id}/${doc.originalFileName}`;
-        archive.append(fileData.buffer, { name: relativeZipPath });
+        safeAppend(fileData.buffer, relativeZipPath);
         checksumLines.push(`${calculatedSha}  ${relativeZipPath}`);
 
         // Include individual metadata.json alongside original file in export
         const docMetadataJson = JSON.stringify(doc, null, 2);
-        archive.append(docMetadataJson, { name: `arquivos_originais/${doc.id}/metadata.json` });
+        safeAppend(docMetadataJson, `arquivos_originais/${doc.id}/metadata.json`);
+
+        // 2. Estrutura Amigável Identificada por Obra/Grupo (Solicitada pelo usuário para fácil localização)
+        const groupFolder = sanitizeFolderName(doc.groupName || doc.groupId, 'GERAL');
+        const docDate = (doc.receivedAt || doc.createdAt || '').slice(0, 10).replace(/[^0-9-]/g, '') || 'sem_data';
+        const docYearMonth = docDate.slice(0, 7) || 'geral';
+        const docType = sanitizeFolderName(doc.documentType || 'DOCUMENTO_GERAL');
+
+        // Pasta organizada por Obra e Ano/Mês
+        const obraZipPath = `01_Documentos_por_Obra_e_Grupo/${groupFolder}/${docYearMonth}/${docDate}_${doc.id}_${doc.originalFileName}`;
+        safeAppend(fileData.buffer, obraZipPath);
+        safeAppend(docMetadataJson, `01_Documentos_por_Obra_e_Grupo/${groupFolder}/${docYearMonth}/${docDate}_${doc.id}_${doc.originalFileName}.metadados.json`);
+
+        // Compatibilidade de caminho amigável
+        const friendlyZipPath = `01_Documentos_por_Grupo/${groupFolder}/${docType}/${docDate}_${doc.id}_${doc.originalFileName}`;
+        safeAppend(fileData.buffer, friendlyZipPath);
+
+        // Pasta organizada por Categoria / Tipo de Documento
+        const categoryZipPath = `02_Documentos_por_Categoria/${docType}/${groupFolder}_${docDate}_${doc.id}_${doc.originalFileName}`;
+        safeAppend(fileData.buffer, categoryZipPath);
       } else {
         checksumLines.push(`${doc.sha256}  arquivos_originais/${doc.id}/${doc.originalFileName} (ARQUIVO_FISICO_NAO_ENCONTRADO)`);
       }
     }
+
+    // Gerar Catálogo Visual e Interativo em HTML na raiz do pacote ZIP
+    const htmlRows = documents.map((d: DocumentRecord) => {
+      const gFolder = sanitizeFolderName(d.groupName || d.groupId, 'GERAL');
+      const dDate = (d.receivedAt || d.createdAt || '').slice(0, 10) || '-';
+      const dYearMonth = dDate.slice(0, 7) || 'geral';
+      const relLink = `01_Documentos_por_Obra_e_Grupo/${gFolder}/${dYearMonth}/${dDate}_${d.id}_${d.originalFileName}`;
+      const sizeFormatted = (d.sizeBytes / 1024).toFixed(1) + ' KB';
+      return `<tr>
+        <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-weight:bold; color:#0f172a;">${gFolder}</td>
+        <td style="padding:10px; border-bottom:1px solid #e2e8f0;">
+          <a href="${relLink}" style="color:#059669; font-weight:bold; text-decoration:none;" target="_blank">📄 ${d.originalFileName}</a>
+        </td>
+        <td style="padding:10px; border-bottom:1px solid #e2e8f0; color:#475569;">${d.documentType || 'Geral'}</td>
+        <td style="padding:10px; border-bottom:1px solid #e2e8f0; color:#64748b; font-family:monospace;">${dDate}</td>
+        <td style="padding:10px; border-bottom:1px solid #e2e8f0; color:#64748b;">${sizeFormatted}</td>
+        <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-family:monospace; font-size:11px; color:#64748b;" title="${d.sha256}">${d.sha256.substring(0, 16)}...</td>
+      </tr>`;
+    }).join('\n');
+
+    const htmlCatalog = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Catálogo de Documentos - QualiArchive (${exportId})</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:#f8fafc; color:#1e293b; margin:0; padding:30px; }
+    .card { max-width:1100px; margin:0 auto; background:#ffffff; border-radius:12px; box-shadow:0 4px 6px -1px rgba(0,0,0,0.1); overflow:hidden; border:1px solid #e2e8f0; }
+    .header { background:#0f172a; color:#ffffff; padding:24px; }
+    .header h1 { margin:0 0 6px 0; font-size:20px; }
+    .header p { margin:0; font-size:13px; color:#94a3b8; }
+    .stats { display:flex; gap:20px; padding:16px 24px; background:#f1f5f9; border-bottom:1px solid #e2e8f0; font-size:13px; font-weight:600; }
+    .table-container { padding:24px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; text-align:left; }
+    th { padding:10px; background:#f8fafc; color:#475569; font-size:11px; text-transform:uppercase; border-bottom:2px solid #cbd5e1; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:bold; background:#dcfce7; color:#166534; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <h1>QualiArchive — Catálogo Geral de Documentos Custodiados</h1>
+      <p>Pacote de Preservação Digital: <strong>${exportId}</strong> | Competência: <strong>${periodFormatted}</strong> | Gerado em: ${new Date().toLocaleString('pt-BR')}</p>
+    </div>
+    <div class="stats">
+      <span>Total de Documentos: <span class="badge">${documents.length}</span></span>
+      <span>Integridade SHA-256: <span class="badge">${hashesMatched} / ${documents.length}</span></span>
+      <span>Volume Total: <strong>${(totalSizeBytes / 1024 / 1024).toFixed(2)} MB</strong></span>
+    </div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Obra / Grupo</th>
+            <th>Nome do Arquivo (Clique para Abrir)</th>
+            <th>Categoria / Tipo</th>
+            <th>Data de Captura</th>
+            <th>Tamanho</th>
+            <th>Hash SHA-256</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${htmlRows || '<tr><td colspan="6" style="padding:20px; text-align:center; color:#94a3b8;">Nenhum documento registrado neste período.</td></tr>'}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</body>
+</html>`;
+    safeAppend(htmlCatalog, '00_CATALOGO_VISUAL_DO_PACOTE.html');
 
     // 3. documents.json
     const documentsJsonStr = JSON.stringify(
@@ -171,7 +295,7 @@ export class ExportService {
       null,
       2
     );
-    archive.append(documentsJsonStr, { name: 'documents.json' });
+    safeAppend(documentsJsonStr, 'documents.json');
 
     // 4. documents.csv
     const csvHeaders = [
@@ -240,10 +364,10 @@ export class ExportService {
       ];
       csvRows.push(row.join(','));
     }
-    archive.append(csvRows.join('\n'), { name: 'documents.csv' });
+    safeAppend(csvRows.join('\n'), 'documents.csv');
 
     // 5. checksums.sha256
-    archive.append(checksumLines.join('\n') + '\n', { name: 'checksums.sha256' });
+    safeAppend(checksumLines.join('\n') + '\n', 'checksums.sha256');
 
     // 6. README.txt
     const readmeContent = `================================================================================
@@ -270,9 +394,14 @@ CONTEÚDO DO PACOTE:
    Lista de hashes criptográficos SHA-256 de cada arquivo original para conferência
    forense e verificação de não-repúdio (utilize: sha256sum -c checksums.sha256).
 
-4. arquivos_originais/
-   Pasta contendo os arquivos brutos recebidos via WhatsApp (PDFs, JPGs, etc.),
-   mantidos rigorosamente idênticos sem compressão, corte, conversão ou OCR.
+4. 01_Documentos_por_Grupo/
+   PASTAS ORGANIZADAS E IDENTIFICADAS POR NOME DO GRUPO (ex: IMPACTO - QUALIDADE)
+   e TIPO DE DOCUMENTO (ex: NOTA_FISCAL, RELATORIO_CAMPO), contendo a data e
+   o nome amigável do arquivo para localização rápida e intuitiva no computador.
+
+5. arquivos_originais/
+   Pasta técnica de custódia forense contendo os arquivos brutos recebidos via WhatsApp,
+   indexados por ID interno (DOC-XXXX) e metadados JSON individuais.
 
 REGRAS DE CONFORMIDADE E EXCLUSÃO:
 --------------------------------------------------------------------------------
@@ -282,7 +411,7 @@ As operações de exclusão de metadados (Firestore) e exclusão física (Storag
 estritamente independentes.
 ================================================================================
 `;
-    archive.append(readmeContent, { name: 'README.txt' });
+    safeAppend(readmeContent, 'README.txt');
 
     // Finalize ZIP creation and await outputStream closure
     await archive.finalize();

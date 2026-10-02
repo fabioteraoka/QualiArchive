@@ -19,8 +19,12 @@ import {
   X,
   Loader2,
   HardDrive,
+  UploadCloud,
+  Plus,
+  FileText,
+  FolderOpen,
 } from 'lucide-react';
-import { ExportPackageRecord, FirebaseConnectionStatus } from '../types';
+import { ExportPackageRecord, FirebaseConnectionStatus, WhitelistGroup } from '../types';
 
 interface ExportsManagerProps {
   firebaseStatus?: FirebaseConnectionStatus;
@@ -36,7 +40,18 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   const [generating, setGenerating] = useState(false);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
+  const [exportMode, setExportMode] = useState<'monthly' | 'all'>('monthly');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // States for custody modal (Guardar localmente e ao mesmo tempo empacotar)
+  const [isCustodyModalOpen, setIsCustodyModalOpen] = useState(false);
+  const [custodyFile, setCustodyFile] = useState<File | null>(null);
+  const [custodyGroupId, setCustodyGroupId] = useState<string>('');
+  const [custodyPackageNow, setCustodyPackageNow] = useState<boolean>(true);
+  const [isCustodySaving, setIsCustodySaving] = useState<boolean>(false);
+  const [groups, setGroups] = useState<WhitelistGroup[]>([]);
+  const [totalDocsCount, setTotalDocsCount] = useState<number>(0);
+  const [monthDocsCount, setMonthDocsCount] = useState<number>(0);
 
   // States for download management and iframe resilience
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -44,6 +59,37 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   const [activeModalExport, setActiveModalExport] = useState<ExportPackageRecord | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [downloadFeedback, setDownloadFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const fetchDocCounts = async () => {
+    try {
+      const [resDocs, resGroups] = await Promise.all([
+        fetch('/api/documents'),
+        fetch('/api/groups'),
+      ]);
+      if (resDocs.ok) {
+        const allDocs = await resDocs.json();
+        const list = Array.isArray(allDocs) ? allDocs : (allDocs.documents || []);
+        setTotalDocsCount(list.length);
+        const paddedMonth = String(selectedMonth).padStart(2, '0');
+        const periodStr = `${selectedYear}-${paddedMonth}`;
+        const matchCount = list.filter((d: any) =>
+          (d.receivedAt && d.receivedAt.startsWith(periodStr)) ||
+          (d.createdAt && d.createdAt.startsWith(periodStr)) ||
+          (d.capturedAt && d.capturedAt.startsWith(periodStr))
+        ).length;
+        setMonthDocsCount(matchCount);
+      }
+      if (resGroups.ok) {
+        const grps = await resGroups.json();
+        const groupList = Array.isArray(grps) ? grps : [];
+        setGroups(groupList);
+        if (groupList.length > 0 && !custodyGroupId) {
+          const activeGrp = groupList.find((g: any) => g.status === 'ATIVO') || groupList[0];
+          setCustodyGroupId(activeGrp.id);
+        }
+      }
+    } catch {}
+  };
 
   const fetchExports = async () => {
     setLoading(true);
@@ -75,16 +121,26 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
 
   useEffect(() => {
     fetchExports();
+    fetchDocCounts();
   }, []);
+
+  useEffect(() => {
+    fetchDocCounts();
+  }, [selectedYear, selectedMonth]);
 
   const handleGenerate = async () => {
     setGenerating(true);
     setFeedback(null);
     try {
+      const isAll = exportMode === 'all';
       const res = await fetch('/api/exports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ year: selectedYear, month: selectedMonth }),
+        body: JSON.stringify({
+          year: selectedYear,
+          month: selectedMonth,
+          allDocuments: isAll,
+        }),
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
@@ -92,11 +148,20 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
       }
       const data = await res.json();
       if (res.ok) {
-        setFeedback({
-          type: 'success',
-          message: `Pacote ${data.export?.id} gerado com sucesso! Integridade SHA-256 e arquivos originais validados.`,
-        });
+        if (data.export?.totalDocuments === 0) {
+          setFeedback({
+            type: 'error',
+            message: `Pacote ${data.export?.id} foi gerado, mas não continha nenhum documento arquivado para o período selecionado (${selectedYear}/${String(selectedMonth).padStart(2, '0')}). Alterne para "Acervo Completo (Todos os Meses)" ou use o botão "Guardar Arquivo Localmente e Empacotar" para adicionar documentos.`,
+          });
+        } else {
+          setFeedback({
+            type: 'success',
+            message: `Pacote ${data.export?.id} gerado com sucesso contendo ${data.export?.totalDocuments} documento(s) com pastas identificadas por grupo e integridade SHA-256!`,
+          });
+        }
         await fetchExports();
+        await fetchDocCounts();
+        if (onRefreshDocs) onRefreshDocs();
       } else {
         setFeedback({
           type: 'error',
@@ -110,6 +175,51 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
       });
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleCustodySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!custodyFile) {
+      setFeedback({ type: 'error', message: 'Selecione um arquivo para guardar no computador.' });
+      return;
+    }
+
+    try {
+      setIsCustodySaving(true);
+      const selectedGroup = groups.find((g) => g.id === custodyGroupId) || groups[0];
+      const formData = new FormData();
+      formData.append('file', custodyFile);
+      formData.append('groupId', selectedGroup?.id || 'grp_01');
+      formData.append('groupName', selectedGroup?.name || 'IMPACTO - TESTE');
+      formData.append('senderName', 'Operador Local QualiArchive');
+      formData.append('packageNow', custodyPackageNow ? 'true' : 'false');
+
+      const res = await fetch('/api/documents/custody-and-package', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setFeedback({
+          type: 'success',
+          message: data.message || 'Arquivo guardado com sucesso no computador e adicionado ao pacote!',
+        });
+        setIsCustodyModalOpen(false);
+        setCustodyFile(null);
+        await fetchExports();
+        await fetchDocCounts();
+        if (onRefreshDocs) onRefreshDocs();
+      } else {
+        setFeedback({
+          type: 'error',
+          message: data.error || 'Falha ao guardar arquivo no computador.',
+        });
+      }
+    } catch {
+      setFeedback({ type: 'error', message: 'Falha de comunicação ao guardar documento.' });
+    } finally {
+      setIsCustodySaving(false);
     }
   };
 
@@ -286,56 +396,114 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
       </div>
 
       {/* Generation Control Card */}
-      <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white border border-slate-700 rounded-xl p-6 shadow-md">
-        <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2 mb-3">
-          <FolderArchive className="w-4 h-4 text-emerald-400" />
-          Gerar Novo Pacote Mensal de Exportação (ZIP)
-        </h3>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 items-end">
+      <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white border border-slate-700 rounded-xl p-6 shadow-md space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-700/60 pb-3">
           <div>
-            <label className="block text-xs text-slate-300 font-medium mb-1">Ano</label>
-            <input
-              type="number"
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-            />
+            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+              <FolderArchive className="w-4 h-4 text-emerald-400" />
+              <span>Gerar Pacote de Exportação e Custódia (ZIP)</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Empacota os documentos preservados com pastas identificadas por obra/grupo, manifesto SHA-256 e catálogo visual.
+            </p>
           </div>
 
-          <div>
-            <label className="block text-xs text-slate-300 font-medium mb-1">Mês de Competência</label>
-            <select
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(parseInt(e.target.value, 10))}
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-            >
-              {[
-                { m: 1, name: '01 - Janeiro' },
-                { m: 2, name: '02 - Fevereiro' },
-                { m: 3, name: '03 - Março' },
-                { m: 4, name: '04 - Abril' },
-                { m: 5, name: '05 - Maio' },
-                { m: 6, name: '06 - Junho' },
-                { m: 7, name: '07 - Julho' },
-                { m: 8, name: '08 - Agosto' },
-                { m: 9, name: '09 - Setembro' },
-                { m: 10, name: '10 - Outubro' },
-                { m: 11, name: '11 - Novembro' },
-                { m: 12, name: '12 - Dezembro' },
-              ].map((item) => (
-                <option key={item.m} value={item.m}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {/* Botão de Guardar Localmente e Empacotar */}
+          <button
+            onClick={() => setIsCustodyModalOpen(true)}
+            title="Escolha um arquivo do seu computador para salvar localmente e gerar pacote ZIP ao mesmo tempo"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-lg shadow-sm transition-all cursor-pointer shrink-0"
+          >
+            <UploadCloud className="w-4 h-4" />
+            <span>Guardar Arquivo no Computador &amp; Empacotar</span>
+          </button>
+        </div>
+
+        {/* Seletor de Modo: Mês Específico vs Acervo Completo */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-slate-300 font-semibold mr-1">Escopo do Pacote:</span>
+          <button
+            type="button"
+            onClick={() => setExportMode('monthly')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
+              exportMode === 'monthly'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span>Mês de Competência ({monthDocsCount} docs)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setExportMode('all')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
+              exportMode === 'all'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Acervo Completo / Todos os Meses ({totalDocsCount} docs)</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 items-end pt-1">
+          {exportMode === 'monthly' ? (
+            <>
+              <div>
+                <label className="block text-xs text-slate-300 font-medium mb-1">Ano</label>
+                <input
+                  type="number"
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-300 font-medium mb-1">Mês de Competência</label>
+                <select
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(parseInt(e.target.value, 10))}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                >
+                  {[
+                    { m: 1, name: '01 - Janeiro' },
+                    { m: 2, name: '02 - Fevereiro' },
+                    { m: 3, name: '03 - Março' },
+                    { m: 4, name: '04 - Abril' },
+                    { m: 5, name: '05 - Maio' },
+                    { m: 6, name: '06 - Junho' },
+                    { m: 7, name: '07 - Julho' },
+                    { m: 8, name: '08 - Agosto' },
+                    { m: 9, name: '09 - Setembro' },
+                    { m: 10, name: '10 - Outubro' },
+                    { m: 11, name: '11 - Novembro' },
+                    { m: 12, name: '12 - Dezembro' },
+                  ].map((item) => (
+                    <option key={item.m} value={item.m}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          ) : (
+            <div className="sm:col-span-2 bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-xs text-slate-300 flex items-center gap-2">
+              <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                Serão reunidos <strong>todos os {totalDocsCount} documentos</strong> existentes no acervo com pastas identificadas por obra/grupo.
+              </span>
+            </div>
+          )}
 
           <div className="sm:col-span-1 md:col-span-2">
             <button
               onClick={handleGenerate}
               disabled={generating}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded-lg transition-all shadow-md cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded-lg transition-all shadow-md cursor-pointer"
             >
               {generating ? (
                 <>
@@ -345,16 +513,56 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
               ) : (
                 <>
                   <Archive className="w-4 h-4" />
-                  <span>Gerar Pacote Mensal ({selectedYear}/{String(selectedMonth).padStart(2, '0')})</span>
+                  <span>
+                    {exportMode === 'all'
+                      ? `Gerar Pacote do Acervo Completo (${totalDocsCount} docs)`
+                      : `Gerar Pacote Mensal (${selectedYear}/${String(selectedMonth).padStart(2, '0')})`}
+                  </span>
                 </>
               )}
             </button>
           </div>
         </div>
 
+        {/* Dicas e Avisos de Contagem de Documentos */}
+        {exportMode === 'monthly' && monthDocsCount === 0 && (
+          <div className="bg-amber-500/15 border border-amber-500/30 rounded-lg p-3 text-xs text-amber-200 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">
+                Nenhum documento encontrado especificamente para {selectedYear}/{String(selectedMonth).padStart(2, '0')}.
+              </p>
+              <p className="text-amber-300/80 leading-relaxed">
+                {totalDocsCount > 0 ? (
+                  <>
+                    Existem <strong>{totalDocsCount} documento(s)</strong> em outros períodos do acervo.{' '}
+                    <button
+                      onClick={() => setExportMode('all')}
+                      className="underline font-bold text-amber-200 hover:text-white cursor-pointer ml-1"
+                    >
+                      Clique aqui para empacotar o Acervo Completo
+                    </button>{' '}
+                    ou use o botão "Guardar Arquivo no Computador &amp; Empacotar" acima para adicionar documentos agora.
+                  </>
+                ) : (
+                  <>
+                    O acervo local ainda está vazio.{' '}
+                    <button
+                      onClick={() => setIsCustodyModalOpen(true)}
+                      className="underline font-bold text-amber-200 hover:text-white cursor-pointer ml-1"
+                    >
+                      Clique aqui para guardar um arquivo do seu computador e empacotar
+                    </button>.
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+        )}
+
         {feedback && (
           <div
-            className={`mt-4 p-3 rounded-lg text-xs flex items-start gap-2 ${
+            className={`p-3 rounded-lg text-xs flex items-start gap-2 ${
               feedback.type === 'success'
                 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                 : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
@@ -734,6 +942,164 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
                 Fechar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: GUARDAR ARQUIVO LOCALMENTE E EMPACOTAR (Item solicitado)          */}
+      {/* ========================================================================= */}
+      {isCustodyModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden flex flex-col">
+            {/* Modal Header */}
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
+                  <UploadCloud className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Guardar no Computador &amp; Empacotar
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Salve um documento físico na pasta local e inclua-o no pacote ZIP.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setIsCustodyModalOpen(false);
+                  setCustodyFile(null);
+                }}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Form */}
+            <form onSubmit={handleCustodySubmit} className="p-6 space-y-4 text-xs">
+              {/* File Selector */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  1. Selecione o arquivo do seu computador *
+                </label>
+                <div className="border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-xl p-4 text-center transition-colors bg-slate-50 hover:bg-emerald-50/30">
+                  <input
+                    type="file"
+                    id="custody-file-input"
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files[0]) {
+                        setCustodyFile(e.target.files[0]);
+                      }
+                    }}
+                    className="hidden"
+                  />
+                  <label htmlFor="custody-file-input" className="cursor-pointer space-y-1 block">
+                    <FileText className="w-8 h-8 text-slate-400 mx-auto" />
+                    {custodyFile ? (
+                      <div className="space-y-0.5">
+                        <span className="font-bold text-emerald-700 block truncate max-w-xs mx-auto">
+                          {custodyFile.name}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {formatBytes(custodyFile.size)} • Clique para trocar arquivo
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="space-y-0.5">
+                        <span className="font-semibold text-slate-700 block">
+                          Clique aqui para escolher um arquivo
+                        </span>
+                        <span className="text-[11px] text-slate-400 block">
+                          PDF, JPG, PNG, DOCX, XLSX ou qualquer documento técnico
+                        </span>
+                      </div>
+                    )}
+                  </label>
+                </div>
+              </div>
+
+              {/* Group Selector */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  2. Vincular a qual Grupo / Obra da Whitelist? *
+                </label>
+                {groups.length > 0 ? (
+                  <select
+                    value={custodyGroupId}
+                    onChange={(e) => setCustodyGroupId(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
+                    required
+                  >
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} [{g.status}] — JID: {g.jid ? g.jid.slice(0, 20) + '...' : 'Padrão'}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800">
+                    Nenhum grupo cadastrado na Whitelist. O arquivo será guardado no grupo padrão "IMPACTO - TESTE".
+                  </div>
+                )}
+                <p className="text-[11px] text-slate-500 mt-1">
+                  O documento será salvo fisicamente na subpasta organizada com o nome deste grupo.
+                </p>
+              </div>
+
+              {/* Checkbox: Package Immediately */}
+              <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-xl flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  id="package-immediately"
+                  checked={custodyPackageNow}
+                  onChange={(e) => setCustodyPackageNow(e.target.checked)}
+                  className="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                />
+                <label htmlFor="package-immediately" className="cursor-pointer space-y-0.5">
+                  <span className="font-bold text-emerald-900 block">
+                    Gerar e atualizar o pacote ZIP imediatamente
+                  </span>
+                  <span className="text-[11px] text-emerald-700 block leading-relaxed">
+                    Além de salvar na pasta local no seu computador, inclui este arquivo imediatamente no pacote de exportação pronto para download.
+                  </span>
+                </label>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCustodyModalOpen(false);
+                    setCustodyFile(null);
+                  }}
+                  className="px-4 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold rounded-lg transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={isCustodySaving || !custodyFile}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
+                >
+                  {isCustodySaving ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Guardando e Empacotando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <HardDrive className="w-3.5 h-3.5" />
+                      <span>Guardar no Computador &amp; Empacotar</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

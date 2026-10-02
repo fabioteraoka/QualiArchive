@@ -535,13 +535,13 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       sql += ' AND group_id = ?';
       params.push(filters.groupId);
     }
-    if (filters.month) {
-      sql += ' AND received_at LIKE ?';
-      params.push(`${filters.month}%`);
+    if (filters.month && filters.month !== 'ALL') {
+      sql += ' AND (received_at LIKE ? OR created_at LIKE ? OR captured_at LIKE ?)';
+      params.push(`${filters.month}%`, `${filters.month}%`, `${filters.month}%`);
     }
     if (filters.date) {
-      sql += ' AND received_at LIKE ?';
-      params.push(`${filters.date}%`);
+      sql += ' AND (received_at LIKE ? OR created_at LIKE ? OR captured_at LIKE ?)';
+      params.push(`${filters.date}%`, `${filters.date}%`, `${filters.date}%`);
     }
     if (filters.sha256) {
       sql += ' AND sha256 = ?';
@@ -996,10 +996,13 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     const cleanJid = (jid || '').trim();
     if (!cleanJid) return;
 
-    // 1. Tenta achar grupo existente por JID
+    // 1. Tenta achar grupo existente por JID ou por Nome (preserva autorização prévia e vincula JID real)
     let existing = this.getGroupByIdOrName(cleanJid);
+    if (!existing && name && name !== 'Nome indisponível' && name.trim().length > 1) {
+      existing = this.getGroupByIdOrName(name);
+    }
 
-    // Se já foi cadastrado e autorizado previamente pelo usuário, apenas sincroniza metadados sem mudar o status
+    // Se já foi cadastrado e autorizado previamente pelo usuário, vincula o JID real e preserva status ATIVO
     if (existing) {
       const knownJids = existing.knownJids ? [...existing.knownJids] : [];
       if (!knownJids.includes(cleanJid)) {
@@ -1007,7 +1010,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       }
       this.db.prepare(`
         UPDATE groups
-        SET jid = CASE WHEN jid LIKE 'grp_%@g.us' OR jid = '' THEN ? ELSE jid END,
+        SET jid = CASE WHEN jid LIKE 'grp_%@g.us' OR jid = '' OR jid LIKE '1203630248293847%' THEN ? ELSE jid END,
             name = CASE WHEN ? != 'Nome indisponível' AND ? != '' THEN ? ELSE name END,
             known_jids = ?,
             updated_at = ?
@@ -1015,8 +1018,8 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       `).run(cleanJid, name, name, name, JSON.stringify(knownJids), new Date().toISOString(), existing.id);
     }
     // IMPORTANTE: NÃO autoriza automaticamente grupos novos ao logar no WhatsApp!
-    // Todos os grupos do celular são gravados exclusivamente em detected_groups,
-    // aguardando que o usuário selecione explicitamente qual grupo deseja autorizar ("quando autorizar fique salvo somente ele").
+    // Todos os grupos do celular são gravados em detected_groups,
+    // garantindo que somente os grupos explicitamente autorizados fiquem marcados como ATIVOS.
 
     // Registra/atualiza em detected_groups para que a lista fique sempre sincronizada
     this.recordDetectedGroup(cleanJid, name);

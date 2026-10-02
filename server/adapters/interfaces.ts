@@ -47,7 +47,8 @@ export interface StorageAdapter {
   getStoredFile(
     storagePath: string,
     storedFileName: string,
-    localDocId?: string
+    localDocId?: string,
+    physicalPath?: string
   ): Promise<{ buffer: Buffer; filePath?: string } | null>;
   deletePhysicalFile(
     storagePath: string
