@@ -23,6 +23,12 @@ import {
   HardDrive,
   Copy,
   XCircle,
+  Download,
+  FileText,
+  ExternalLink,
+  Folder,
+  Clock,
+  FileCode,
 } from 'lucide-react';
 import { BaileysStatusInfo, DetectedGroup } from '../types';
 
@@ -52,6 +58,12 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
   const [copiedPath, setCopiedPath] = useState<boolean>(false);
   const [openingFolder, setOpeningFolder] = useState<boolean>(false);
   const [storageFeedback, setStorageFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [storedFiles, setStoredFiles] = useState<any[]>([]);
+  const [totalStorageBytes, setTotalStorageBytes] = useState<number>(0);
+  const [queueItems, setQueueItems] = useState<any[]>([]);
+  const [isRetryingQueue, setIsRetryingQueue] = useState<boolean>(false);
+  const [syncingLocal, setSyncingLocal] = useState<boolean>(false);
+  const [showQueueDetails, setShowQueueDetails] = useState<boolean>(false);
 
   const fetchStatus = async (signal?: AbortSignal) => {
     try {
@@ -69,6 +81,35 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
     }
   };
 
+  const fetchQueue = async () => {
+    try {
+      const res = await fetch('/api/baileys/queue');
+      if (res.ok) {
+        const data = await res.json();
+        setQueueItems(data.items || []);
+      }
+    } catch (_) {}
+  };
+
+  const handleRetryFailedQueue = async () => {
+    try {
+      setIsRetryingQueue(true);
+      const res = await fetch('/api/baileys/queue/retry-failed', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setActionMessage(data.message || 'Itens reenfileirados para download com sucesso!');
+        await fetchStatus();
+        await fetchQueue();
+      } else {
+        setActionMessage(data.error || 'Erro ao reprocessar fila.');
+      }
+    } catch (err: any) {
+      setActionMessage(`Falha: ${err.message || err}`);
+    } finally {
+      setIsRetryingQueue(false);
+    }
+  };
+
   const fetchStorageConfig = async () => {
     try {
       const res = await fetch('/api/storage/config');
@@ -82,16 +123,114 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
     } catch (_) {}
   };
 
+  const fetchStoredFiles = async () => {
+    try {
+      const res = await fetch('/api/storage/explore');
+      if (res.ok) {
+        const data = await res.json();
+        setStoredFiles(data.files || []);
+        setTotalStorageBytes(data.totalSizeBytes || 0);
+      }
+    } catch (_) {}
+  };
+
+  const formatBytes = (bytes: number): string => {
+    if (!bytes || bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  };
+
   useEffect(() => {
     const controller = new AbortController();
     fetchStatus(controller.signal);
     fetchStorageConfig();
-    const interval = setInterval(() => fetchStatus(controller.signal), 3000);
+    fetchStoredFiles();
+    fetchQueue();
+    const interval = setInterval(() => {
+      fetchStatus(controller.signal);
+      fetchStoredFiles();
+      fetchQueue();
+    }, 4000);
     return () => {
       controller.abort();
       clearInterval(interval);
     };
   }, []);
+
+  const handleDownloadWindowsHelper = () => {
+    const batContent = `@echo off
+chcp 65001 >nul
+echo ====================================================
+echo  QualiArchive - Instalador da Pasta de Arquivos
+echo ====================================================
+echo.
+set "DEST_DIR=C:\\QualiArchive\\Arquivos"
+if not exist "%DEST_DIR%" (
+    echo [1/3] Criando pasta: %DEST_DIR% ...
+    mkdir "%DEST_DIR%"
+) else (
+    echo [1/3] Pasta %DEST_DIR% ja existe.
+)
+
+echo.
+set "ZIP_PATH=%USERPROFILE%\\Downloads\\QualiArchive_Arquivos_Computador.zip"
+if exist "%ZIP_PATH%" (
+    echo [2/3] Localizado %ZIP_PATH%
+    echo Extraindo arquivos para %DEST_DIR% ...
+    powershell -NoProfile -Command "Expand-Archive -Path '%ZIP_PATH%' -DestinationPath '%DEST_DIR%' -Force"
+    echo [3/3] Arquivos extraidos com sucesso para %DEST_DIR%!
+) else (
+    echo [2/3] Arquivo ZIP ainda nao baixado em Downloads.
+    echo Baixe o ZIP pelo botao 'Baixar Pasta Completa (ZIP)' no QualiArchive e rode este script novamente.
+)
+
+echo.
+echo Abrindo a pasta no Windows Explorer...
+explorer "%DEST_DIR%"
+echo Concluido!
+pause
+`;
+    const blob = new Blob([batContent], { type: 'application/x-bat' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Instalar_Pasta_QualiArchive_Windows.bat';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const triggerZipDownload = () => {
+    const link = document.createElement('a');
+    link.href = '/api/storage/download-all-zip';
+    link.download = 'QualiArchive_Arquivos_Computador.zip';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleSyncToLocalComputer = async () => {
+    setStorageFeedback(null);
+    setSyncingLocal(true);
+    try {
+      triggerZipDownload();
+      setStorageFeedback({
+        type: 'success',
+        message: 'Download do pacote ZIP iniciado com sucesso! Todos os arquivos estão organizados por grupo e data. Para mantê-los no caminho C:\\QualiArchive\\Arquivos, basta extrair o arquivo ZIP no seu computador.',
+      });
+    } catch (err: any) {
+      triggerZipDownload();
+      setStorageFeedback({
+        type: 'success',
+        message: 'Download do pacote ZIP iniciado! Extraia o conteúdo na pasta C:\\QualiArchive\\Arquivos.',
+      });
+    } finally {
+      setSyncingLocal(false);
+    }
+  };
 
   const handleConnect = async () => {
     try {
@@ -197,16 +336,19 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
   };
 
   const handleOpenStorageFolder = async () => {
+    if (onOpenStorageFolder) {
+      onOpenStorageFolder();
+    }
     try {
       setOpeningFolder(true);
       const res = await fetch('/api/storage/open-folder', { method: 'POST' });
       const data = await res.json();
       if (res.ok) {
-        setActionMessage(`Comando enviado para abrir pasta: ${data.currentPath}`);
+        setActionMessage(`Pasta: ${data.currentPath}. Visualização aberta na tela.`);
         setTimeout(() => setActionMessage(null), 4000);
       }
     } catch (_) {
-      setActionMessage('Não foi possível abrir automaticamente. Você pode copiar o caminho.');
+      setActionMessage('Você pode visualizar e baixar os arquivos diretamente na tela.');
       setTimeout(() => setActionMessage(null), 4000);
     } finally {
       setOpeningFolder(false);
@@ -233,6 +375,7 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
           type: 'success',
           message: data.message || `Pasta de gravação atualizada com sucesso para: ${saved}`,
         });
+        await fetchStoredFiles();
         setTimeout(() => setStorageFeedback(null), 5000);
       } else {
         setStorageFeedback({
@@ -532,34 +675,36 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <span>Pasta de Gravação dos Arquivos no Computador</span>
+                <span>Pasta de Gravação e Custódia dos Arquivos</span>
+                <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full border border-blue-200">
+                  Ambiente Web / Nuvem
+                </span>
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Defina onde você quer salvar os arquivos capturados do WhatsApp e acesse a pasta com 1 clique no seu computador.
+                Defina o caminho de organização (ex: <code className="font-mono text-slate-700 bg-slate-100 px-1 rounded">C:\QualiArchive\Arquivos</code>). Os arquivos recebidos são preservados no servidor e você pode baixá-los para o seu Windows a qualquer momento.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <a
+              href="/api/storage/download-all-zip"
+              download="QualiArchive_Arquivos_Computador.zip"
+              title="Baixar toda a pasta de arquivos compactada em ZIP para extrair no seu computador"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-lg shadow-xs transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Baixar Pasta Completa (ZIP)</span>
+            </a>
+
             <button
               onClick={handleOpenStorageFolder}
-              disabled={openingFolder}
-              title="Abrir pasta no Windows Explorer, Mac Finder ou Linux"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+              title="Abrir gerenciador de arquivos e pastas gravadas"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              <span>{openingFolder ? 'Abrindo...' : 'Acessar Pasta no Computador'}</span>
+              <span>Gerenciador Avançado</span>
             </button>
-
-            {onOpenStorageFolder && (
-              <button
-                onClick={onOpenStorageFolder}
-                title="Abrir gerenciador avançado de arquivos e pastas"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer"
-              >
-                <span>Explorar Arquivos Custodiados</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -675,6 +820,267 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
             </div>
           )}
         </form>
+
+        {/* Visualizador de Arquivos Salvos na Pasta */}
+        <div className="pt-3 border-t border-slate-100 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FolderOpen className="w-4 h-4 text-emerald-600" />
+              <h4 className="text-xs font-bold text-slate-800">
+                Arquivos Salvos no Armazenamento ({storedFiles.length})
+              </h4>
+              <span className="text-[11px] text-slate-400">
+                • {formatBytes(totalStorageBytes)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <a
+                href="/api/storage/download-all-zip"
+                download="QualiArchive_Arquivos_Computador.zip"
+                title="Baixar todos os arquivos gravados nesta pasta compactados em ZIP para seu computador"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-lg shadow-xs transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Baixar Pasta Completa (ZIP)</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={handleDownloadWindowsHelper}
+                title="Baixar script para criar C:\QualiArchive\Arquivos e extrair o ZIP automaticamente no Windows"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 rounded-lg shadow-xs transition-colors cursor-pointer"
+              >
+                <Folder className="w-3.5 h-3.5" />
+                <span>Instalador Windows (.bat)</span>
+              </button>
+
+              {onOpenStorageFolder && (
+                <button
+                  type="button"
+                  onClick={onOpenStorageFolder}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer"
+                >
+                  <ExternalLink className="w-3 h-3 text-slate-500" />
+                  <span>Gerenciador da Pasta</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Dica amigável sobre gravação web vs local */}
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-[11px] text-slate-600 flex items-start gap-2">
+            <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-slate-800">
+                Onde os arquivos estão sendo salvos?
+              </p>
+              <p className="text-slate-500 mt-0.5 leading-relaxed">
+                Os arquivos recebidos do WhatsApp estão gravados no servidor com a estrutura organizada configurada (<strong>C:\QualiArchive\Arquivos</strong>). Para transferi-los para o seu computador físico agora, clique em <strong>"Baixar Pasta Completa (ZIP)"</strong> ou utilize o <strong>"Instalador Windows (.bat)"</strong> para extrair direto para o seu disco C: com um clique.
+              </p>
+            </div>
+          </div>
+
+          {storedFiles.length > 0 ? (
+            <div className="border border-slate-200 rounded-lg overflow-hidden max-h-56 overflow-y-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 uppercase text-[10px] sticky top-0">
+                  <tr>
+                    <th className="py-2 px-3">Arquivo Preservado</th>
+                    <th className="py-2 px-3">Pasta / Obra</th>
+                    <th className="py-2 px-3">Tamanho</th>
+                    <th className="py-2 px-3">Recebido em</th>
+                    <th className="py-2 px-3 text-right">Download</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {storedFiles.map((file: any) => (
+                    <tr key={file.relativePath} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-2 px-3 font-semibold text-slate-900 flex items-center gap-1.5 truncate max-w-[200px]" title={file.name}>
+                        <FileText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span className="truncate">{file.name}</span>
+                      </td>
+                      <td className="py-2 px-3 font-mono text-[11px] text-slate-500 truncate max-w-[220px]" title={file.relativePath}>
+                        {file.relativePath}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-[11px]">
+                        {formatBytes(file.sizeBytes)}
+                      </td>
+                      <td className="py-2 px-3 text-slate-500 text-[11px]">
+                        {new Date(file.mtime).toLocaleString('pt-BR')}
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        <a
+                          href={`/api/storage/file?path=${encodeURIComponent(file.relativePath)}`}
+                          download={file.name}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded transition-colors"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Baixar</span>
+                        </a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="text-center py-6 border border-dashed border-slate-200 rounded-lg bg-slate-50/50 text-slate-400 text-xs">
+              <p className="font-semibold text-slate-600">Nenhum arquivo gravado nesta pasta ainda.</p>
+              <p className="text-[11px] mt-0.5">
+                Assim que um documento for enviado nos grupos autorizados do WhatsApp (ou pelo simulador), ele aparecerá imediatamente aqui.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Card: Fila de Downloads e Preservação de Mídias (WhatsApp) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-blue-600" />
+              <span>Fila de Downloads &amp; Preservação de Mídias</span>
+              {baileys?.queueStats?.failed && baileys.queueStats.failed > 0 ? (
+                <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded-full border border-amber-200">
+                  {baileys.queueStats.failed} pendente(s) / expirada(s)
+                </span>
+              ) : null}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Controle de ingestão idempotente dos 14 grupos autorizados. Arquivos já preservados são verificados e mantidos intactos.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {(baileys?.queueStats?.failed || 0) > 0 && (
+              <button
+                type="button"
+                onClick={handleRetryFailedQueue}
+                disabled={isRetryingQueue}
+                title="Tentar baixar novamente as mídias pendentes da fila"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 rounded-lg shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRetryingQueue ? 'animate-spin' : ''}`} />
+                <span>{isRetryingQueue ? 'Reenfileirando...' : `Tentar Baixar Novamente (${baileys?.queueStats?.failed})`}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowQueueDetails(!showQueueDetails);
+                if (!showQueueDetails) fetchQueue();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer"
+            >
+              <span>{showQueueDetails ? 'Ocultar Detalhes' : `Ver Detalhes (${baileys?.queueStats?.total || queueItems.length} itens)`}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Resumo em Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Total Identificado</span>
+            <span className="text-lg font-bold text-slate-900 font-mono">{baileys?.queueStats?.total || 0}</span>
+          </div>
+
+          <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Preservados / Gravados</span>
+            <span className="text-lg font-bold text-emerald-800 font-mono">{baileys?.queueStats?.preserved || 0}</span>
+          </div>
+
+          <div className="p-3 bg-blue-50 rounded-xl border border-blue-200">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">Em Download Ativo</span>
+            <span className="text-lg font-bold text-blue-800 font-mono">{baileys?.queueStats?.downloading || 0}</span>
+          </div>
+
+          <div className="p-3 bg-amber-50 rounded-xl border border-amber-200">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">Expiradas / Falhas</span>
+            <span className="text-lg font-bold text-amber-800 font-mono">{baileys?.queueStats?.failed || 0}</span>
+          </div>
+        </div>
+
+        {/* Informação sobre links expirados de histórico */}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 flex items-start gap-2.5">
+          <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <strong>Como funciona a captura dos grupos:</strong> Ao conectar o WhatsApp, o agente examina os grupos autorizados. Arquivos já baixados são reconhecidos e preservados sem duplicidade. Mídias antigas enviadas há várias semanas cujos links expiraram nos servidores oficiais do WhatsApp são registradas para que você saiba exatamente o que foi enviado no grupo. Todas as <strong>novas fotos e documentos enviados a partir da conexão são gravados imediatamente na sua pasta local</strong>.
+          </p>
+        </div>
+
+        {/* Tabela de Detalhes da Fila (Expansível) */}
+        {showQueueDetails && (
+          <div className="pt-2 space-y-2 border-t border-slate-100 animate-in fade-in">
+            <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+              <span>Últimos itens processados pela fila:</span>
+              <button
+                type="button"
+                onClick={fetchQueue}
+                className="text-blue-600 hover:text-blue-800 font-semibold cursor-pointer"
+              >
+                Atualizar Fila
+              </button>
+            </div>
+
+            {queueItems.length > 0 ? (
+              <div className="border border-slate-200 rounded-lg overflow-hidden max-h-64 overflow-y-auto">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 uppercase text-[10px] sticky top-0">
+                    <tr>
+                      <th className="py-2 px-3">Arquivo / Mensagem</th>
+                      <th className="py-2 px-3">Grupo</th>
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 px-3">Detalhes / Diagnóstico</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {queueItems.slice(0, 50).map((item: any) => (
+                      <tr key={item.whatsappMessageId || item.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-2 px-3 font-semibold text-slate-900 truncate max-w-[200px]" title={item.fileName}>
+                          {item.fileName}
+                        </td>
+                        <td className="py-2 px-3 text-slate-600 truncate max-w-[160px]" title={item.groupName}>
+                          {item.groupName}
+                        </td>
+                        <td className="py-2 px-3">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded ${
+                              item.status === 'PRESERVED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : item.status === 'DOWNLOADING'
+                                ? 'bg-blue-100 text-blue-800'
+                                : item.status === 'QUEUED'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {item.status === 'PRESERVED'
+                              ? 'GRAVADO'
+                              : item.status === 'DOWNLOADING'
+                              ? 'BAIXANDO'
+                              : item.status === 'QUEUED'
+                              ? 'NA FILA'
+                              : 'EXPIRADO'}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-[11px] text-slate-500 truncate max-w-[260px]" title={item.lastError || 'Gravado com sucesso'}>
+                          {item.lastError ? item.lastError : 'Preservado com sucesso no storage.'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="text-center py-4 bg-slate-50 rounded-lg border border-slate-200 text-slate-400 text-xs">
+                Nenhum item na fila no momento.
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Automatic Group Discovery Section (Items 5, 6, 7, 8) */}

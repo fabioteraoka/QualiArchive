@@ -55,6 +55,8 @@ class BaileysConnector {
   private maxReconnectAttempts = 5;
   private isManualDisconnect = false;
   private reconnectTimeout: NodeJS.Timeout | null = null;
+  private groupMetadataCache = new Map<string, { subject: string; cachedAt: number }>();
+  private groupMetadataLastQuery = new Map<string, number>();
 
   constructor() {
     if (!fs.existsSync(AUTH_DIR)) {
@@ -91,6 +93,7 @@ class BaileysConnector {
   }
 
   public getStatus(): BaileysStatusInfo {
+    const queueItems = db.getQueueItems();
     return {
       status: this.status,
       qrCodeDataUrl: this.qrCodeDataUrl,
@@ -99,6 +102,13 @@ class BaileysConnector {
       lastDisconnectReason: this.lastDisconnectReason,
       detectedGroups: db.getDetectedGroups(),
       hasSavedSession: this.hasExistingAuth(),
+      queueStats: {
+        total: queueItems.length,
+        preserved: queueItems.filter((q) => q.status === 'PRESERVED').length,
+        downloading: queueItems.filter((q) => q.status === 'DOWNLOADING').length,
+        queued: queueItems.filter((q) => q.status === 'QUEUED').length,
+        failed: queueItems.filter((q) => q.status === 'FAILED').length,
+      },
     };
   }
 
@@ -192,6 +202,7 @@ class BaileysConnector {
       this.sock.ev.on('groups.upsert', (groups) => {
         for (const g of groups) {
           if (g.id && g.subject) {
+            this.groupMetadataCache.set(g.id, { subject: g.subject, cachedAt: Date.now() });
             if (typeof (db as any).syncParticipatingGroup === 'function') {
               (db as any).syncParticipatingGroup(g.id, g.subject);
             } else {
@@ -205,6 +216,7 @@ class BaileysConnector {
       this.sock.ev.on('groups.update', (groups) => {
         for (const g of groups) {
           if (g.id && g.subject) {
+            this.groupMetadataCache.set(g.id, { subject: g.subject, cachedAt: Date.now() });
             if (typeof (db as any).syncParticipatingGroup === 'function') {
               (db as any).syncParticipatingGroup(g.id, g.subject);
             } else {
@@ -239,21 +251,37 @@ class BaileysConnector {
     // 1. Automatic Group Discovery (Parte 1 - Itens 1 a 7)
     if (isGroup) {
       let groupSubject: string | undefined = undefined;
-      try {
-        if (this.sock && this.status === 'CONECTADO') {
-          const meta = await this.sock.groupMetadata(remoteJid);
-          if (meta?.subject) {
-            groupSubject = meta.subject;
+
+      // Primeiro verifica cache em memória (5 minutos)
+      const cached = this.groupMetadataCache.get(remoteJid);
+      if (cached && Date.now() - cached.cachedAt < 300000) {
+        groupSubject = cached.subject;
+      }
+
+      // Se não estiver em cache, verifica se já existe nome cadastrado no banco SQLite
+      if (!groupSubject) {
+        const existingGroup = db.getGroupByIdOrName(remoteJid);
+        if (existingGroup?.name && existingGroup.name !== 'Nome indisponível') {
+          groupSubject = existingGroup.name;
+          this.groupMetadataCache.set(remoteJid, { subject: groupSubject, cachedAt: Date.now() });
+        }
+      }
+
+      // Apenas consulta groupMetadata se nome for totalmente desconhecido e sem consulta recente (anti-rate-limit)
+      if (!groupSubject && this.sock && this.status === 'CONECTADO') {
+        const lastQuery = this.groupMetadataLastQuery.get(remoteJid) || 0;
+        if (Date.now() - lastQuery > 60000) {
+          this.groupMetadataLastQuery.set(remoteJid, Date.now());
+          try {
+            const meta = await this.sock.groupMetadata(remoteJid);
+            if (meta?.subject) {
+              groupSubject = meta.subject;
+              this.groupMetadataCache.set(remoteJid, { subject: groupSubject, cachedAt: Date.now() });
+            }
+          } catch (metaErr: any) {
+            console.warn(`[Baileys] groupMetadata falhou para ${remoteJid}:`, metaErr?.message || metaErr);
           }
         }
-      } catch (metaErr: any) {
-        console.warn(`[Baileys] groupMetadata falhou para ${remoteJid}:`, metaErr?.message || metaErr);
-        db.addLog({
-          step: 'ERRO_METADADOS_GRUPO',
-          message: `Falha ao consultar groupMetadata para ${remoteJid}: ${metaErr?.message || metaErr}. Exibindo 'Nome indisponível'.`,
-          level: 'WARN',
-          groupId: remoteJid,
-        });
       }
 
       if (typeof (db as any).syncParticipatingGroup === 'function') {
@@ -391,6 +419,7 @@ class BaileysConnector {
 
       for (const group of groupsList) {
         if (group && group.id && group.subject) {
+          this.groupMetadataCache.set(group.id, { subject: group.subject, cachedAt: Date.now() });
           if (typeof (db as any).syncParticipatingGroup === 'function') {
             (db as any).syncParticipatingGroup(group.id, group.subject);
           } else {

@@ -211,6 +211,13 @@ export interface BaileysStatusInfo {
   lastDisconnectReason: string | null;
   detectedGroups: DetectedGroup[];
   hasSavedSession?: boolean;
+  queueStats?: {
+    total: number;
+    preserved: number;
+    downloading: number;
+    queued: number;
+    failed: number;
+  };
 }
 
 export interface DiagnosticInfo {

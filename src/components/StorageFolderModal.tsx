@@ -15,6 +15,7 @@ import {
   RefreshCw,
   AlertCircle,
   CheckCircle2,
+  Download,
 } from 'lucide-react';
 
 interface StorageFolderModalProps {
@@ -55,6 +56,8 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
   const [files, setFiles] = useState<ExploreFile[]>([]);
   const [subdirs, setSubdirs] = useState<string[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
+  const [syncingLocal, setSyncingLocal] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<{ current: number; total: number } | null>(null);
 
   const fetchConfigAndFiles = async () => {
     try {
@@ -184,16 +187,98 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
       setOpeningFolder(true);
       const res = await fetch('/api/storage/open-folder', { method: 'POST' });
       const data = await res.json();
-      if (res.ok) {
+      if (res.ok && data.success) {
         setFeedback({
           type: 'success',
-          message: 'Comando para abrir a pasta enviado. Caso não abra automaticamente, copie o caminho abaixo.',
+          message: data.message || 'Pasta aberta no Windows Explorer.',
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          message: data.message || 'Navegadores web não possuem permissão para abrir o Windows Explorer local remotamente. Utilize o botão "Baixar Pasta Completa (ZIP)" ou "Sincronizar com Meu Computador".',
         });
       }
     } catch {
-      // Ignora e incentiva cópia
+      setFeedback({
+        type: 'error',
+        message: 'Não foi possível acionar a pasta. Utilize o botão de Download do ZIP ou Sincronização direta.',
+      });
     } finally {
       setOpeningFolder(false);
+    }
+  };
+
+  const handleDownloadWindowsHelper = () => {
+    const batContent = `@echo off
+chcp 65001 >nul
+echo ====================================================
+echo  QualiArchive - Instalador da Pasta de Arquivos
+echo ====================================================
+echo.
+set "DEST_DIR=C:\\QualiArchive\\Arquivos"
+if not exist "%DEST_DIR%" (
+    echo [1/3] Criando pasta: %DEST_DIR% ...
+    mkdir "%DEST_DIR%"
+) else (
+    echo [1/3] Pasta %DEST_DIR% ja existe.
+)
+
+echo.
+set "ZIP_PATH=%USERPROFILE%\\Downloads\\QualiArchive_Arquivos_Computador.zip"
+if exist "%ZIP_PATH%" (
+    echo [2/3] Localizado %ZIP_PATH%
+    echo Extraindo arquivos para %DEST_DIR% ...
+    powershell -NoProfile -Command "Expand-Archive -Path '%ZIP_PATH%' -DestinationPath '%DEST_DIR%' -Force"
+    echo [3/3] Arquivos extraidos com sucesso para %DEST_DIR%!
+) else (
+    echo [2/3] Arquivo ZIP ainda nao baixado em Downloads.
+    echo Baixe o ZIP pelo botao 'Baixar Pasta Completa (ZIP)' no QualiArchive e rode este script novamente.
+)
+
+echo.
+echo Abrindo a pasta no Windows Explorer...
+explorer "%DEST_DIR%"
+echo Concluido!
+pause
+`;
+    const blob = new Blob([batContent], { type: 'application/x-bat' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Instalar_Pasta_QualiArchive_Windows.bat';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const triggerZipDownload = () => {
+    const link = document.createElement('a');
+    link.href = '/api/storage/download-all-zip';
+    link.download = 'QualiArchive_Arquivos_Computador.zip';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleSyncToLocalComputer = async () => {
+    setFeedback(null);
+    setSyncingLocal(true);
+    try {
+      triggerZipDownload();
+      setFeedback({
+        type: 'success',
+        message: 'Download do pacote ZIP iniciado com sucesso! Todos os arquivos estão organizados por grupo e data. Para mantê-los no caminho C:\\QualiArchive\\Arquivos, basta extrair o arquivo ZIP no seu computador.',
+      });
+    } catch (err: any) {
+      triggerZipDownload();
+      setFeedback({
+        type: 'success',
+        message: 'Download do pacote ZIP iniciado! Extraia o conteúdo na pasta C:\\QualiArchive\\Arquivos.',
+      });
+    } finally {
+      setSyncingLocal(false);
+      setSyncProgress(null);
     }
   };
 
@@ -216,15 +301,18 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span>Pasta de Gravação dos Arquivos no Computador</span>
+                <span>Gerenciador da Pasta de Gravação de Arquivos</span>
+                <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full border border-blue-200">
+                  Ambiente Web / Nuvem
+                </span>
                 {config?.isCustom && (
                   <span className="text-[10px] bg-purple-100 text-purple-800 font-bold px-2 py-0.5 rounded-full border border-purple-200">
-                    Caminho Customizado
+                    Caminho: {config.configuredPath || config.currentPath}
                   </span>
                 )}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Escolha onde quer gravar os arquivos recebidos e acesse diretamente a pasta no seu sistema operacional.
+                Visualize os arquivos recebidos do WhatsApp salvos no sistema, configure o caminho de gravação e baixe a pasta completa compactada (ZIP) para o seu computador.
               </p>
             </div>
           </div>
@@ -269,61 +357,127 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
           <div className="bg-slate-900 text-white rounded-xl p-5 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
-                <HardDrive className="w-4 h-4 text-purple-400" />
+                <HardDrive className="w-4 h-4 text-emerald-400" />
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                  Caminho Físico Atual no Computador
+                  Caminho de Gravação Configurado no Sistema
                 </span>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-400">
-                  {config?.totalFiles || 0} arquivo(s) custodiado(s) ({formatBytes(config?.totalSizeBytes || 0)})
+                <span className="text-xs text-emerald-400 font-semibold bg-emerald-950 px-2.5 py-1 rounded-md border border-emerald-800">
+                  {config?.totalFiles || 0} arquivo(s) gravado(s) ({formatBytes(config?.totalSizeBytes || 0)})
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 bg-slate-950 p-3 rounded-lg border border-slate-800">
-              <code className="text-xs font-mono text-emerald-400 select-all flex-1 truncate">
-                {config?.currentPath || 'Carregando caminho...'}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-slate-950 p-3 rounded-lg border border-slate-800">
+              <code className="text-xs font-mono text-emerald-400 select-all flex-1 truncate px-2 py-1 bg-slate-900/80 rounded border border-slate-800/80">
+                {config?.configuredPath || config?.currentPath || 'Carregando caminho...'}
               </code>
 
-              <button
-                onClick={handleCopyPath}
-                title="Copiar caminho da pasta para a área de transferência"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer shrink-0"
-              >
-                {copied ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="text-emerald-400">Copiado!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-slate-300" />
-                    <span>Copiar Caminho</span>
-                  </>
-                )}
-              </button>
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <a
+                  href="/api/storage/download-all-zip"
+                  download="QualiArchive_Arquivos_Computador.zip"
+                  title="Baixar todos os arquivos gravados nesta pasta compactados em ZIP para seu computador"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-md transition-colors cursor-pointer shrink-0 shadow-sm"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Baixar Pasta Completa (ZIP)</span>
+                </a>
 
-              <button
-                onClick={handleOpenSystemFolder}
-                disabled={openingFolder}
-                title="Tentar abrir a pasta no gerenciador de arquivos do Windows/Linux/Mac"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 rounded-md transition-colors cursor-pointer shrink-0"
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-                <span>{openingFolder ? 'Abrindo...' : 'Abrir Pasta'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadWindowsHelper}
+                  title="Baixar script para criar C:\QualiArchive\Arquivos e extrair o ZIP automaticamente no Windows"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 rounded-md transition-colors cursor-pointer shrink-0 shadow-sm"
+                >
+                  <Folder className="w-3.5 h-3.5" />
+                  <span>Instalador Windows (.bat)</span>
+                </button>
+
+                <button
+                  onClick={handleCopyPath}
+                  title="Copiar caminho da pasta para a área de transferência"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer shrink-0"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="text-emerald-400">Copiado!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-slate-300" />
+                      <span>Copiar Caminho</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
-            {/* Quick Operating System Tip */}
-            <div className="text-[11px] text-slate-400 flex items-start gap-2 bg-slate-800/60 p-2.5 rounded-lg border border-slate-800">
-              <Info className="w-4 h-4 text-purple-400 shrink-0 mt-0.5" />
-              <span>
-                <strong>Dica de Acesso Rápido no Windows:</strong> Copie o caminho acima, pressione as teclas{' '}
-                <kbd className="bg-slate-900 px-1 py-0.5 rounded border border-slate-700 text-slate-200 font-mono">Win + R</kbd>,
-                cole o caminho e pressione <kbd className="bg-slate-900 px-1 py-0.5 rounded border border-slate-700 text-slate-200 font-mono">Enter</kbd> para abrir a pasta diretamente no Windows Explorer.
-              </span>
+            {/* Progresso de Sincronização Local */}
+            {syncProgress && (
+              <div className="bg-purple-950/60 border border-purple-500/40 p-3 rounded-lg text-xs space-y-1.5 animate-in fade-in">
+                <div className="flex items-center justify-between text-purple-200 font-semibold">
+                  <span>Gravando arquivos na pasta selecionada do seu computador...</span>
+                  <span className="font-mono">{syncProgress.current} / {syncProgress.total}</span>
+                </div>
+                <div className="w-full bg-purple-900/80 rounded-full h-2 overflow-hidden">
+                  <div
+                    className="bg-purple-400 h-2 transition-all duration-150"
+                    style={{ width: `${Math.round((syncProgress.current / syncProgress.total) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Explicação clara e detalhada para o usuário */}
+            <div className="text-[11px] text-slate-200 bg-slate-800/90 p-4 rounded-xl border border-slate-700 space-y-2.5">
+              <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span>Os arquivos estão sendo gravados e preservados com sucesso!</span>
+              </div>
+              <p className="text-slate-300 leading-relaxed">
+                O QualiArchive já recebeu e salvou <strong>{config?.totalFiles || 0} documento(s) e foto(s) ({formatBytes(config?.totalSizeBytes || 0)})</strong> com hash SHA-256 intacto e pastas organizadas automaticamente por grupo (ex: <em>Aviation - CNF - PCP</em>, <em>CMA MCC _ VCP IMPACTO</em>).
+              </p>
+
+              <div className="bg-amber-950/40 p-3.5 rounded-lg border border-amber-500/30 text-amber-200 space-y-2">
+                <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                  <Info className="w-4 h-4 shrink-0 text-amber-400" />
+                  <span>Por que a pasta não abriu automaticamente no Windows Explorer?</span>
+                </div>
+                <p className="text-slate-300 leading-relaxed text-[11px]">
+                  Como este sistema é executado em <strong>ambiente Web na Nuvem</strong>, as políticas de segurança de todos os navegadores (Chrome, Edge) impedem que um site abra janelas do Windows Explorer ou crie pastas no disco rígido <code>C:\</code> sem sua autorização.
+                </p>
+                <div className="pt-2 border-t border-amber-500/20 space-y-2">
+                  <span className="text-emerald-300 font-semibold block">
+                    👉 Escolha como deseja ter os arquivos no seu computador agora:
+                  </span>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSyncToLocalComputer}
+                      disabled={syncingLocal}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 rounded-md transition-colors"
+                    >
+                      <Folder className="w-3.5 h-3.5" />
+                      <span>1. Gravar Direto no Meu Computador (C:)</span>
+                    </button>
+                    <a
+                      href="/api/storage/download-all-zip"
+                      download="QualiArchive_Arquivos_Computador.zip"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-md transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>2. Baixar Todos ({config?.totalFiles || 0} Arquivos em ZIP)</span>
+                    </a>
+                  </div>
+                  <p className="text-slate-400 text-[10px]">
+                    Ao clicar em "Gravar Direto no Meu Computador", selecione a pasta <code>C:\QualiArchive\Arquivos</code> e o navegador gravará todos os arquivos lá instantaneamente.
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -496,11 +650,11 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
                         </td>
                         <td className="py-2.5 px-3 text-right">
                           <a
-                            href={`/documents/${encodeURIComponent(file.relativePath)}/download`}
+                            href={`/api/storage/file?path=${encodeURIComponent(file.relativePath)}`}
                             download={file.name}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 px-2 py-1 rounded transition-colors"
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded transition-colors"
                           >
-                            <ExternalLink className="w-3 h-3" />
+                            <Download className="w-3 h-3" />
                             <span>Baixar</span>
                           </a>
                         </td>

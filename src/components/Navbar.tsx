@@ -71,17 +71,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               </span>
             </div>
 
-            {onOpenStorageFolder && (
-              <button
-                onClick={onOpenStorageFolder}
-                title="Acessar pasta dos arquivos no computador e configurar local de gravação"
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-700 text-emerald-300 hover:text-white transition-colors cursor-pointer"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="font-semibold">Pasta de Arquivos</span>
-              </button>
-            )}
-
             <button
               onClick={onRestartAgent}
               disabled={restarting}
@@ -92,8 +81,19 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           </div>
 
-          {/* Primary Action */}
+          {/* Primary Actions */}
           <div className="flex items-center gap-2">
+            {onOpenStorageFolder && (
+              <button
+                onClick={onOpenStorageFolder}
+                title="Acessar pasta dos arquivos no computador e configurar local de gravação"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-700 text-emerald-300 hover:text-white transition-colors cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Pasta de Arquivos</span>
+              </button>
+            )}
+
             <button
               onClick={onOpenSimulator}
               className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-sm transition-all cursor-pointer"

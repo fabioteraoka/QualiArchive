@@ -13,6 +13,7 @@ import { exportService, handleExportDownload } from './server/exportService';
 import { preservationQueue } from './server/preservationQueue';
 import { exec } from 'child_process';
 import crypto from 'crypto';
+import AdmZip from 'adm-zip';
 import { resolveConfigPath } from './server/pathUtils';
 
 dotenv.config();
@@ -455,6 +456,37 @@ async function startServer() {
     });
   });
 
+  // GET /api/baileys/queue (List queue items with status and errors)
+  app.get('/api/baileys/queue', (req: Request, res: Response) => {
+    const statusFilter = req.query.status as any;
+    const items = db.getQueueItems(statusFilter);
+    res.json({
+      total: items.length,
+      items: items.slice(0, 100), // Return recent 100
+      summary: {
+        total: items.length,
+        preserved: items.filter((q) => q.status === 'PRESERVED').length,
+        downloading: items.filter((q) => q.status === 'DOWNLOADING').length,
+        queued: items.filter((q) => q.status === 'QUEUED').length,
+        failed: items.filter((q) => q.status === 'FAILED').length,
+      },
+    });
+  });
+
+  // POST /api/baileys/queue/retry-failed (Re-queues failed downloads)
+  app.post('/api/baileys/queue/retry-failed', async (req: Request, res: Response) => {
+    try {
+      const count = await preservationQueue.retryFailed();
+      res.json({
+        success: true,
+        requeuedCount: count,
+        message: `${count} item(ns) reenfileirado(s) para nova tentativa de download.`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: `Erro ao reprocessar fila: ${err?.message || err}` });
+    }
+  });
+
   // Restart Agent (Section 20 & Test 12)
   app.post('/api/agent/restart', (req: Request, res: Response) => {
     const result = db.restartAgent();
@@ -651,7 +683,7 @@ async function startServer() {
     res.json({
       currentPath: currentBaseDir,
       exists: true,
-      files: filesList.slice(0, 100),
+      files: filesList.slice(0, 500),
       totalFiles: filesList.length,
       totalSizeBytes,
       subdirectories: Array.from(subdirsSet).sort(),
@@ -661,24 +693,101 @@ async function startServer() {
   // POST /api/storage/open-folder
   app.post('/api/storage/open-folder', (req: Request, res: Response) => {
     const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+    const configuredPath = typeof (storage as any).getConfiguredPath === 'function' ? (storage as any).getConfiguredPath() : currentBaseDir;
+    const isWindows = process.platform === 'win32';
 
-    let command = '';
-    if (process.platform === 'win32') {
-      command = `explorer.exe "${currentBaseDir.replace(/\//g, '\\')}"`;
-    } else if (process.platform === 'darwin') {
-      command = `open "${currentBaseDir}"`;
+    if (isWindows) {
+      const command = `explorer.exe "${currentBaseDir.replace(/\//g, '\\')}"`;
+      exec(command, (err) => {
+        res.json({
+          success: !err,
+          isRemoteEnvironment: false,
+          currentPath: currentBaseDir,
+          configuredPath,
+          message: err
+            ? `Não foi possível abrir o Explorer automaticamente: ${err.message}`
+            : `Pasta aberta no Windows Explorer: ${currentBaseDir}`,
+        });
+      });
     } else {
-      command = `xdg-open "${currentBaseDir}" 2>/dev/null || true`;
+      res.json({
+        success: false,
+        isRemoteEnvironment: true,
+        currentPath: currentBaseDir,
+        configuredPath,
+        message: 'O servidor está em execução no ambiente Web/Cloud (Linux). Navegadores web não possuem permissão para abrir o Windows Explorer local do usuário. Utilize a opção "Sincronizar com Pasta do Computador" ou baixe a pasta completa em ZIP!',
+      });
+    }
+  });
+
+  // GET /api/storage/file (Download individual file from storage folder)
+  app.get('/api/storage/file', (req: Request, res: Response) => {
+    const rawPath = (req.query.path as string) || '';
+    if (!rawPath) {
+      res.status(400).json({ error: 'Parâmetro path é obrigatório.' });
+      return;
+    }
+    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+    const safeRel = path.normalize(rawPath).replace(/^(\.\.[\/\\])+/, '');
+    const candidate1 = path.join(currentBaseDir, safeRel);
+    const candidate2 = path.isAbsolute(rawPath) ? rawPath : '';
+
+    let targetFile = '';
+    if (fs.existsSync(candidate1) && fs.statSync(candidate1).isFile()) {
+      targetFile = candidate1;
+    } else if (candidate2 && fs.existsSync(candidate2) && fs.statSync(candidate2).isFile()) {
+      targetFile = candidate2;
     }
 
-    exec(command, () => {
-      res.json({
-        success: true,
-        currentPath: currentBaseDir,
-        commandExecuted: command,
-        message: `Pasta: ${currentBaseDir}`,
-      });
-    });
+    if (!targetFile) {
+      res.status(404).json({ error: 'Arquivo físico não encontrado na pasta de armazenamento.' });
+      return;
+    }
+
+    const fileName = path.basename(targetFile);
+    res.download(targetFile, fileName);
+  });
+
+  // GET /api/storage/download-all-zip (Download entire storage folder as ZIP)
+  app.get('/api/storage/download-all-zip', (req: Request, res: Response) => {
+    try {
+      const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+      if (!fs.existsSync(currentBaseDir)) {
+        res.status(404).json({ error: 'A pasta de armazenamento ainda não foi criada.' });
+        return;
+      }
+
+      const zip = new AdmZip();
+      zip.addLocalFolder(currentBaseDir);
+      const zipBuffer = zip.toBuffer();
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Length', zipBuffer.length);
+      res.setHeader('Content-Disposition', 'attachment; filename="QualiArchive_Arquivos_Computador.zip"');
+      res.send(zipBuffer);
+    } catch (err: any) {
+      if (!res.headersSent) {
+        res.status(500).json({ error: `Falha ao gerar arquivo ZIP da pasta: ${err?.message || err}` });
+      }
+    }
+  });
+
+  // GET /documents/:path(*)/download fallback
+  app.get('/documents/:path(*)/download', (req: Request, res: Response) => {
+    const relPath = req.params.path;
+    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+    const safeRel = path.normalize(relPath).replace(/^(\.\.[\/\\])+/, '');
+    const targetFile = path.join(currentBaseDir, safeRel);
+    if (fs.existsSync(targetFile) && fs.statSync(targetFile).isFile()) {
+      res.download(targetFile, path.basename(targetFile));
+      return;
+    }
+    const doc = db.getDocumentById(relPath);
+    if (doc) {
+      res.redirect(`/documents/${doc.id}/file`);
+      return;
+    }
+    res.status(404).json({ error: 'Arquivo não encontrado.' });
   });
 
   // Direct manual capture / simulation with file upload

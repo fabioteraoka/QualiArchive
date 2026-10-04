@@ -356,6 +356,32 @@ export class PreservationQueueService {
   public getActiveDownloadsCount(): number {
     return this.activeDownloads.size;
   }
+
+  /**
+   * Reenfileira itens que falharam para nova tentativa de download
+   */
+  public async retryFailed(): Promise<number> {
+    const failedItems = db.getQueueItems('FAILED');
+    let count = 0;
+    for (const item of failedItems) {
+      await db.updateQueueItemStatus(item.whatsappMessageId, 'QUEUED', {
+        attempts: 0,
+        lastError: null,
+      });
+      count++;
+    }
+    if (count > 0) {
+      db.addLog({
+        step: 'FILA_RETRY_TODOS',
+        message: `Reenfileirados ${count} item(ns) da fila de preservação para nova tentativa de download.`,
+        level: 'INFO',
+      });
+      this.processQueue().catch((err) => {
+        console.error('[Queue] Erro ao disparar fila após retryFailed:', err);
+      });
+    }
+    return count;
+  }
 }
 
 export const preservationQueue = new PreservationQueueService();
