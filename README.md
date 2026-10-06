@@ -12,7 +12,7 @@
 - **Cálculo de SHA-256 e Detecção de Duplicidade**: Operacional (preserva histórico sem sobrescrever).
 - **Suporte a Múltiplos Formatos (PDF, JPG, PNG, DOCX, XLSX)**: Validado.
 - **Documentos de Múltiplas Páginas**: Preservados integralmente como arquivo único.
-- **Reinicialização sem Perda**: Validada (persistência em JSON/Storage independente de restart).
+- **Reinicialização sem Perda**: Validada (persistência 100% local em SQLite `./data/qualiarchive.db` independente de restart).
 - **Suite de 12 Testes Obrigatórios**: 100% aprovada (detalhes em `TEST_RESULTS.md`).
 
 ---
@@ -20,7 +20,7 @@
 ## 🚀 Como Executar o POC
 
 ### 1. Requisitos
-- Node.js 20+ ou 22+
+- **Node.js 22+** (obrigatório para suporte nativo ao módulo `node:sqlite`)
 - npm ou yarn
 
 ### 2. Instalação de Dependências

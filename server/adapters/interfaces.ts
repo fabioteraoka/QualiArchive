@@ -118,4 +118,19 @@ export interface DatabaseAdapter {
   getMeta?(key: string): string | undefined;
   setMeta?(key: string, value: string): void;
   clearTestArtifacts?(): void;
+  savePendingGroupMessage?(msg: {
+    whatsappMessageId: string;
+    groupId: string;
+    groupName: string;
+    senderId: string;
+    senderName: string;
+    timestamp: string;
+    hasMedia: boolean;
+    fileName?: string;
+    mimeType?: string;
+    rawMessageData: any;
+  }): void;
+  getPendingGroupMessages?(groupId?: string): any[];
+  deletePendingGroupMessage?(whatsappMessageId: string): void;
+  processAllPendingMessagesForAuthorizedGroups?(): Promise<number>;
 }

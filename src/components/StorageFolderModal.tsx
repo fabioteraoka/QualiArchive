@@ -58,6 +58,7 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [syncingLocal, setSyncingLocal] = useState(false);
   const [syncProgress, setSyncProgress] = useState<{ current: number; total: number } | null>(null);
+  const [syncingAllGroups, setSyncingAllGroups] = useState(false);
 
   const fetchConfigAndFiles = async () => {
     try {
@@ -261,6 +262,34 @@ pause
     document.body.removeChild(link);
   };
 
+  const handleSyncAllGroups = async () => {
+    setFeedback(null);
+    setSyncingAllGroups(true);
+    try {
+      const res = await fetch('/api/baileys/sync-all-authorized-groups', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setFeedback({
+          type: 'success',
+          message: data.message || `Sincronização concluída com sucesso em todos os ${data.groupsCount || 0} grupos autorizados!`,
+        });
+        await fetchConfigAndFiles();
+      } else {
+        setFeedback({
+          type: 'error',
+          message: data.error || 'Erro ao sincronizar grupos autorizados.',
+        });
+      }
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'Erro na comunicação com o servidor ao sincronizar grupos.',
+      });
+    } finally {
+      setSyncingAllGroups(false);
+    }
+  };
+
   const handleSyncToLocalComputer = async () => {
     setFeedback(null);
     setSyncingLocal(true);
@@ -376,6 +405,17 @@ pause
               </code>
 
               <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleSyncAllGroups}
+                  disabled={syncingAllGroups}
+                  title="Buscar e sincronizar mídias de todos os grupos autorizados no WhatsApp"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors cursor-pointer shrink-0 shadow-sm disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingAllGroups ? 'animate-spin' : ''}`} />
+                  <span>{syncingAllGroups ? 'Buscando...' : 'Buscar Mídias dos Grupos'}</span>
+                </button>
+
                 <a
                   href="/api/storage/download-all-zip"
                   download="QualiArchive_Arquivos_Computador.zip"

@@ -212,6 +212,8 @@ pause
     document.body.removeChild(link);
   };
 
+  const [isSyncingAllGroups, setIsSyncingAllGroups] = useState(false);
+
   const handleSyncToLocalComputer = async () => {
     setStorageFeedback(null);
     setSyncingLocal(true);
@@ -229,6 +231,36 @@ pause
       });
     } finally {
       setSyncingLocal(false);
+    }
+  };
+
+  const handleSyncAllAuthorizedGroups = async () => {
+    setIsSyncingAllGroups(true);
+    setStorageFeedback(null);
+    try {
+      const res = await fetch('/api/baileys/sync-all-authorized-groups', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setStorageFeedback({
+          type: 'success',
+          message: data.message || `Varredura concluída com sucesso em todos os ${data.groupsCount || 0} grupos autorizados!`,
+        });
+        await fetchStatus();
+        await fetchQueue();
+        await fetchStoredFiles();
+      } else {
+        setStorageFeedback({
+          type: 'error',
+          message: data.error || 'Falha ao sincronizar grupos autorizados.',
+        });
+      }
+    } catch {
+      setStorageFeedback({
+        type: 'error',
+        message: 'Erro na comunicação com o servidor ao sincronizar grupos.',
+      });
+    } finally {
+      setIsSyncingAllGroups(false);
     }
   };
 
@@ -953,7 +985,18 @@ pause
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleSyncAllAuthorizedGroups}
+              disabled={isSyncingAllGroups}
+              title="Buscar mídias e histórico de todos os grupos autorizados na whitelist"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAllGroups ? 'animate-spin' : ''}`} />
+              <span>{isSyncingAllGroups ? 'Buscando em Todos os Grupos...' : 'Buscar em Todos os Grupos Autorizados'}</span>
+            </button>
+
             {(baileys?.queueStats?.failed || 0) > 0 && (
               <button
                 type="button"

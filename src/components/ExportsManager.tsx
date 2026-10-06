@@ -133,20 +133,47 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
     setFeedback(null);
     try {
       const isAll = exportMode === 'all';
-      const res = await fetch('/api/exports', {
+      const payload = JSON.stringify({
+        year: selectedYear,
+        month: selectedMonth,
+        allDocuments: isAll,
+      });
+
+      let res = await fetch('/api/exports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          year: selectedYear,
-          month: selectedMonth,
-          allDocuments: isAll,
-        }),
+        body: payload,
       });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        throw new Error('Servidor retornou resposta não-JSON. Tente novamente em instantes.');
+
+      let contentType = res.headers.get('content-type') || '';
+
+      // Se rota primária falhou ou retornou não-JSON, tenta /api/v1/exports como fallback resiliente
+      if (!res.ok || !contentType.includes('application/json')) {
+        try {
+          const fallbackRes = await fetch('/api/v1/exports', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload,
+          });
+          const fallbackContentType = fallbackRes.headers.get('content-type') || '';
+          if (fallbackRes.ok && fallbackContentType.includes('application/json')) {
+            res = fallbackRes;
+            contentType = fallbackContentType;
+          }
+        } catch (_) {
+          // Mantém res original se fallback falhar
+        }
       }
-      const data = await res.json();
+
+      let data: any = null;
+      if (contentType.includes('application/json')) {
+        data = await res.json();
+      } else {
+        const text = await res.text();
+        console.warn('[Exports] Resposta não-JSON do servidor:', res.status, text.slice(0, 150));
+        throw new Error(`O servidor retornou status ${res.status} (${res.statusText || 'Não-JSON'}). O serviço pode estar reiniciando; aguarde alguns instantes e tente novamente.`);
+      }
+
       if (res.ok) {
         if (data.export?.totalDocuments === 0) {
           setFeedback({
@@ -171,7 +198,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
     } catch (err: any) {
       setFeedback({
         type: 'error',
-        message: err.message || 'Erro de comunicação.',
+        message: err.message || 'Erro de comunicação ao gerar pacote.',
       });
     } finally {
       setGenerating(false);

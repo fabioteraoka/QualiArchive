@@ -138,6 +138,7 @@ class BaileysConnector {
         browser: ['QualiArchive POC', 'Desktop', '1.0.0'],
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 60000,
+        syncFullHistory: true,
       });
 
       // Save credentials on update
@@ -297,17 +298,6 @@ class BaileysConnector {
     // 2. Whitelist Check BEFORE any media download (Item 7 & 8)
     const authCheck = db.isGroupAuthorized(remoteJid);
 
-    if (!authCheck.authorized) {
-      // Reject unauthorized group prior to downloading attachments
-      db.addLog({
-        step: 'GRUPO_REJEITADO',
-        message: `Mensagem de grupo '${remoteJid}' REJEITADA. Grupo não consta na lista branca autorizada. Download cancelado.`,
-        level: 'WARN',
-        groupId: remoteJid,
-      });
-      return;
-    }
-
     // Unpack inner message if wrapped in ephemeral or viewOnce
     const messageContent =
       m.message?.ephemeralMessage?.message ||
@@ -327,18 +317,20 @@ class BaileysConnector {
 
     // If text only, gracefully ignore (Item 4)
     if (!hasMedia) {
-      const text =
-        messageContent.conversation ||
-        messageContent.extendedTextMessage?.text ||
-        '';
-      db.addLog({
-        step: 'MENSAGEM_TEXTO',
-        message: `Mensagem de texto simples recebida no grupo '${authCheck.group?.name || remoteJid}'. Sem anexos. Descartada sem gerar documento.`,
-        level: 'INFO',
-        groupId: remoteJid,
-        groupName: authCheck.group?.name || remoteJid,
-        details: { textSnippet: text.slice(0, 40) },
-      });
+      if (authCheck.authorized) {
+        const text =
+          messageContent.conversation ||
+          messageContent.extendedTextMessage?.text ||
+          '';
+        db.addLog({
+          step: 'MENSAGEM_TEXTO',
+          message: `Mensagem de texto simples recebida no grupo '${authCheck.group?.name || remoteJid}'. Sem anexos. Descartada sem gerar documento.`,
+          level: 'INFO',
+          groupId: remoteJid,
+          groupName: authCheck.group?.name || remoteJid,
+          details: { textSnippet: text.slice(0, 40) },
+        });
+      }
       return;
     }
 
@@ -364,12 +356,6 @@ class BaileysConnector {
     const whatsappMessageId = m.key.id;
     if (!whatsappMessageId) return;
 
-    // Idempotência pré-download: verificar se mensagem já foi capturada ou está na fila ativa
-    if (preservationQueue.isAlreadyProcessedOrQueued(whatsappMessageId)) {
-      console.log(`[Queue] duplicate messageId=${whatsappMessageId} ignored`);
-      return;
-    }
-
     const mediaMessageContent: Record<string, any> = {};
     if (docMsg) mediaMessageContent.documentMessage = { ...docMsg };
     else if (imageMsg) mediaMessageContent.imageMessage = { ...imageMsg };
@@ -383,9 +369,41 @@ class BaileysConnector {
         fromMe: m.key.fromMe,
         participant: m.key.participant,
       },
-      message: mediaMessageContent,
       messageTimestamp: m.messageTimestamp ? Number(m.messageTimestamp) : Date.now(),
+      message: mediaMessageContent,
     };
+
+    // Se o grupo NÃO estiver autorizado, armazena no buffer de pendentes para não perder
+    if (!authCheck.authorized) {
+      if (typeof (db as any).savePendingGroupMessage === 'function') {
+        (db as any).savePendingGroupMessage({
+          whatsappMessageId,
+          groupId: remoteJid,
+          groupName: authCheck.group?.name || remoteJid,
+          senderId,
+          senderName,
+          timestamp: new Date().toISOString(),
+          hasMedia: true,
+          fileName,
+          mimeType,
+          rawMessageData,
+        });
+      }
+
+      db.addLog({
+        step: 'GRUPO_REJEITADO',
+        message: `Mensagem com anexo '${fileName}' retida no buffer. O grupo '${remoteJid}' não consta na lista branca autorizada. Download cancelado até autorização do grupo.`,
+        level: 'WARN',
+        groupId: remoteJid,
+      });
+      return;
+    }
+
+    // Idempotência pré-download: verificar se mensagem já foi capturada ou está na fila ativa
+    if (preservationQueue.isAlreadyProcessedOrQueued(whatsappMessageId)) {
+      console.log(`[Queue] duplicate messageId=${whatsappMessageId} ignored`);
+      return;
+    }
 
     const receivedAt = m.messageTimestamp
       ? new Date(Number(m.messageTimestamp) * 1000).toISOString()
@@ -402,6 +420,95 @@ class BaileysConnector {
       receivedAt,
       rawMessageData,
     });
+  }
+
+  /**
+   * Varre e sincroniza todos os grupos autorizados:
+   * 1. Atualiza lista de grupos participantes e metadados
+   * 2. Despeja mensagens pendentes retidas no buffer para a fila de preservação
+   * 3. Dispara requisições de histórico sob demanda para os grupos autorizados no WhatsApp
+   * 4. Reenfileira downloads pendentes/falhos
+   */
+  public async syncAllAuthorizedGroups(): Promise<{
+    groupsCount: number;
+    enqueuedFromBuffer: number;
+    requeuedFailed: number;
+    historyRequestsSent: number;
+    message: string;
+  }> {
+    const authorizedGroups = db.getGroups().filter((g) => g.status === 'ATIVO' && g.authorized);
+    console.log(`[Baileys] syncAllAuthorizedGroups iniciado para ${authorizedGroups.length} grupo(s) autorizado(s)`);
+
+    db.addLog({
+      step: 'SYNC_GRUPOS_AUTORIZADOS_INICIO',
+      message: `Iniciada varredura e sincronização em todos os ${authorizedGroups.length} grupo(s) autorizados.`,
+      level: 'INFO',
+    });
+
+    // 1. Sincroniza grupos participantes
+    await this.syncActiveGroups();
+
+    // 2. Processa mensagens retidas no buffer para todos os grupos autorizados
+    let enqueuedFromBuffer = 0;
+    if (typeof (db as any).processAllPendingMessagesForAuthorizedGroups === 'function') {
+      enqueuedFromBuffer = await (db as any).processAllPendingMessagesForAuthorizedGroups();
+    }
+
+    // 3. Para cada grupo autorizado, dispara solicitação de histórico on-demand
+    let historyRequestsSent = 0;
+    if (this.sock && this.status === 'CONECTADO') {
+      for (const group of authorizedGroups) {
+        if (!group.jid || !group.jid.endsWith('@g.us')) continue;
+
+        try {
+          // Atualiza metadados do grupo
+          try {
+            const meta = await this.sock.groupMetadata(group.jid);
+            if (meta?.subject) {
+              db.updateGroupNameByJid(group.jid, meta.subject);
+              this.groupMetadataCache.set(group.jid, { subject: meta.subject, cachedAt: Date.now() });
+            }
+          } catch (mErr: any) {
+            console.warn(`[Baileys] Aviso ao buscar metadata de ${group.jid}:`, mErr?.message || mErr);
+          }
+
+          // Dispara solicitação de histórico sob demanda (HISTORY_SYNC_ON_DEMAND)
+          if (typeof (this.sock as any).sendPeerDataOperationMessage === 'function') {
+            const pdoMessage: any = {
+              historySyncOnDemandRequest: {
+                chatJid: group.jid,
+                onDemandMsgCount: 50,
+              },
+              peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND,
+            };
+            await (this.sock as any).sendPeerDataOperationMessage(pdoMessage);
+            historyRequestsSent++;
+          }
+        } catch (pdoErr: any) {
+          console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
+        }
+      }
+    }
+
+    // 4. Reenfileira itens que falharam para nova tentativa
+    const requeuedFailed = await preservationQueue.retryFailed();
+
+    // 5. Aciona processamento da fila
+    preservationQueue.processQueue().catch(() => {});
+
+    db.addLog({
+      step: 'SYNC_GRUPOS_AUTORIZADOS_FIM',
+      message: `Sincronização concluída: ${authorizedGroups.length} grupo(s) verificados, ${enqueuedFromBuffer} mídia(s) do buffer enfileiradas, ${historyRequestsSent} pedido(s) de histórico enviados, ${requeuedFailed} download(s) reenfileirados.`,
+      level: 'INFO',
+    });
+
+    return {
+      groupsCount: authorizedGroups.length,
+      enqueuedFromBuffer,
+      requeuedFailed,
+      historyRequestsSent,
+      message: `Varredura concluída em ${authorizedGroups.length} grupo(s) autorizados! ${enqueuedFromBuffer} arquivo(s) enfileirados, ${historyRequestsSent} requisições de histórico disparadas e ${requeuedFailed} downloads reenfileirados.`,
+    };
   }
 
   public async syncActiveGroups(): Promise<void> {

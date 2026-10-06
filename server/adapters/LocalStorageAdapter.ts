@@ -7,20 +7,20 @@ import { resolveConfigPath, sanitizeFolderName } from '../pathUtils';
 import { generateFriendlyFileName, resolveFileExtension } from '../namingService';
 
 function resolveLocalStoragePath(): string {
-  const envPath = process.env.LOCAL_ARCHIVE_PATH || process.env.STORAGE_PATH;
+  const envPath = process.env.LOCAL_ARCHIVE_PATH || process.env.STORAGE_PATH || 'C:\\QualiArchive\\Arquivos';
   if (envPath && envPath !== './storage' && envPath !== 'storage') {
     return resolveConfigPath(envPath, 'data/arquivos');
   }
-  return resolveConfigPath(undefined, 'data/arquivos');
+  return resolveConfigPath('C:\\QualiArchive\\Arquivos', 'data/arquivos');
 }
 
-// Estrutura padrão: data/arquivos (ou LOCAL_ARCHIVE_PATH / STORAGE_PATH especificado)
+// Estrutura padrão: C:\QualiArchive\Arquivos (ou LOCAL_ARCHIVE_PATH / STORAGE_PATH especificado)
 const BASE_STORAGE_PATH = resolveLocalStoragePath();
 
 export class LocalStorageAdapter implements StorageAdapter {
   public readonly mode = 'local' as const;
   private baseDir: string;
-  private configuredPath?: string;
+  private configuredPath: string = process.env.LOCAL_ARCHIVE_PATH || process.env.STORAGE_PATH || 'C:\\QualiArchive\\Arquivos';
 
   constructor(baseDir = BASE_STORAGE_PATH) {
     this.baseDir = baseDir;
@@ -34,7 +34,7 @@ export class LocalStorageAdapter implements StorageAdapter {
   }
 
   public getConfiguredPath(): string {
-    return this.configuredPath || this.baseDir;
+    return this.configuredPath || 'C:\\QualiArchive\\Arquivos';
   }
 
   public setBaseDir(newBaseDir: string): string {

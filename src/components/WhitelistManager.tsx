@@ -146,6 +146,25 @@ export const WhitelistManager: React.FC<WhitelistManagerProps> = ({
     }
   };
 
+  const [isSyncingAll, setIsSyncingAll] = useState(false);
+
+  const handleSyncAllGroups = async () => {
+    setIsSyncingAll(true);
+    try {
+      const res = await fetch('/api/baileys/sync-all-authorized-groups', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        showFeedback(data.message || `Sincronização concluída em todos os ${data.groupsCount || 0} grupos autorizados!`);
+      } else {
+        showFeedback(data.error || 'Erro ao sincronizar grupos autorizados.', 'error');
+      }
+    } catch {
+      showFeedback('Falha ao conectar com o servidor.', 'error');
+    } finally {
+      setIsSyncingAll(false);
+    }
+  };
+
   const showFeedback = (message: string, type: 'success' | 'error' = 'success') => {
     setNotification({ type, message });
     setTimeout(() => {
@@ -348,6 +367,16 @@ export const WhitelistManager: React.FC<WhitelistManagerProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              onClick={handleSyncAllGroups}
+              disabled={isSyncingAll}
+              title="Buscar e sincronizar mídias e histórico de todos os grupos autorizados"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAll ? 'animate-spin' : ''}`} />
+              <span>{isSyncingAll ? 'Buscando Mídias...' : 'Buscar Mídias dos Grupos Autorizados'}</span>
+            </button>
+
             <button
               onClick={handleAuthorizeAllDetected}
               disabled={isAuthorizingAll}

@@ -225,6 +225,21 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
         value TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS pending_group_messages (
+        whatsapp_message_id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL,
+        group_name TEXT,
+        sender_id TEXT,
+        sender_name TEXT,
+        timestamp TEXT,
+        has_media INTEGER DEFAULT 0,
+        file_name TEXT,
+        mime_type TEXT,
+        raw_message_data TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pending_group_messages_group ON pending_group_messages(group_id);
+
       -- Auto-autorização desabilitada por padrão: somente grupos explicitamente autorizados são salvos
       UPDATE agent_meta SET value = 'false' WHERE key = 'autoAuthorizeGroups';
       INSERT OR IGNORE INTO agent_meta (key, value) VALUES ('autoAuthorizeGroups', 'false');
@@ -242,197 +257,8 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
   }
 
   private migrateFromJsonIfNeeded(): void {
-    const countRow = this.db.prepare('SELECT COUNT(*) as count FROM groups').get() as { count: number };
-    if (countRow && countRow.count > 0) {
-      return; // Já inicializado
-    }
-
-    const jsonPath = path.join(DATA_DIR, 'qualiarchive_db.json');
-    if (fs.existsSync(jsonPath)) {
-      try {
-        console.log(`[SQLite] Migrando dados do JSON legado (${jsonPath}) para SQLite...`);
-        const content = fs.readFileSync(jsonPath, 'utf-8');
-        const parsed = JSON.parse(content);
-
-        // Migrar Grupos
-        if (Array.isArray(parsed.groups) && parsed.groups.length > 0) {
-          const insertGroup = this.db.prepare(`
-            INSERT OR IGNORE INTO groups (id, jid, name, status, description, authorized, known_jids, captured_count, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `);
-          for (const g of parsed.groups) {
-            const knownJids = JSON.stringify([g.jid]);
-            insertGroup.run(
-              g.id,
-              g.jid,
-              g.name,
-              g.status || 'ATIVO',
-              g.description || '',
-              g.status === 'ATIVO' ? 1 : 0,
-              knownJids,
-              g.capturedCount || 0,
-              g.createdAt || new Date().toISOString(),
-              g.updatedAt || new Date().toISOString()
-            );
-          }
-        }
-
-        // Migrar Documentos
-        if (Array.isArray(parsed.documents) && parsed.documents.length > 0) {
-          const insertDoc = this.db.prepare(`
-            INSERT OR IGNORE INTO documents (
-              id, source, group_id, group_name, sender_id, sender_name,
-              whatsapp_message_id, whatsapp_media_id, original_file_name, stored_file_name,
-              mime_type, extension, size_bytes, sha256, storage_path, physical_path,
-              status, duplicate_of, duplicate_detected, document_type, document_number,
-              identification_status, identification_method, identification_confidence,
-              received_at, captured_at, created_at, page_count, meta_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `);
-
-          for (const d of parsed.documents) {
-            insertDoc.run(
-              d.id,
-              d.source || 'WHATSAPP',
-              d.groupId,
-              d.groupName || '',
-              d.senderId || '',
-              d.senderName || '',
-              d.whatsappMessageId || null,
-              d.whatsappMediaId || null,
-              d.originalFileName || 'documento.bin',
-              d.storedFileName || d.originalFileName || 'documento.bin',
-              d.mimeType || 'application/octet-stream',
-              d.extension || 'bin',
-              d.sizeBytes || 0,
-              d.sha256 || '',
-              d.storagePath || '',
-              d.physicalPath || d.storagePath || '',
-              d.status || 'CAPTURADO',
-              d.duplicateOf || null,
-              d.duplicateDetected ? 1 : 0,
-              d.documentType || 'DOCUMENTO_GERAL',
-              d.documentNumber || null,
-              d.identificationStatus || 'PENDENTE',
-              d.identificationMethod || 'NAO_APLICADO',
-              d.identificationConfidence || 0.0,
-              d.receivedAt || new Date().toISOString(),
-              d.capturedAt || null,
-              d.createdAt || new Date().toISOString(),
-              d.pageCount || null,
-              JSON.stringify(d)
-            );
-          }
-        }
-
-        // Migrar Fila
-        if (Array.isArray(parsed.preservationQueue) && parsed.preservationQueue.length > 0) {
-          const insertQueue = this.db.prepare(`
-            INSERT OR IGNORE INTO preservation_queue (
-              id, whatsapp_message_id, group_id, group_name, sender_id, sender_name,
-              file_name, mime_type, received_at, status, attempts, last_error,
-              document_id, raw_message_data, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `);
-          for (const q of parsed.preservationQueue) {
-            insertQueue.run(
-              q.id,
-              q.whatsappMessageId,
-              q.groupId,
-              q.groupName || '',
-              q.senderId || '',
-              q.senderName || '',
-              q.fileName || 'arquivo.bin',
-              q.mimeType || 'application/octet-stream',
-              q.receivedAt || new Date().toISOString(),
-              q.status || 'QUEUED',
-              q.attempts || 0,
-              q.lastError || null,
-              q.documentId || null,
-              q.rawMessageData ? JSON.stringify(q.rawMessageData) : null,
-              q.createdAt || new Date().toISOString(),
-              q.updatedAt || new Date().toISOString()
-            );
-          }
-        }
-
-        // Migrar Logs
-        if (Array.isArray(parsed.logs) && parsed.logs.length > 0) {
-          const insertLog = this.db.prepare(`
-            INSERT OR IGNORE INTO logs (id, timestamp, time_formatted, document_id, group_id, group_name, step, message, level, details)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `);
-          for (const l of parsed.logs) {
-            insertLog.run(
-              l.id,
-              l.timestamp || new Date().toISOString(),
-              l.timeFormatted || '',
-              l.documentId || null,
-              l.groupId || null,
-              l.groupName || null,
-              l.step || 'INFO',
-              l.message || '',
-              l.level || 'INFO',
-              l.details ? JSON.stringify(l.details) : null
-            );
-          }
-        }
-
-        // Migrar Exports
-        if (Array.isArray(parsed.exports) && parsed.exports.length > 0) {
-          const insertExport = this.db.prepare(`
-            INSERT OR IGNORE INTO exports (
-              id, year, month, period_formatted, total_documents, total_size_bytes,
-              zip_storage_path, zip_file_name, zip_size_bytes, checksum_sha256,
-              generated_at, status, validation_json, summary_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `);
-          for (const e of parsed.exports) {
-            insertExport.run(
-              e.id,
-              e.year,
-              e.month,
-              e.periodFormatted,
-              e.totalDocuments || 0,
-              e.totalSizeBytes || 0,
-              e.zipStoragePath || '',
-              e.zipFileName || '',
-              e.zipSizeBytes || 0,
-              e.checksumSha256 || '',
-              e.generatedAt || new Date().toISOString(),
-              e.status || 'CONCLUIDO',
-              e.validation ? JSON.stringify(e.validation) : null,
-              e.summary ? JSON.stringify(e.summary) : null
-            );
-          }
-        }
-
-        console.log('[SQLite] Migração concluída com sucesso!');
-        return;
-      } catch (err) {
-        console.error('[SQLite] Erro ao migrar do JSON legado:', err);
-      }
-    }
-
-    // Inicializa grupos padrão se vazio
-    const insertGroup = this.db.prepare(`
-      INSERT OR IGNORE INTO groups (id, jid, name, status, description, authorized, known_jids, captured_count, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const g of INITIAL_GROUPS) {
-      insertGroup.run(
-        g.id,
-        g.jid,
-        g.name,
-        g.status,
-        g.description || '',
-        g.status === 'ATIVO' ? 1 : 0,
-        JSON.stringify([g.jid]),
-        0,
-        g.createdAt,
-        g.updatedAt
-      );
-    }
+    // Não insere grupos fictícios/default automaticamente no SQLite.
+    // Grupos só entram na base quando autorizados explicitamente ou detectados via WhatsApp.
   }
 
   // ==========================================
@@ -1178,6 +1004,90 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
 
   public setMeta(key: string, value: string): void {
     this.db.prepare('INSERT OR REPLACE INTO agent_meta (key, value) VALUES (?, ?)').run(key, value);
+  }
+
+  // ==========================================
+  // PENDING GROUP MESSAGES BUFFER
+  // ==========================================
+
+  public savePendingGroupMessage(msg: {
+    whatsappMessageId: string;
+    groupId: string;
+    groupName: string;
+    senderId: string;
+    senderName: string;
+    timestamp: string;
+    hasMedia: boolean;
+    fileName?: string;
+    mimeType?: string;
+    rawMessageData: any;
+  }): void {
+    const now = new Date().toISOString();
+    const rawJson = typeof msg.rawMessageData === 'string' ? msg.rawMessageData : JSON.stringify(msg.rawMessageData);
+    this.db.prepare(`
+      INSERT OR REPLACE INTO pending_group_messages
+      (whatsapp_message_id, group_id, group_name, sender_id, sender_name, timestamp, has_media, file_name, mime_type, raw_message_data, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      msg.whatsappMessageId,
+      msg.groupId,
+      msg.groupName || msg.groupId,
+      msg.senderId,
+      msg.senderName,
+      msg.timestamp,
+      msg.hasMedia ? 1 : 0,
+      msg.fileName || null,
+      msg.mimeType || null,
+      rawJson,
+      now
+    );
+  }
+
+  public getPendingGroupMessages(groupId?: string): any[] {
+    if (groupId) {
+      return this.db.prepare('SELECT * FROM pending_group_messages WHERE group_id = ?').all(groupId) as any[];
+    }
+    return this.db.prepare('SELECT * FROM pending_group_messages').all() as any[];
+  }
+
+  public deletePendingGroupMessage(whatsappMessageId: string): void {
+    this.db.prepare('DELETE FROM pending_group_messages WHERE whatsapp_message_id = ?').run(whatsappMessageId);
+  }
+
+  public async processAllPendingMessagesForAuthorizedGroups(): Promise<number> {
+    const authorized = this.getGroups().filter((g) => g.status === 'ATIVO' && g.authorized);
+    let enqueued = 0;
+
+    for (const group of authorized) {
+      const messages = this.getPendingGroupMessages(group.jid);
+      // Também verifica pelo ID interno se houver
+      const altMessages = group.id !== group.jid ? this.getPendingGroupMessages(group.id) : [];
+      const allMsgs = [...messages, ...altMessages];
+
+      for (const row of allMsgs) {
+        if (!row.has_media || !row.raw_message_data) continue;
+        try {
+          const rawData = JSON.parse(row.raw_message_data);
+          const queue = (await import('../preservationQueue')).preservationQueue;
+          await queue.enqueue({
+            whatsappMessageId: row.whatsapp_message_id,
+            groupId: group.jid,
+            groupName: group.name,
+            senderId: row.sender_id,
+            senderName: row.sender_name,
+            fileName: row.file_name || 'anexo.bin',
+            mimeType: row.mime_type || 'application/octet-stream',
+            rawMessageData: rawData,
+          });
+          this.deletePendingGroupMessage(row.whatsapp_message_id);
+          enqueued++;
+        } catch (err) {
+          console.warn(`[Sqlite] Erro ao enfileirar mensagem pendente ${row.whatsapp_message_id}:`, err);
+        }
+      }
+    }
+
+    return enqueued;
   }
 
   // ==========================================

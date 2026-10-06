@@ -27,13 +27,20 @@ const upload = multer({
 async function startServer() {
   const app = express();
 
-  // Restaura diretório customizado de gravação de arquivos salvo no banco local
+  // Restaura diretório customizado de gravação de arquivos salvo no banco local (default: C:\QualiArchive\Arquivos)
+  const defaultPath = 'C:\\QualiArchive\\Arquivos';
+  let activePath = defaultPath;
   if (typeof (db as any).getMeta === 'function') {
     const savedStoragePath = (db as any).getMeta('storagePath');
-    if (savedStoragePath && typeof (storage as any).setBaseDir === 'function') {
-      (storage as any).setBaseDir(savedStoragePath);
-      console.log(`[Storage] Diretório de arquivos configurado no banco local: ${savedStoragePath}`);
+    if (savedStoragePath && typeof savedStoragePath === 'string' && savedStoragePath.trim()) {
+      activePath = savedStoragePath.trim();
+    } else {
+      (db as any).setMeta('storagePath', defaultPath);
     }
+  }
+  if (typeof (storage as any).setBaseDir === 'function') {
+    (storage as any).setBaseDir(activePath);
+    console.log(`[Storage] Diretório de gravação de arquivos ativo: ${activePath}`);
   }
 
   app.use(express.json({ limit: '50mb' }));
@@ -371,6 +378,11 @@ async function startServer() {
       return;
     }
     const group = await db.authorizeDetectedGroup(jid, name);
+    if (typeof (db as any).processAllPendingMessagesForAuthorizedGroups === 'function') {
+      (db as any).processAllPendingMessagesForAuthorizedGroups().then(() => {
+        preservationQueue.processQueue().catch(() => {});
+      }).catch((e: any) => console.warn('[Authorize] Erro ao processar buffer de pendentes:', e));
+    }
     res.json({
       success: true,
       message: `Grupo ${group.name} autorizado com sucesso no banco local.`,
@@ -414,6 +426,11 @@ async function startServer() {
   app.post('/api/baileys/authorize-all-groups', async (req: Request, res: Response) => {
     if (typeof db.authorizeAllDetectedGroups === 'function') {
       const result = await db.authorizeAllDetectedGroups();
+      if (typeof (db as any).processAllPendingMessagesForAuthorizedGroups === 'function') {
+        (db as any).processAllPendingMessagesForAuthorizedGroups().then(() => {
+          preservationQueue.processQueue().catch(() => {});
+        }).catch((e: any) => console.warn('[AuthorizeAll] Erro ao processar buffer de pendentes:', e));
+      }
       res.json({
         success: true,
         message: `${result.authorizedCount} grupo(s) autorizado(s) no banco local com sucesso.`,
@@ -421,6 +438,20 @@ async function startServer() {
       });
     } else {
       res.status(501).json({ error: 'Operação não suportada pelo adaptador atual.' });
+    }
+  });
+
+  // POST /api/baileys/sync-all-authorized-groups (Scan & fetch all authorized groups)
+  app.post('/api/baileys/sync-all-authorized-groups', async (req: Request, res: Response) => {
+    try {
+      const result = await baileysConnector.syncAllAuthorizedGroups();
+      res.json({
+        success: true,
+        ...result,
+      });
+    } catch (err: any) {
+      console.error('[Baileys] Erro ao sincronizar todos os grupos autorizados:', err);
+      res.status(500).json({ error: `Erro ao sincronizar grupos autorizados: ${err?.message || err}` });
     }
   });
 
@@ -1233,6 +1264,11 @@ async function startServer() {
       }
     }
     next(err);
+  });
+
+  // Explicit 404 JSON handler for all API, document, group, and health endpoints so they NEVER fall through to Vite SPA index.html
+  app.use(['/api', '/api/v1', '/documents', '/groups', '/health', '/logs', '/exports'], (req: Request, res: Response) => {
+    res.status(404).json({ error: `Rota de API '${req.method} ${req.originalUrl}' não encontrada.` });
   });
 
   // ==========================================
