@@ -141,6 +141,13 @@ class BaileysConnector {
         syncFullHistory: true,
       });
 
+      // Captura erros do WebSocket interno para evitar "Unhandled error event: TypeError: terminated"
+      if (this.sock?.ws && typeof (this.sock.ws as any).on === 'function') {
+        (this.sock.ws as any).on('error', (wsErr: any) => {
+          console.warn('[Baileys] Aviso no WebSocket interno (capturado):', wsErr?.message || wsErr);
+        });
+      }
+
       // Save credentials on update
       this.sock.ev.on('creds.update', saveCreds);
 
@@ -726,15 +733,21 @@ class BaileysConnector {
     await this.disconnect();
     try {
       if (fs.existsSync(AUTH_DIR)) {
-        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-        fs.mkdirSync(AUTH_DIR, { recursive: true });
+        const files = fs.readdirSync(AUTH_DIR);
+        for (const file of files) {
+          if (!file.endsWith('.db') && !file.endsWith('.db-wal') && !file.endsWith('.db-shm')) {
+            try {
+              fs.rmSync(path.join(AUTH_DIR, file), { recursive: true, force: true });
+            } catch (_) {}
+          }
+        }
       }
     } catch (err) {
       console.error('Erro ao limpar diretório de autenticação do Baileys:', err);
     }
     db.addLog({
       step: 'LOGOUT_WHATSAPP',
-      message: 'Sessão WhatsApp desconectada e credenciais locais limpas. Pronto para novo QR Code.',
+      message: 'Sessão WhatsApp desconectada e credenciais locais limpas. Pronto para novo QR Code. Grupos autorizados e JIDs permanecem preservados no SQLite.',
       level: 'INFO',
     });
   }

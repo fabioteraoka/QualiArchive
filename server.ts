@@ -19,6 +19,15 @@ import { CONFIG, printStartupPaths } from './server/config';
 
 dotenv.config();
 
+// Prevenção de quebra do processo por eventos não tratados de sockets/streams (ex: TypeError: terminated)
+process.on('uncaughtException', (err: any) => {
+  console.warn('[Process] Exceção não capturada interceptada (uncaughtException):', err?.message || err);
+});
+
+process.on('unhandledRejection', (reason: any) => {
+  console.warn('[Process] Rejeição de Promise interceptada (unhandledRejection):', (reason as any)?.message || reason);
+});
+
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -688,21 +697,25 @@ async function startServer() {
       try {
         const entries = fs.readdirSync(dir, { withFileTypes: true });
         for (const entry of entries) {
-          const full = path.join(dir, entry.name);
+          const name = entry.name;
+          if (name.startsWith('.') || name === 'baileys_auth' || name === 'node_modules') {
+            continue;
+          }
+          const full = path.join(dir, name);
           const rel = path.relative(currentBaseDir, full);
           if (entry.isDirectory()) {
             subdirsSet.add(rel.replace(/\\/g, '/'));
             traverse(full);
-          } else if (entry.isFile() && !entry.name.endsWith('.meta.json')) {
+          } else if (entry.isFile() && !name.endsWith('.meta.json') && !name.endsWith('.tmp') && !name.endsWith('.db')) {
             try {
               const stat = fs.statSync(full);
               filesList.push({
-                name: entry.name,
+                name,
                 relativePath: rel.replace(/\\/g, '/'),
                 fullPath: full,
                 sizeBytes: stat.size,
                 mtime: stat.mtime.toISOString(),
-                extension: path.extname(entry.name).replace(/^\./, ''),
+                extension: path.extname(name).replace(/^\./, ''),
               });
             } catch (_) {}
           }
@@ -714,10 +727,13 @@ async function startServer() {
     filesList.sort((a, b) => new Date(b.mtime).getTime() - new Date(a.mtime).getTime());
     const totalSizeBytes = filesList.reduce((acc, f) => acc + f.sizeBytes, 0);
 
+    const limitQuery = req.query.limit ? Number(req.query.limit) : 2500;
+    const effectiveLimit = isNaN(limitQuery) || limitQuery <= 0 ? 2500 : limitQuery;
+
     res.json({
       currentPath: currentBaseDir,
       exists: true,
-      files: filesList.slice(0, 500),
+      files: filesList.slice(0, effectiveLimit),
       totalFiles: filesList.length,
       totalSizeBytes,
       subdirectories: Array.from(subdirsSet).sort(),

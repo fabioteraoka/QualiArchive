@@ -17,6 +17,11 @@ import {
   CheckCircle2,
   Download,
 } from 'lucide-react';
+import {
+  isFileSystemAccessSupported,
+  promptUserForDirectory,
+  syncAllStoredFilesToDisk,
+} from '../utils/localFileSystemSync';
 
 interface StorageFolderModalProps {
   isOpen: boolean;
@@ -294,17 +299,37 @@ pause
     setFeedback(null);
     setSyncingLocal(true);
     try {
-      triggerZipDownload();
-      setFeedback({
-        type: 'success',
-        message: 'Download do pacote ZIP iniciado com sucesso! Todos os arquivos estão organizados por grupo e data. Para mantê-los no caminho C:\\QualiArchive\\Arquivos, basta extrair o arquivo ZIP no seu computador.',
-      });
+      if (isFileSystemAccessSupported()) {
+        const dirHandle = await promptUserForDirectory();
+        setFeedback({
+          type: 'success',
+          message: `Pasta selecionada: ${dirHandle.name}. Gravando os arquivos e criando a estrutura de pastas no seu disco...`,
+        });
+
+        const result = await syncAllStoredFilesToDisk(dirHandle, (prog) => {
+          setSyncProgress({ current: prog.current, total: prog.total });
+        });
+
+        setFeedback({
+          type: 'success',
+          message: `✅ Sucesso! ${result.totalWritten} arquivos gravados diretamente no seu HD (pasta: ${dirHandle.name}) com pastas organizadas por grupo e data.`,
+        });
+        await fetchConfigAndFiles();
+      } else {
+        triggerZipDownload();
+        setFeedback({
+          type: 'success',
+          message: 'Download do pacote ZIP iniciado com sucesso! Todos os arquivos estão organizados por grupo e data. Para mantê-los no caminho C:\\QualiArchive\\Arquivos, basta extrair o arquivo ZIP no seu computador.',
+        });
+      }
     } catch (err: any) {
-      triggerZipDownload();
-      setFeedback({
-        type: 'success',
-        message: 'Download do pacote ZIP iniciado! Extraia o conteúdo na pasta C:\\QualiArchive\\Arquivos.',
-      });
+      if (err.name !== 'AbortError') {
+        triggerZipDownload();
+        setFeedback({
+          type: 'success',
+          message: 'Download do pacote ZIP iniciado! Extraia o conteúdo na pasta C:\\QualiArchive\\Arquivos.',
+        });
+      }
     } finally {
       setSyncingLocal(false);
       setSyncProgress(null);

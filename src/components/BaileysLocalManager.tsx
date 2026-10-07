@@ -31,6 +31,11 @@ import {
   FileCode,
 } from 'lucide-react';
 import { BaileysStatusInfo, DetectedGroup } from '../types';
+import {
+  isFileSystemAccessSupported,
+  promptUserForDirectory,
+  syncAllStoredFilesToDisk,
+} from '../utils/localFileSystemSync';
 
 interface BaileysLocalManagerProps {
   onGroupAuthorized?: () => void;
@@ -49,6 +54,19 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
   const [deauthorizingJid, setDeauthorizingJid] = useState<string | null>(null);
   const [isAuthorizingAll, setIsAuthorizingAll] = useState<boolean>(false);
   const [isSyncingGroups, setIsSyncingGroups] = useState<boolean>(false);
+  const [autoAuthorize, setAutoAuthorize] = useState<boolean>(false);
+  const [isTogglingAutoAuth, setIsTogglingAutoAuth] = useState<boolean>(false);
+
+  // Direct physical HD sync state
+  const [isSyncingToDisk, setIsSyncingToDisk] = useState<boolean>(false);
+  const [diskSyncProgress, setDiskSyncProgress] = useState<{
+    current: number;
+    total: number;
+    currentFileName: string;
+    status: 'idle' | 'running' | 'completed' | 'error';
+    errorMessage?: string;
+    folderName?: string;
+  }>({ current: 0, total: 0, currentFileName: '', status: 'idle' });
 
   // Storage path state
   const [storagePath, setStoragePath] = useState<string>('');
@@ -142,12 +160,109 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
+  const fetchAutoAuthorize = async () => {
+    try {
+      const res = await fetch('/api/baileys/auto-authorize');
+      if (res.ok) {
+        const data = await res.json();
+        setAutoAuthorize(Boolean(data.autoAuthorize));
+      }
+    } catch (_) {}
+  };
+
+  const handleToggleAutoAuthorize = async () => {
+    try {
+      setIsTogglingAutoAuth(true);
+      const newState = !autoAuthorize;
+      const res = await fetch('/api/baileys/auto-authorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: newState }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAutoAuthorize(newState);
+        setActionMessage(data.message || (newState ? 'Auto-autorização ativada: novos grupos detectados serão autorizados automaticamente.' : 'Auto-autorização desativada.'));
+        setTimeout(() => setActionMessage(null), 4000);
+        if (newState) {
+          handleAuthorizeAllDetected();
+        }
+      }
+    } catch (err: any) {
+      console.error('Erro ao alternar auto-autorização:', err);
+    } finally {
+      setIsTogglingAutoAuth(false);
+    }
+  };
+
+  const handleAuthorizeAllDetected = async () => {
+    try {
+      setIsAuthorizingAll(true);
+      const res = await fetch('/api/baileys/authorize-all-groups', {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setActionMessage(data.message || 'Todos os grupos detectados foram autorizados e gravados no SQLite com sucesso!');
+        setTimeout(() => setActionMessage(null), 4500);
+        await fetchStatus();
+        if (onGroupAuthorized) onGroupAuthorized();
+      } else {
+        setActionMessage(data.error || 'Falha ao autorizar grupos detectados.');
+      }
+    } catch (err) {
+      console.error('Erro ao autorizar todos os grupos:', err);
+    } finally {
+      setIsAuthorizingAll(false);
+    }
+  };
+
+  const handleStartDirectDiskSync = async () => {
+    try {
+      setIsSyncingToDisk(true);
+      const dirHandle = await promptUserForDirectory();
+      setDiskSyncProgress({
+        current: 0,
+        total: storedFiles.length,
+        currentFileName: 'Iniciando gravação no HD...',
+        status: 'running',
+        folderName: dirHandle.name,
+      });
+
+      const result = await syncAllStoredFilesToDisk(dirHandle, (progress) => {
+        setDiskSyncProgress((prev) => ({
+          ...prev,
+          current: progress.current,
+          total: progress.total,
+          currentFileName: progress.currentFileName,
+          status: progress.status,
+          errorMessage: progress.errorMessage,
+          folderName: dirHandle.name,
+        }));
+      });
+
+      setActionMessage(`✅ ${result.totalWritten} arquivos gravados diretamente no seu HD (pasta: ${dirHandle.name}) organizados por grupo e data!`);
+      setTimeout(() => setActionMessage(null), 6000);
+    } catch (err: any) {
+      if (err.name !== 'AbortError') {
+        setDiskSyncProgress((prev) => ({
+          ...prev,
+          status: 'error',
+          errorMessage: err.message || 'Falha ao selecionar pasta ou gravar no HD.',
+        }));
+      }
+    } finally {
+      setIsSyncingToDisk(false);
+    }
+  };
+
   useEffect(() => {
     const controller = new AbortController();
     fetchStatus(controller.signal);
     fetchStorageConfig();
     fetchStoredFiles();
     fetchQueue();
+    fetchAutoAuthorize();
     const interval = setInterval(() => {
       fetchStatus(controller.signal);
       fetchStoredFiles();
@@ -867,6 +982,19 @@ pause
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              {isFileSystemAccessSupported() && (
+                <button
+                  type="button"
+                  onClick={handleStartDirectDiskSync}
+                  disabled={isSyncingToDisk || storedFiles.length === 0}
+                  title="Selecionar pasta no seu HD (ex: C:\QualiArchive\Arquivos) para gravar e baixar os arquivos diretamente no disco do seu computador"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm transition-all cursor-pointer"
+                >
+                  <HardDrive className={`w-3.5 h-3.5 ${isSyncingToDisk ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingToDisk ? 'Gravando no HD...' : '💾 Gravar Direto no Meu HD (Selecionar Pasta)'}</span>
+                </button>
+              )}
+
               <a
                 href="/api/storage/download-all-zip"
                 download="QualiArchive_Arquivos_Computador.zip"
@@ -900,15 +1028,56 @@ pause
             </div>
           </div>
 
+          {/* Card de Progresso da Gravação Direta no HD */}
+          {diskSyncProgress.status !== 'idle' && (
+            <div className={`p-3.5 rounded-xl border text-xs space-y-2 transition-all ${
+              diskSyncProgress.status === 'running'
+                ? 'bg-blue-50 border-blue-200 text-blue-900'
+                : diskSyncProgress.status === 'completed'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}>
+              <div className="flex items-center justify-between font-bold">
+                <div className="flex items-center gap-2">
+                  <HardDrive className={`w-4 h-4 ${diskSyncProgress.status === 'running' ? 'animate-bounce text-blue-600' : 'text-emerald-600'}`} />
+                  <span>
+                    {diskSyncProgress.status === 'running' && `Gravando diretamente no seu HD (Pasta: ${diskSyncProgress.folderName || 'Selecionada'})...`}
+                    {diskSyncProgress.status === 'completed' && `✅ Concluído! ${diskSyncProgress.total} arquivo(s) salvos no seu HD com pastas criadas por grupo e data.`}
+                    {diskSyncProgress.status === 'error' && `Erro na gravação: ${diskSyncProgress.errorMessage}`}
+                  </span>
+                </div>
+                <span className="font-mono text-[11px]">
+                  {diskSyncProgress.current} / {diskSyncProgress.total} ({diskSyncProgress.total > 0 ? Math.round((diskSyncProgress.current / diskSyncProgress.total) * 100) : 0}%)
+                </span>
+              </div>
+
+              {diskSyncProgress.status === 'running' && (
+                <>
+                  <div className="w-full bg-blue-200 rounded-full h-2 overflow-hidden">
+                    <div
+                      className="bg-blue-600 h-2 transition-all duration-200"
+                      style={{
+                        width: `${diskSyncProgress.total > 0 ? Math.round((diskSyncProgress.current / diskSyncProgress.total) * 100) : 0}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-blue-700 truncate font-mono">
+                    Gravando agora: {diskSyncProgress.currentFileName}
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Dica amigável sobre gravação web vs local */}
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-[11px] text-slate-600 flex items-start gap-2">
             <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <div>
               <p className="font-semibold text-slate-800">
-                Onde os arquivos estão sendo salvos?
+                Como os arquivos são salvos no seu disco físico (HD/SSD)?
               </p>
               <p className="text-slate-500 mt-0.5 leading-relaxed">
-                Os arquivos recebidos do WhatsApp estão gravados no servidor com a estrutura organizada configurada (<strong>C:\QualiArchive\Arquivos</strong>). Para transferi-los para o seu computador físico agora, clique em <strong>"Baixar Pasta Completa (ZIP)"</strong> ou utilize o <strong>"Instalador Windows (.bat)"</strong> para extrair direto para o seu disco C: com um clique.
+                Clique em <strong>"💾 Gravar Direto no Meu HD"</strong> para selecionar qualquer pasta no seu computador (ex: <code>C:\QualiArchive\Arquivos</code>). O navegador cria automaticamente as subpastas por grupo e data (<code>NomeDoGrupo/YYYY/MM/DD/</code>) e vai salvando arquivo por arquivo à medida que são baixados. Você também pode clicar em <strong>"Baixar Pasta Completa (ZIP)"</strong> a qualquer momento.
               </p>
             </div>
           </div>
@@ -1129,20 +1298,31 @@ pause
       {/* Automatic Group Discovery Section (Items 5, 6, 7, 8) */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
         {/* Section Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Users className="w-4 h-4 text-purple-600" />
               <span>Grupos do WhatsApp Detectados &amp; Whitelist Local</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Ao conectar seu WhatsApp, nenhum grupo é autorizado automaticamente. Selecione abaixo apenas o grupo que deseja autorizar.
+              Identificação permanente por JID único. Grupos autorizados são gravados no banco SQLite e nunca somem ao deslogar.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-mono font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md">
               Total: {baileys?.detectedGroups?.length || 0} grupo(s)
             </span>
+
+            <button
+              onClick={handleAuthorizeAllDetected}
+              disabled={isAuthorizingAll || !baileys?.detectedGroups?.length}
+              title="Autorizar todos os grupos detectados com 1 clique e gravá-los permanentemente no banco local SQLite"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-50 rounded-lg shadow-xs transition-colors cursor-pointer"
+            >
+              <Sparkles className={`w-3.5 h-3.5 ${isAuthorizingAll ? 'animate-spin' : ''}`} />
+              <span>{isAuthorizingAll ? 'Gravando no SQLite...' : 'Autorizar Todos os Grupos'}</span>
+            </button>
+
             <button
               onClick={handleSyncActiveGroups}
               disabled={isSyncingGroups || !isConnected}
@@ -1155,17 +1335,44 @@ pause
           </div>
         </div>
 
-        {/* Regra de Autorização Estrita: Nenhum grupo é autorizado automaticamente */}
-        <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 flex items-start gap-3">
-          <div className="p-1 bg-blue-100 text-blue-800 rounded-md shrink-0 mt-0.5">
-            <ShieldCheck className="w-4 h-4" />
+        {/* Barra de controle: Auto-autorização & Persistência de JID */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-purple-50/60 border border-purple-200 rounded-xl text-xs">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-purple-700 shrink-0" />
+            <div>
+              <span className="font-bold text-purple-950">Auto-autorizar novos grupos detectados:</span>
+              <p className="text-[11px] text-purple-800">
+                {autoAuthorize
+                  ? 'Ativado: qualquer grupo novo no WhatsApp é automaticamente gravado como ATIVO no banco SQLite.'
+                  : 'Desativado: autorize individualmente ou use o botão "Autorizar Todos os Grupos".'}
+              </p>
+            </div>
           </div>
-          <div className="text-xs text-blue-900 space-y-1">
+          <button
+            type="button"
+            onClick={handleToggleAutoAuthorize}
+            disabled={isTogglingAutoAuth}
+            className={`px-3 py-1.5 rounded-lg font-bold text-xs transition-colors cursor-pointer shrink-0 ${
+              autoAuthorize
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
+            }`}
+          >
+            {isTogglingAutoAuth ? 'Salvando...' : autoAuthorize ? '✓ Auto-autorização Ativa' : 'Ativar Auto-autorização'}
+          </button>
+        </div>
+
+        {/* Informação sobre persistência permanente do JID */}
+        <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 flex items-start gap-3">
+          <div className="p-1 bg-emerald-100 text-emerald-800 rounded-md shrink-0 mt-0.5">
+            <CheckCheck className="w-4 h-4" />
+          </div>
+          <div className="text-xs text-emerald-950 space-y-0.5">
             <p className="font-bold">
-              Regra de Autorização Estrita: Ao logar, nenhum grupo é presumido como autorizado.
+              JIDs e Grupos Permanentes no Banco Local SQLite:
             </p>
-            <p className="text-blue-700 leading-relaxed">
-              Todos os grupos existentes no seu celular aparecem como <strong>NÃO AUTORIZADOS</strong>. Quando você clica em <strong>"Autorizar Somente Este Grupo"</strong>, apenas aquele grupo específico é gravado no banco de dados local SQLite como ativo. Se desejar revogar posteriormente, basta clicar em <strong>"Desautorizar"</strong>.
+            <p className="text-emerald-800 leading-relaxed">
+              Todos os grupos autorizados permanecem gravados de forma definitiva no arquivo SQLite (<code>data/qualiarchive.db</code>). Mesmo que você deslogue do WhatsApp, troque de número ou reconecte outro aparelho, os grupos continuam salvos e ativos sem precisar autorizar novamente.
             </p>
           </div>
         </div>

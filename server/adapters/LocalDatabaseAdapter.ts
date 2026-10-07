@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import {
   DocumentRecord,
   WhitelistGroup,
@@ -586,7 +587,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
     const now = new Date();
     const timeFormatted = now.toTimeString().split(' ')[0];
     const log: CaptureLogEntry = {
-      id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: `log_${Date.now()}_${process.hrtime.bigint()}_${crypto.randomUUID()}`,
       timestamp: now.toISOString(),
       timeFormatted,
       ...entry,

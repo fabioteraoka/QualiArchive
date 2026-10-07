@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
   DocumentRecord,
@@ -86,6 +87,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
+      PRAGMA busy_timeout = 5000;
 
       CREATE TABLE IF NOT EXISTS groups (
         id TEXT PRIMARY KEY,
@@ -233,8 +235,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       );
       CREATE INDEX IF NOT EXISTS idx_pending_group_messages_group ON pending_group_messages(group_id);
 
-      -- Auto-autorização desabilitada por padrão: somente grupos explicitamente autorizados são salvos
-      UPDATE agent_meta SET value = 'false' WHERE key = 'autoAuthorizeGroups';
+      -- Auto-autorização inserida com padrão false caso ainda não exista
       INSERT OR IGNORE INTO agent_meta (key, value) VALUES ('autoAuthorizeGroups', 'false');
     `);
   }
@@ -826,8 +827,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     // 2. Se o JID já existir:
     // - atualizar nome/metadados se fornecido;
     // - preservar status existente;
-    // - preservar authorized existente;
-    // - nunca alterar autorização automaticamente.
+    // - preservar authorized existente.
     if (existing) {
       const cleanName = (name && name !== 'Nome indisponível' && name.trim().length > 0) ? name.trim() : existing.name;
       this.db.prepare(`
@@ -836,17 +836,18 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
             updated_at = ?
         WHERE id = ?
       `).run(cleanName, new Date().toISOString(), existing.id);
+      this.recordDetectedGroup(cleanJid, cleanName);
+      return;
     }
 
-    // 3. Se o JID NÃO existir:
-    // - registrar o grupo como detectado/não autorizado em detected_groups;
-    // - NÃO criar um novo grupo autorizado;
-    // - NÃO procurar outro grupo pelo nome;
-    // - NÃO copiar autorização de outro registro.
-    // 4. known_jids:
-    // - somente pode conter JIDs que realmente pertencem ao mesmo registro;
-    // - não utilizar nome para adicionar JIDs.
-    // 5. A sincronização do Baileys nunca pode autorizar um grupo.
+    // 3. Se auto-autorização estiver habilitada, autoriza o grupo imediatamente
+    if (this.isAutoAuthorizeEnabled()) {
+      const cleanName = (name && name !== 'Nome indisponível' && name.trim().length > 0) ? name.trim() : `Grupo WhatsApp (${cleanJid.substring(0, 15)})`;
+      this.addGroup(cleanName, 'Autorizado automaticamente via WhatsApp', cleanJid);
+      return;
+    }
+
+    // 4. Se não estiver autorizado, registra como detectado
     this.recordDetectedGroup(cleanJid, name);
   }
 
@@ -1189,27 +1190,34 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     });
   }
 
+  private logCounter = 0;
+
   public addLog(entry: Omit<CaptureLogEntry, 'id' | 'timestamp' | 'timeFormatted'>): CaptureLogEntry {
     const now = new Date();
-    const id = `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    this.logCounter = (this.logCounter + 1) % 1000000;
+    const id = `log_${Date.now()}_${process.hrtime.bigint()}_${this.logCounter}_${crypto.randomUUID()}`;
     const timestamp = now.toISOString();
     const timeFormatted = now.toLocaleTimeString('pt-BR');
 
-    this.db.prepare(`
-      INSERT INTO logs (id, timestamp, time_formatted, document_id, group_id, group_name, step, message, level, details)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      timestamp,
-      timeFormatted,
-      entry.documentId || null,
-      entry.groupId || null,
-      entry.groupName || null,
-      entry.step,
-      entry.message,
-      entry.level,
-      entry.details ? JSON.stringify(entry.details) : null
-    );
+    try {
+      this.db.prepare(`
+        INSERT OR REPLACE INTO logs (id, timestamp, time_formatted, document_id, group_id, group_name, step, message, level, details)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        timestamp,
+        timeFormatted,
+        entry.documentId || null,
+        entry.groupId || null,
+        entry.groupName || null,
+        entry.step,
+        entry.message,
+        entry.level,
+        entry.details ? JSON.stringify(entry.details) : null
+      );
+    } catch (insertErr) {
+      console.warn('[SqliteDatabaseAdapter] Aviso ao gravar log:', insertErr);
+    }
 
     return {
       id,
