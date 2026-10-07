@@ -15,18 +15,11 @@ import {
   IdentificationMethod,
 } from '../../src/types';
 import { resolveConfigPath } from '../pathUtils';
+import { CONFIG } from '../config';
 import { DatabaseAdapter } from './interfaces';
 
 function resolveSqliteDbPath(): string {
-  const envPath = process.env.SQLITE_DATABASE_PATH || process.env.DATABASE_PATH;
-  if (envPath && !envPath.endsWith('.json')) {
-    return resolveConfigPath(envPath, 'data/qualiarchive.db');
-  }
-  if (envPath && envPath.endsWith('.json')) {
-    const dir = path.dirname(resolveConfigPath(envPath, 'data/qualiarchive.db'));
-    return path.join(dir, 'qualiarchive.db');
-  }
-  return resolveConfigPath(undefined, 'data/qualiarchive.db');
+  return CONFIG.resolvedSqliteDbPath;
 }
 
 const DEFAULT_DB_FILE = resolveSqliteDbPath();
@@ -633,19 +626,17 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     return rows.map((r) => this.mapGroupRow(r));
   }
 
-  public getGroupByIdOrName(idOrNameOrJid: string): WhitelistGroup | undefined {
-    if (!idOrNameOrJid) return undefined;
-    const rawTrimmed = idOrNameOrJid.trim();
+  public getGroupByJid(jid: string): WhitelistGroup | undefined {
+    if (!jid) return undefined;
+    const rawTrimmed = jid.trim();
+    if (!rawTrimmed) return undefined;
     const cleanSearch = rawTrimmed.toLowerCase();
-    // Normaliza WhatsApp JID: remove sufixo de dispositivo (:1, :12) e domínio (@g.us, @s.whatsapp.net)
     const normalizedSearchJid = cleanSearch
       .replace(/:\d+@/, '@')
       .replace(/@.*$/, '')
       .trim();
 
     const rows = this.getGroups();
-
-    // 1. PRIORIDADE MÁXIMA: Match direto por JID exato ou normalizado no jid ou known_jids
     for (const g of rows) {
       if (!g.jid) continue;
       const cleanGjid = g.jid.toLowerCase().trim();
@@ -670,26 +661,36 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
         }
       }
     }
-
-    // 2. Match por ID interno (ex: grp_01)
-    const byInternalId = rows.find((g) => g.id === rawTrimmed || g.id.toLowerCase() === cleanSearch);
-    if (byInternalId) return byInternalId;
-
-    // 3. Fallback por Nome (apenas se for nome real e não genérico)
-    if (cleanSearch !== 'nome indisponível' && cleanSearch !== 'grupo whatsapp' && cleanSearch.length > 2) {
-      const byName = rows.find((g) => g.name && g.name.trim().toLowerCase() === cleanSearch);
-      if (byName) return byName;
-    }
-
     return undefined;
   }
 
-  public isGroupAuthorized(groupIdOrJidOrName: string): { authorized: boolean; group?: WhitelistGroup; reason?: string } {
-    const group = this.getGroupByIdOrName(groupIdOrJidOrName);
+  public getGroupById(id: string): WhitelistGroup | undefined {
+    if (!id) return undefined;
+    const cleanId = id.trim().toLowerCase();
+    const rows = this.getGroups();
+    return rows.find((g) => g.id.toLowerCase() === cleanId);
+  }
+
+  public getGroupByIdOrName(idOrNameOrJid: string): WhitelistGroup | undefined {
+    if (!idOrNameOrJid) return undefined;
+    // REGRA DEFINITIVA: O JID é a única identidade do grupo.
+    // Busca estritamente por JID ou ID interno. O nome do grupo NUNCA pode ser usado
+    // para identificar, vincular ou transferir autorização entre grupos.
+    const byJid = this.getGroupByJid(idOrNameOrJid);
+    if (byJid) return byJid;
+    return this.getGroupById(idOrNameOrJid);
+  }
+
+  public isGroupAuthorized(groupIdOrJid: string): { authorized: boolean; group?: WhitelistGroup; reason?: string } {
+    if (!groupIdOrJid) {
+      return { authorized: false, reason: 'Identificador do grupo não fornecido.' };
+    }
+    // Procura o grupo SOMENTE por JID real ou ID interno (nunca por nome)
+    const group = this.getGroupByJid(groupIdOrJid) || this.getGroupById(groupIdOrJid);
     if (!group) {
       return { authorized: false, reason: 'Grupo não cadastrado na lista autorizada.' };
     }
-    if (group.status !== 'ATIVO') {
+    if (group.status !== 'ATIVO' || !group.authorized) {
       return { authorized: false, group, reason: 'Grupo está inativo na whitelist.' };
     }
     return { authorized: true, group };
@@ -699,43 +700,40 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     const now = new Date().toISOString();
     const cleanJid = jid ? jid.trim() : undefined;
 
-    // 1. Verifica se já existe um grupo com este JID ou com este nome
+    // 1. REGRA: Se JID fornecido, procura SOMENTE pelo JID real (NUNCA por nome)
     let existing: WhitelistGroup | undefined = undefined;
     if (cleanJid) {
-      existing = this.getGroupByIdOrName(cleanJid);
-    }
-    if (!existing && name && name !== 'Nome indisponível') {
-      existing = this.getGroupByIdOrName(name);
+      existing = this.getGroupByJid(cleanJid);
     }
 
     if (existing) {
-      const actualJid = cleanJid || existing.jid;
       const knownJids = existing.knownJids ? [...existing.knownJids] : [];
-      if (actualJid && !knownJids.includes(actualJid)) {
-        knownJids.push(actualJid);
+      if (cleanJid && !knownJids.includes(cleanJid)) {
+        knownJids.push(cleanJid);
       }
-      const finalJid: string = actualJid || existing.jid || `${existing.id}@g.us`;
+      const finalJid: string = cleanJid || existing.jid || `${existing.id}@g.us`;
       const finalDesc: string = description || existing.description || '';
       this.db.prepare(`
         UPDATE groups
         SET jid = ?,
-            name = CASE WHEN ? != 'Nome indisponível' THEN ? ELSE name END,
+            name = CASE WHEN ? != 'Nome indisponível' AND ? != '' THEN ? ELSE name END,
             description = COALESCE(?, description),
             status = 'ATIVO',
             authorized = 1,
             known_jids = ?,
             updated_at = ?
         WHERE id = ?
-      `).run(finalJid, name, name, finalDesc, JSON.stringify(knownJids), now, existing.id);
+      `).run(finalJid, name, name, name, finalDesc, JSON.stringify(knownJids), now, existing.id);
 
-      if (actualJid) {
-        this.recordDetectedGroup(actualJid, name || existing.name);
+      if (finalJid) {
+        this.recordDetectedGroup(finalJid, name || existing.name);
       }
 
-      return this.getGroupByIdOrName(existing.id)!;
+      return (this.getGroupByJid(finalJid) || this.getGroupById(existing.id))!;
     }
 
-    // 2. Novo grupo
+    // 2. Novo grupo com este JID: gera novo registro único
+    // O nome idêntico NÃO pode fazer grupos diferentes herdarem autorização ou se fundirem.
     const id = `grp_${Date.now().toString().slice(-4)}_${Math.random().toString(36).substring(2, 6)}`;
     const actualJid = cleanJid || `${id}@g.us`;
     const knownJids = JSON.stringify([actualJid]);
@@ -749,7 +747,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       this.recordDetectedGroup(actualJid, name);
     }
 
-    return this.getGroupByIdOrName(id)!;
+    return (this.getGroupByJid(actualJid) || this.getGroupById(id))!;
   }
 
   public async toggleGroup(idOrJid: string): Promise<WhitelistGroup | undefined> {
@@ -757,7 +755,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
   }
 
   public toggleGroupStatus(idOrJid: string): WhitelistGroup | undefined {
-    const group = this.getGroupByIdOrName(idOrJid);
+    const group = this.getGroupById(idOrJid) || this.getGroupByJid(idOrJid);
     if (!group) return undefined;
 
     const newStatus = group.status === 'ATIVO' ? 'INATIVO' : 'ATIVO';
@@ -771,11 +769,11 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       group.id
     );
 
-    return this.getGroupByIdOrName(group.id);
+    return this.getGroupById(group.id);
   }
 
   public async deleteGroup(idOrJid: string): Promise<{ deleted: boolean; group?: WhitelistGroup }> {
-    const group = this.getGroupByIdOrName(idOrJid);
+    const group = this.getGroupById(idOrJid) || this.getGroupByJid(idOrJid);
     if (!group) {
       return { deleted: false };
     }
@@ -787,7 +785,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     idOrJid: string,
     updates: { name?: string; description?: string; status?: 'ATIVO' | 'INATIVO' }
   ): Promise<WhitelistGroup | undefined> {
-    const group = this.getGroupByIdOrName(idOrJid);
+    const group = this.getGroupById(idOrJid) || this.getGroupByJid(idOrJid);
     if (!group) return undefined;
 
     const name = updates.name !== undefined ? updates.name : group.name;
@@ -802,12 +800,12 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       WHERE id = ?
     `).run(name, description || '', status, authorized, now, group.id);
 
-    return this.getGroupByIdOrName(group.id);
+    return this.getGroupById(group.id);
   }
 
   public updateGroupNameByJid(jid: string, name: string): void {
     if (!jid || !name || name === 'Nome indisponível') return;
-    const group = this.getGroupByIdOrName(jid);
+    const group = this.getGroupByJid(jid);
     if (group && group.name !== name) {
       this.db.prepare('UPDATE groups SET name = ?, updated_at = ? WHERE id = ?').run(
         name,
@@ -822,32 +820,33 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     const cleanJid = (jid || '').trim();
     if (!cleanJid) return;
 
-    // 1. Tenta achar grupo existente por JID ou por Nome (preserva autorização prévia e vincula JID real)
-    let existing = this.getGroupByIdOrName(cleanJid);
-    if (!existing && name && name !== 'Nome indisponível' && name.trim().length > 1) {
-      existing = this.getGroupByIdOrName(name);
-    }
+    // 1. REGRA: Procurar o grupo SOMENTE pelo JID real (NUNCA por nome)
+    const existing = this.getGroupByJid(cleanJid);
 
-    // Se já foi cadastrado e autorizado previamente pelo usuário, vincula o JID real e preserva status ATIVO
+    // 2. Se o JID já existir:
+    // - atualizar nome/metadados se fornecido;
+    // - preservar status existente;
+    // - preservar authorized existente;
+    // - nunca alterar autorização automaticamente.
     if (existing) {
-      const knownJids = existing.knownJids ? [...existing.knownJids] : [];
-      if (!knownJids.includes(cleanJid)) {
-        knownJids.push(cleanJid);
-      }
+      const cleanName = (name && name !== 'Nome indisponível' && name.trim().length > 0) ? name.trim() : existing.name;
       this.db.prepare(`
         UPDATE groups
-        SET jid = CASE WHEN jid LIKE 'grp_%@g.us' OR jid = '' OR jid LIKE '1203630248293847%' THEN ? ELSE jid END,
-            name = CASE WHEN ? != 'Nome indisponível' AND ? != '' THEN ? ELSE name END,
-            known_jids = ?,
+        SET name = ?,
             updated_at = ?
         WHERE id = ?
-      `).run(cleanJid, name, name, name, JSON.stringify(knownJids), new Date().toISOString(), existing.id);
+      `).run(cleanName, new Date().toISOString(), existing.id);
     }
-    // IMPORTANTE: NÃO autoriza automaticamente grupos novos ao logar no WhatsApp!
-    // Todos os grupos do celular são gravados em detected_groups,
-    // garantindo que somente os grupos explicitamente autorizados fiquem marcados como ATIVOS.
 
-    // Registra/atualiza em detected_groups para que a lista fique sempre sincronizada
+    // 3. Se o JID NÃO existir:
+    // - registrar o grupo como detectado/não autorizado em detected_groups;
+    // - NÃO criar um novo grupo autorizado;
+    // - NÃO procurar outro grupo pelo nome;
+    // - NÃO copiar autorização de outro registro.
+    // 4. known_jids:
+    // - somente pode conter JIDs que realmente pertencem ao mesmo registro;
+    // - não utilizar nome para adicionar JIDs.
+    // 5. A sincronização do Baileys nunca pode autorizar um grupo.
     this.recordDetectedGroup(cleanJid, name);
   }
 
@@ -957,7 +956,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
   }
 
   public async deauthorizeDetectedGroup(jid: string): Promise<WhitelistGroup | undefined> {
-    const group = this.getGroupByIdOrName(jid);
+    const group = this.getGroupByJid(jid) || this.getGroupById(jid);
     if (!group) return undefined;
 
     const now = new Date().toISOString();
@@ -967,7 +966,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       group.id
     );
 
-    return this.getGroupByIdOrName(group.id);
+    return this.getGroupById(group.id);
   }
 
   public async authorizeAllDetectedGroups(): Promise<{ authorizedCount: number; groups: WhitelistGroup[] }> {

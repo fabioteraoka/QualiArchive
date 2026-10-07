@@ -15,6 +15,7 @@ import { exec } from 'child_process';
 import crypto from 'crypto';
 import AdmZip from 'adm-zip';
 import { resolveConfigPath } from './server/pathUtils';
+import { CONFIG, printStartupPaths } from './server/config';
 
 dotenv.config();
 
@@ -27,21 +28,23 @@ const upload = multer({
 async function startServer() {
   const app = express();
 
-  // Restaura diretório customizado de gravação de arquivos salvo no banco local (default: C:\QualiArchive\Arquivos)
-  const defaultPath = 'C:\\QualiArchive\\Arquivos';
-  let activePath = defaultPath;
+  // Diretório raiz explícito e único de gravação física (LOCAL_ARCHIVE_PATH)
+  const defaultArchiveRoot = process.env.LOCAL_ARCHIVE_PATH || 'C:\\QualiArchive\\arquivos';
+  let activePath = defaultArchiveRoot;
   if (typeof (db as any).getMeta === 'function') {
     const savedStoragePath = (db as any).getMeta('storagePath');
-    if (savedStoragePath && typeof savedStoragePath === 'string' && savedStoragePath.trim()) {
+    if (savedStoragePath && typeof savedStoragePath === 'string' && savedStoragePath.trim() && savedStoragePath.trim() !== 'C:\\QualiArchive\\Arquivos') {
       activePath = savedStoragePath.trim();
     } else {
-      (db as any).setMeta('storagePath', defaultPath);
+      (db as any).setMeta('storagePath', defaultArchiveRoot);
     }
   }
   if (typeof (storage as any).setBaseDir === 'function') {
     (storage as any).setBaseDir(activePath);
-    console.log(`[Storage] Diretório de gravação de arquivos ativo: ${activePath}`);
   }
+
+  // PARTE 6: Log claro na inicialização informando os caminhos efetivamente utilizados
+  printStartupPaths();
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -563,7 +566,7 @@ async function startServer() {
     const configuredPath = typeof (storage as any).getConfiguredPath === 'function'
       ? (storage as any).getConfiguredPath()
       : (typeof (db as any).getMeta === 'function' ? (db as any).getMeta('storagePath') : currentBaseDir);
-    const defaultPath = path.join(process.cwd(), 'data/arquivos');
+    const defaultPath = CONFIG.configuredArchiveRoot;
     const stats = getStorageFolderStats(currentBaseDir);
     const customPath = typeof (db as any).getMeta === 'function' ? (db as any).getMeta('storagePath') : undefined;
 

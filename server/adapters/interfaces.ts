@@ -88,6 +88,8 @@ export interface DatabaseAdapter {
   deleteDocument(id: string): Promise<boolean>;
   deleteDocumentMetadata(id: string): Promise<{ deleted: boolean; document?: DocumentRecord }>;
   getGroups(): WhitelistGroup[];
+  getGroupByJid?(jid: string): WhitelistGroup | undefined;
+  getGroupById?(id: string): WhitelistGroup | undefined;
   getGroupByIdOrName(idOrName: string): WhitelistGroup | undefined;
   isGroupAuthorized(groupIdOrName: string): { authorized: boolean; group?: WhitelistGroup; reason?: string };
   addGroup(name: string, description?: string, jid?: string): Promise<WhitelistGroup> | WhitelistGroup;

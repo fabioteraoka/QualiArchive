@@ -328,26 +328,38 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
     return [...this.data.groups];
   }
 
-  public getGroupByIdOrName(idOrName: string): WhitelistGroup | undefined {
-    return this.data.groups.find(
-      (g) => g.id === idOrName || g.name.toLowerCase() === idOrName.toLowerCase() || g.jid === idOrName
-    );
+  public getGroupByJid(jid: string): WhitelistGroup | undefined {
+    if (!jid) return undefined;
+    const cleanJid = jid.trim().toLowerCase();
+    return this.data.groups.find((g) => {
+      if (g.jid && g.jid.toLowerCase() === cleanJid) return true;
+      if (g.knownJids && Array.isArray(g.knownJids) && g.knownJids.some((k) => k.toLowerCase() === cleanJid)) return true;
+      return false;
+    });
   }
 
-  public isGroupAuthorized(groupIdOrName: string): { authorized: boolean; group?: WhitelistGroup; reason?: string } {
-    const trimmed = groupIdOrName.trim();
-    const group = this.data.groups.find(
-      (g) =>
-        g.id === trimmed ||
-        g.name.toLowerCase() === trimmed.toLowerCase() ||
-        (g.jid && g.jid === trimmed)
-    );
+  public getGroupById(id: string): WhitelistGroup | undefined {
+    if (!id) return undefined;
+    const cleanId = id.trim().toLowerCase();
+    return this.data.groups.find((g) => g.id.toLowerCase() === cleanId);
+  }
+
+  public getGroupByIdOrName(idOrName: string): WhitelistGroup | undefined {
+    // REGRA DEFINITIVA: O JID é a única identidade do grupo.
+    // O nome do grupo NUNCA pode ser usado para identificar ou transferir autorização.
+    return this.getGroupByJid(idOrName) || this.getGroupById(idOrName);
+  }
+
+  public isGroupAuthorized(groupIdOrJid: string): { authorized: boolean; group?: WhitelistGroup; reason?: string } {
+    const trimmed = (groupIdOrJid || '').trim();
+    // Busca estritamente por JID ou ID interno (nunca por nome)
+    const group = this.getGroupByJid(trimmed) || this.getGroupById(trimmed);
 
     if (!group) {
       return { authorized: false, reason: 'GRUPO_NAO_AUTORIZADO' };
     }
 
-    if (group.status !== 'ATIVO') {
+    if (group.status !== 'ATIVO' || !group.authorized) {
       return { authorized: false, group, reason: 'GRUPO_INATIVO' };
     }
 
@@ -507,7 +519,8 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
     const cleanJid = (jid || '').trim();
     if (!cleanJid) return;
 
-    let existing = this.getGroupByIdOrName(cleanJid);
+    // 1. REGRA: Procurar o grupo SOMENTE pelo JID real (NUNCA por nome)
+    const existing = this.getGroupByJid(cleanJid);
 
     if (existing) {
       if (name && name !== 'Nome indisponível') {

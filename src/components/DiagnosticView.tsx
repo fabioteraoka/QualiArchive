@@ -175,7 +175,7 @@ export const DiagnosticView: React.FC = () => {
               Operação 100% Local-First Sem Dependência de Credenciais Externas
             </h3>
             <p className="text-xs text-emerald-300 mt-1">
-              O backend opera usando exclusivamente os diretórios locais configurados em <strong>STORAGE_PATH</strong>, <strong>DATABASE_PATH</strong> e <strong>BAILEYS_AUTH_PATH</strong>.
+              O backend opera usando exclusivamente os diretórios locais configurados em <strong>LOCAL_ARCHIVE_PATH</strong>, <strong>SQLITE_DATABASE_PATH</strong> e <strong>BAILEYS_AUTH_PATH</strong>.
             </p>
           </div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-900 border border-emerald-700 rounded-lg text-xs font-semibold text-emerald-200">
@@ -188,7 +188,7 @@ export const DiagnosticView: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="bg-emerald-900/50 p-3 rounded-lg border border-emerald-800">
             <div className="flex items-center justify-between text-emerald-300 mb-1">
-              <span className="font-semibold">STORAGE_PATH (Arquivos)</span>
+              <span className="font-semibold">LOCAL_ARCHIVE_PATH (Arquivos)</span>
               <FolderTree className="w-4 h-4 text-emerald-400" />
             </div>
             <p className="font-mono text-emerald-100 font-bold text-xs truncate" title={diagnostic?.localStoragePath || './storage'}>

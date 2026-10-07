@@ -41,6 +41,8 @@ export function sanitizeFolderName(name: string, fallback = 'GERAL'): string {
   const sanitized = name
     .trim()
     .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s*_\s*/g, '_')
+    .replace(/_+/g, '_')
     .replace(/\s+/g, ' ')
     .trim();
   return sanitized || fallback;

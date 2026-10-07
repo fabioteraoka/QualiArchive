@@ -42,6 +42,44 @@ npm start
 
 ---
 
+## 🗄️ Identidade por JID e Estrutura Física de Armazenamento
+
+### 1. Identidade do Grupo (JID)
+- **O JID (`remoteJid` do WhatsApp, ex: `120363012345678@g.us`) é a ÚNICA identidade do grupo.**
+- O nome do grupo é **apenas uma representação humana legível** e sanitizada para o sistema de arquivos.
+- Nomes iguais **NUNCA** transferem, herdam ou copiam autorização entre grupos.
+- Grupos novos detectados com nomes iguais a grupos autorizados recebem seu próprio JID e permanecem estritamente **NÃO AUTORIZADOS** até deliberação explícita.
+- Alterações no nome do grupo no WhatsApp **NUNCA** alteram o status de autorização, nunca criam novos grupos no banco, nunca movem documentos históricos e nunca alteram hashes SHA-256.
+
+### 2. Estrutura Física Determinística
+
+Definida através da variável única `LOCAL_ARCHIVE_PATH` (padrão Windows: `C:\QualiArchive\arquivos`):
+
+```text
+C:\QualiArchive\
+│
+├── arquivos\                    <- LOCAL_ARCHIVE_PATH (arquivos físicos preservados)
+│   └── <NOME_DO_GRUPO>\         <- Nome amigável sanitizado para filesystem
+│       └── YYYY\                <- Ano (ex: 2026)
+│           └── MM\              <- Mês (ex: 10)
+│               └── DD\          <- Dia (ex: 06)
+│                   └── 2026-10-06_1032_NF_123456.pdf (bytes originais)
+│
+├── data\                        <- Banco SQLite e sessão WhatsApp (fora de arquivos/)
+│   ├── qualiarchive.db          <- Banco de dados SQLite
+│   └── baileys_auth\            <- Sessão e chaves criptográficas Baileys
+│
+└── exports\                     <- Pacotes ZIP de exportação (fora de arquivos/)
+```
+
+> **Separação Estrita**:
+> - O banco SQLite **NÃO** fica dentro de `arquivos/`.
+> - A sessão `baileys_auth` **NÃO** fica dentro de `arquivos/`.
+> - Arquivos ZIP exportados **NÃO** ficam dentro de `arquivos/`.
+> - O adapter de armazenamento físico (`LocalStorageAdapter`) cria automaticamente os subdiretórios `<NOME_DO_GRUPO>/YYYY/MM/DD/` de forma recursiva antes de gravar cada documento.
+
+---
+
 ## 📂 Estrutura de Documentos Obrigatórios
 
 | Arquivo | Descrição |

@@ -6,21 +6,20 @@ import { StorageAdapter, StorageSaveResult } from './interfaces';
 import { resolveConfigPath, sanitizeFolderName } from '../pathUtils';
 import { generateFriendlyFileName, resolveFileExtension } from '../namingService';
 
+import { CONFIG, DEFAULT_WINDOWS_ARCHIVE_PATH } from '../config';
+
 function resolveLocalStoragePath(): string {
-  const envPath = process.env.LOCAL_ARCHIVE_PATH || process.env.STORAGE_PATH || 'C:\\QualiArchive\\Arquivos';
-  if (envPath && envPath !== './storage' && envPath !== 'storage') {
-    return resolveConfigPath(envPath, 'data/arquivos');
-  }
-  return resolveConfigPath('C:\\QualiArchive\\Arquivos', 'data/arquivos');
+  const envPath = process.env.LOCAL_ARCHIVE_PATH || DEFAULT_WINDOWS_ARCHIVE_PATH;
+  return resolveConfigPath(envPath, 'data/arquivos');
 }
 
-// Estrutura padrão: C:\QualiArchive\Arquivos (ou LOCAL_ARCHIVE_PATH / STORAGE_PATH especificado)
+// Estrutura padrão determinística: C:\QualiArchive\arquivos (definida por LOCAL_ARCHIVE_PATH)
 const BASE_STORAGE_PATH = resolveLocalStoragePath();
 
 export class LocalStorageAdapter implements StorageAdapter {
   public readonly mode = 'local' as const;
   private baseDir: string;
-  private configuredPath: string = process.env.LOCAL_ARCHIVE_PATH || process.env.STORAGE_PATH || 'C:\\QualiArchive\\Arquivos';
+  private configuredPath: string = process.env.LOCAL_ARCHIVE_PATH || DEFAULT_WINDOWS_ARCHIVE_PATH;
 
   constructor(baseDir = BASE_STORAGE_PATH) {
     this.baseDir = baseDir;
@@ -34,21 +33,21 @@ export class LocalStorageAdapter implements StorageAdapter {
   }
 
   public getConfiguredPath(): string {
-    return this.configuredPath || 'C:\\QualiArchive\\Arquivos';
+    return this.configuredPath || DEFAULT_WINDOWS_ARCHIVE_PATH;
   }
 
   public setBaseDir(newBaseDir: string): string {
     const clean = (newBaseDir || '').trim().replace(/^["']|["']$/g, '').trim();
-    this.configuredPath = clean;
+    this.configuredPath = clean || DEFAULT_WINDOWS_ARCHIVE_PATH;
     try {
-      const resolved = resolveConfigPath(clean, 'data/arquivos');
+      const resolved = resolveConfigPath(this.configuredPath, 'data/arquivos');
       if (!fs.existsSync(resolved)) {
         fs.mkdirSync(resolved, { recursive: true });
       }
       this.baseDir = resolved;
     } catch (mkdirErr) {
       console.warn('[LocalStorage] Aviso ao criar pasta física:', mkdirErr);
-      const safeFallback = path.join(process.cwd(), 'data', 'arquivos_custom');
+      const safeFallback = path.join(process.cwd(), 'data', 'arquivos');
       if (!fs.existsSync(safeFallback)) {
         fs.mkdirSync(safeFallback, { recursive: true });
       }
