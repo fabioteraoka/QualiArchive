@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   isFileSystemAccessSupported,
+  isInIframe,
   promptUserForDirectory,
   syncAllStoredFilesToDisk,
 } from '../utils/localFileSystemSync';
@@ -299,7 +300,7 @@ pause
     setFeedback(null);
     setSyncingLocal(true);
     try {
-      if (isFileSystemAccessSupported()) {
+      if (isFileSystemAccessSupported() && !isInIframe()) {
         const dirHandle = await promptUserForDirectory();
         setFeedback({
           type: 'success',
@@ -319,7 +320,7 @@ pause
         triggerZipDownload();
         setFeedback({
           type: 'success',
-          message: 'Download do pacote ZIP iniciado com sucesso! Todos os arquivos estão organizados por grupo e data. Para mantê-los no caminho C:\\QualiArchive\\Arquivos, basta extrair o arquivo ZIP no seu computador.',
+          message: 'Download do pacote ZIP iniciado com sucesso! No modo de visualização integrada (iframe), o download direto do ZIP fornece todas as pastas organizadas por grupo e data para você extrair no seu computador.',
         });
       }
     } catch (err: any) {
@@ -327,7 +328,7 @@ pause
         triggerZipDownload();
         setFeedback({
           type: 'success',
-          message: 'Download do pacote ZIP iniciado! Extraia o conteúdo na pasta C:\\QualiArchive\\Arquivos.',
+          message: 'Download do pacote ZIP iniciado! Extraia o conteúdo na sua pasta desejada (ex: C:\\QualiArchive\\Arquivos).',
         });
       }
     } finally {

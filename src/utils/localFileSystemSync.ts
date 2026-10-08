@@ -11,6 +11,14 @@ export interface SyncProgressUpdate {
   errorMessage?: string;
 }
 
+export function isInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 export function isFileSystemAccessSupported(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
 }
@@ -26,18 +34,29 @@ export function setActiveDirectoryHandle(handle: any): void {
 }
 
 export async function promptUserForDirectory(): Promise<any> {
-  if (!isFileSystemAccessSupported()) {
-    throw new Error('Seu navegador não suporta a API de Acesso ao Sistema de Arquivos direto. Recomendamos usar o Google Chrome ou Microsoft Edge no Windows.');
+  if (isInIframe()) {
+    throw new Error('CROSS_ORIGIN_IFRAME');
   }
 
-  // @ts-ignore
-  const handle = await window.showDirectoryPicker({
-    mode: 'readwrite',
-    startIn: 'documents',
-  });
+  if (!isFileSystemAccessSupported()) {
+    throw new Error('NOT_SUPPORTED');
+  }
 
-  activeDirectoryHandle = handle;
-  return handle;
+  try {
+    // @ts-ignore
+    const handle = await window.showDirectoryPicker({
+      mode: 'readwrite',
+      startIn: 'documents',
+    });
+
+    activeDirectoryHandle = handle;
+    return handle;
+  } catch (err: any) {
+    if (err?.name === 'SecurityError' || String(err?.message || '').toLowerCase().includes('cross origin')) {
+      throw new Error('CROSS_ORIGIN_IFRAME');
+    }
+    throw err;
+  }
 }
 
 export async function writeBlobToDirectory(

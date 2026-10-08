@@ -217,10 +217,42 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
     }
   };
 
+  const triggerZipDownload = () => {
+    const link = document.createElement('a');
+    link.href = '/api/storage/download-all-zip';
+    link.download = 'QualiArchive_Arquivos_Computador.zip';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   const handleStartDirectDiskSync = async () => {
     try {
       setIsSyncingToDisk(true);
-      const dirHandle = await promptUserForDirectory();
+      let dirHandle: any = null;
+      try {
+        dirHandle = await promptUserForDirectory();
+      } catch (pickerErr: any) {
+        if (
+          pickerErr.message === 'CROSS_ORIGIN_IFRAME' ||
+          pickerErr.message === 'NOT_SUPPORTED' ||
+          String(pickerErr.message || '').toLowerCase().includes('cross origin')
+        ) {
+          triggerZipDownload();
+          setDiskSyncProgress({
+            current: storedFiles.length,
+            total: storedFiles.length,
+            currentFileName: 'Download do ZIP concluído!',
+            status: 'completed',
+            folderName: 'Pasta Downloads (ZIP)',
+          });
+          setActionMessage('📦 No modo de pré-visualização (iframe), o navegador restringe a abertura direta de pastas no Windows. Iniciamos o download do arquivo ZIP completo com todas as pastas organizadas por grupo e data!');
+          setTimeout(() => setActionMessage(null), 8000);
+          return;
+        }
+        throw pickerErr;
+      }
+
       setDiskSyncProgress({
         current: 0,
         total: storedFiles.length,
@@ -316,15 +348,6 @@ pause
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  };
-
-  const triggerZipDownload = () => {
-    const link = document.createElement('a');
-    link.href = '/api/storage/download-all-zip';
-    link.download = 'QualiArchive_Arquivos_Computador.zip';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   const [isSyncingAllGroups, setIsSyncingAllGroups] = useState(false);
