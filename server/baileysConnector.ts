@@ -16,6 +16,7 @@ import { agent } from './agent';
 import { preservationQueue } from './preservationQueue';
 import { BaileysStatusInfo, DetectedGroup, MinimalMediaMessageData } from '../src/types';
 import { resolveConfigPath } from './pathUtils';
+import { CONFIG } from './config';
 
 // Resolução de compatibilidade de makeWASocket para CJS (esbuild bundle em produção) e ESM (tsx em dev)
 function resolveMakeWASocket(): typeof rawMakeWASocket {
@@ -40,7 +41,8 @@ function resolveMakeWASocket(): typeof rawMakeWASocket {
 
 const makeWASocket = resolveMakeWASocket();
 
-const AUTH_DIR = resolveConfigPath(process.env.BAILEYS_AUTH_PATH, 'data/baileys_auth');
+// Fonte única da verdade para diretório de credenciais da sessão Baileys (Seção 5)
+const AUTH_DIR = CONFIG.resolvedBaileysAuthPath;
 
 class BaileysConnector {
   private sock: WASocket | null = null;
@@ -266,12 +268,12 @@ class BaileysConnector {
         groupSubject = cached.subject;
       }
 
-      // Se não estiver em cache, verifica se já existe nome cadastrado no banco SQLite
+      // Se não estiver em cache, verifica se já existe nome cadastrado no banco SQLite pelo JID real
       if (!groupSubject) {
-        const existingGroup = db.getGroupByIdOrName(remoteJid);
+        const existingGroup = db.getGroupByJid ? db.getGroupByJid(remoteJid) : (db as any).getGroupByJidOrId?.(remoteJid);
         if (existingGroup?.name && existingGroup.name !== 'Nome indisponível') {
           groupSubject = existingGroup.name;
-          this.groupMetadataCache.set(remoteJid, { subject: groupSubject, cachedAt: Date.now() });
+          this.groupMetadataCache.set(remoteJid, { subject: groupSubject as string, cachedAt: Date.now() });
         }
       }
 
@@ -418,7 +420,7 @@ class BaileysConnector {
 
     await preservationQueue.enqueue({
       whatsappMessageId,
-      groupId: authCheck.group?.id || remoteJid,
+      groupId: remoteJid, // JID real derivado de message.key.remoteJid (Seção 10)
       groupName: authCheck.group?.name || remoteJid,
       senderId,
       senderName,

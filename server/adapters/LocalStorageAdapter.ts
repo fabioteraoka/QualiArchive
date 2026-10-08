@@ -9,22 +9,25 @@ import { generateFriendlyFileName, resolveFileExtension } from '../namingService
 import { CONFIG, DEFAULT_WINDOWS_ARCHIVE_PATH } from '../config';
 
 function resolveLocalStoragePath(): string {
-  const envPath = process.env.LOCAL_ARCHIVE_PATH || DEFAULT_WINDOWS_ARCHIVE_PATH;
-  return resolveConfigPath(envPath, 'data/arquivos');
+  return CONFIG.resolvedArchivePath;
 }
 
-// Estrutura padrão determinística: C:\QualiArchive\arquivos (definida por LOCAL_ARCHIVE_PATH)
+// Estrutura padrão determinística: C:\QualiArchive\arquivos (definida por LOCAL_ARCHIVE_PATH / CONFIG)
 const BASE_STORAGE_PATH = resolveLocalStoragePath();
 
 export class LocalStorageAdapter implements StorageAdapter {
   public readonly mode = 'local' as const;
   private baseDir: string;
-  private configuredPath: string = process.env.LOCAL_ARCHIVE_PATH || DEFAULT_WINDOWS_ARCHIVE_PATH;
+  private configuredPath: string = CONFIG.resolvedArchivePath;
 
-  constructor(baseDir = BASE_STORAGE_PATH) {
-    this.baseDir = baseDir;
+  constructor(baseDir?: string) {
+    this.baseDir = baseDir || CONFIG.resolvedArchivePath;
     if (!fs.existsSync(this.baseDir)) {
-      fs.mkdirSync(this.baseDir, { recursive: true });
+      try {
+        fs.mkdirSync(this.baseDir, { recursive: true });
+      } catch (err) {
+        console.warn('[LocalStorage] Falha ao criar diretório base:', err);
+      }
     }
   }
 
@@ -33,12 +36,12 @@ export class LocalStorageAdapter implements StorageAdapter {
   }
 
   public getConfiguredPath(): string {
-    return this.configuredPath || DEFAULT_WINDOWS_ARCHIVE_PATH;
+    return this.configuredPath || CONFIG.resolvedArchivePath;
   }
 
   public setBaseDir(newBaseDir: string): string {
     const clean = (newBaseDir || '').trim().replace(/^["']|["']$/g, '').trim();
-    this.configuredPath = clean || DEFAULT_WINDOWS_ARCHIVE_PATH;
+    this.configuredPath = clean || CONFIG.resolvedArchivePath;
     try {
       const resolved = resolveConfigPath(this.configuredPath, 'data/arquivos');
       if (!fs.existsSync(resolved)) {

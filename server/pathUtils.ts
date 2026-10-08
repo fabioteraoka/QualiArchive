@@ -16,17 +16,21 @@ export function resolveConfigPath(rawPath: string | undefined, defaultRelative: 
     return path.join(process.cwd(), defaultRelative);
   }
 
-  // If running in Windows, use native path resolution
+  // Se estiver em Windows, utiliza resolução de caminho nativa sem qualquer emulação
   if (process.platform === 'win32') {
     return path.isAbsolute(cleaned) ? cleaned : path.resolve(process.cwd(), cleaned);
   }
 
-  // If running in a non-Windows environment and a Windows drive path is provided (e.g. C:\Arquivos ou C:/Arquivos ou C:Arquivos)
+  // Se estiver fora do Windows e receber um caminho Windows real (ex: C:\QualiArchive\...)
   if (/^[a-zA-Z]:/.test(cleaned)) {
+    const storageMode = (process.env.STORAGE_MODE || 'local').trim().toLowerCase();
+    if (storageMode === 'local' && process.env.NODE_ENV === 'production') {
+      throw new Error('QualiArchive em modo local requer execução do backend no Windows.');
+    }
+    console.warn('[AVISO] QualiArchive em modo local requer execução do backend no Windows. Utilizando isolamento em modo dev/fallback.');
     const driveLetter = cleaned[0].toUpperCase();
     const subPath = cleaned.substring(2).replace(/\\/g, '/').replace(/^\/+/, '');
-    // Map to a valid physical directory under data/storage_windows/<drive>/...
-    return path.join(process.cwd(), 'data', 'storage_windows', driveLetter, subPath);
+    return path.join(process.cwd(), 'data', 'dev_storage', driveLetter, subPath);
   }
 
   return path.isAbsolute(cleaned) ? cleaned : path.resolve(process.cwd(), cleaned);

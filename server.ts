@@ -37,22 +37,23 @@ const upload = multer({
 async function startServer() {
   const app = express();
 
-  // Diretório raiz explícito e único de gravação física (LOCAL_ARCHIVE_PATH)
-  const defaultArchiveRoot = process.env.LOCAL_ARCHIVE_PATH || 'C:\\QualiArchive\\arquivos';
-  let activePath = defaultArchiveRoot;
-  if (typeof (db as any).getMeta === 'function') {
-    const savedStoragePath = (db as any).getMeta('storagePath');
-    if (savedStoragePath && typeof savedStoragePath === 'string' && savedStoragePath.trim() && savedStoragePath.trim() !== 'C:\\QualiArchive\\Arquivos') {
-      activePath = savedStoragePath.trim();
-    } else {
-      (db as any).setMeta('storagePath', defaultArchiveRoot);
-    }
-  }
+  // Diretório raiz físico centralizado (CONFIG.resolvedArchivePath / LOCAL_ARCHIVE_PATH - Seção 17)
+  const activePath = CONFIG.resolvedArchivePath;
   if (typeof (storage as any).setBaseDir === 'function') {
     (storage as any).setBaseDir(activePath);
   }
 
-  // PARTE 6: Log claro na inicialização informando os caminhos efetivamente utilizados
+  // Criação preventiva dos diretórios oficiais no sistema de arquivos local
+  try {
+    fs.mkdirSync(activePath, { recursive: true });
+    fs.mkdirSync(path.dirname(CONFIG.resolvedDatabasePath), { recursive: true });
+    fs.mkdirSync(CONFIG.resolvedBaileysAuthPath, { recursive: true });
+    fs.mkdirSync(CONFIG.resolvedExportsPath, { recursive: true });
+  } catch (dirErr) {
+    console.warn('[Server] Aviso na criação preventiva de diretórios:', dirErr);
+  }
+
+  // Log claro e padronizado na inicialização informando os caminhos efetivamente utilizados (Seção 34)
   printStartupPaths();
 
   app.use(express.json({ limit: '50mb' }));
@@ -94,15 +95,26 @@ async function startServer() {
   app.get('/groups', handleGetGroups);
   app.get('/api/groups', handleGetGroups);
 
-  // POST /groups & /api/groups (Add new group to whitelist)
+  // POST /groups & /api/groups (Add new group to whitelist - Seção 11 e 12: JID OBRIGATÓRIO)
   const handleAddGroup = (req: Request, res: Response) => {
     const { name, description, jid } = req.body;
-    if (!name || typeof name !== 'string') {
+    if (!name || typeof name !== 'string' || !name.trim()) {
       res.status(400).json({ error: 'Nome do grupo é obrigatório.' });
       return;
     }
-    const created = db.addGroup(name, description, jid);
-    res.status(201).json(created);
+    const cleanJid = typeof jid === 'string' ? jid.trim() : '';
+    if (!cleanJid || (!cleanJid.endsWith('@g.us') && !cleanJid.includes('@'))) {
+      res.status(400).json({
+        error: 'JID real do WhatsApp é obrigatório para cadastrar grupo (ex: 120363001@g.us).',
+      });
+      return;
+    }
+    try {
+      const created = db.addGroup(name.trim(), description, cleanJid);
+      res.status(201).json(created);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Falha ao cadastrar grupo.' });
+    }
   };
   app.post('/groups', handleAddGroup);
   app.post('/api/groups', handleAddGroup);
@@ -849,12 +861,18 @@ async function startServer() {
       }
 
       const { groupId, groupName, senderId, senderName } = req.body;
+      const targetGroupId = (groupId || '').trim();
+      if (!targetGroupId) {
+        res.status(400).json({ error: 'Identificador do grupo (JID ou ID autorizado) é obrigatório.' });
+        return;
+      }
+
       const originalFileName = req.file.originalname || 'documento_sem_nome.bin';
       const mimeType = req.file.mimetype || 'application/octet-stream';
 
       const result = await agent.processIncomingAttachment({
-        groupId: groupId || 'grp_01',
-        groupName: groupName || 'IMPACTO - TESTE',
+        groupId: targetGroupId,
+        groupName: groupName,
         senderId: senderId || '5511999990000@s.whatsapp.net',
         senderName: senderName || 'Colaborador WhatsApp',
         fileName: originalFileName,
@@ -874,7 +892,7 @@ async function startServer() {
     }
   });
 
-  // POST /api/documents/custody-and-package (Guarda localmente no computador e ao mesmo tempo empacota)
+  // POST /api/documents/custody-and-package (Guarda localmente no computador e ao mesmo tempo empacota - Seção 14 e 16)
   app.post('/api/documents/custody-and-package', upload.single('file'), async (req: Request, res: Response) => {
     try {
       if (!req.file) {
@@ -882,24 +900,32 @@ async function startServer() {
         return;
       }
 
-      const { groupId, groupName, senderName, packageNow } = req.body;
+      const { groupId, groupJid, groupName, senderName, packageNow } = req.body;
       const originalFileName = req.file.originalname || 'documento_local.bin';
       const mimeType = req.file.mimetype || 'application/octet-stream';
 
-      // 1. Processa e salva arquivo intacto no caminho físico local do computador
-      let targetGroupId = groupId || 'grp_01';
-      let targetGroupName = groupName || 'IMPACTO - TESTE';
+      // 1. Identificador estrito do grupo (JID ou ID autorizado - NUNCA por nome)
+      const targetIdentifier = (groupJid || groupId || '').trim();
+      if (!targetIdentifier) {
+        res.status(400).json({ error: 'Identificador do grupo (JID ou ID cadastrado) é obrigatório.' });
+        return;
+      }
 
-      let grp: any = (await Promise.resolve(db.getGroupByIdOrName(targetGroupId))) || (await Promise.resolve(db.getGroupByIdOrName(targetGroupName)));
+      const grp = (db as any).getGroupByJidOrId
+        ? (db as any).getGroupByJidOrId(targetIdentifier)
+        : db.getGroupByIdOrName(targetIdentifier);
+
       if (!grp) {
-        grp = await Promise.resolve(db.addGroup(targetGroupName, 'Grupo cadastrado para custódia de documentos'));
-      } else if (grp.status !== 'ATIVO') {
-        await Promise.resolve(db.toggleGroupStatus(grp.id));
+        res.status(403).json({ error: `Grupo '${targetIdentifier}' não consta na lista autorizada.` });
+        return;
       }
-      if (grp) {
-        targetGroupId = grp.id;
-        targetGroupName = grp.name;
+      if (grp.status !== 'ATIVO') {
+        res.status(403).json({ error: `Grupo '${grp.name}' (${grp.jid || grp.id}) está inativo na whitelist.` });
+        return;
       }
+
+      const targetGroupId = grp.jid || grp.id;
+      const targetGroupName = grp.name;
 
       const result = await agent.processIncomingAttachment({
         groupId: targetGroupId,
@@ -1308,7 +1334,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[QualiArchive POC] Server running on http://0.0.0.0:${PORT}`);
 
     // Retomada da fila de preservação no boot da aplicação (crash recovery)
@@ -1324,6 +1350,45 @@ async function startServer() {
       });
     }
   });
+
+  // Graceful Shutdown controlado (Seção 33)
+  let isShuttingDown = false;
+  const gracefulShutdown = async (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    console.log(`\n[Process] Sinal ${signal} recebido. Iniciando encerramento controlado...`);
+
+    try {
+      // 1. Fechar conexão do Baileys
+      console.log('[Shutdown] Encerrando conexão Baileys...');
+      await baileysConnector.disconnect().catch(() => {});
+
+      // 2. Fechar banco de dados SQLite
+      console.log('[Shutdown] Fechando banco SQLite...');
+      if (typeof (db as any).close === 'function') {
+        (db as any).close();
+      }
+
+      // 3. Encerrar servidor HTTP
+      console.log('[Shutdown] Encerrando servidor HTTP...');
+      server.close(() => {
+        console.log('[Shutdown] Servidor QualiArchive finalizado com sucesso.');
+        process.exit(0);
+      });
+
+      // Timeout forçado caso haja sockets travados
+      setTimeout(() => {
+        console.warn('[Shutdown] Forçando encerramento após tempo limite.');
+        process.exit(0);
+      }, 4000).unref();
+    } catch (shutdownErr) {
+      console.error('[Shutdown] Erro durante encerramento controlado:', shutdownErr);
+      process.exit(1);
+    }
+  };
+
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 }
 
 startServer().catch((err) => {

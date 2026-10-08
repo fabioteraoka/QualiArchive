@@ -31,11 +31,6 @@ import {
   FileCode,
 } from 'lucide-react';
 import { BaileysStatusInfo, DetectedGroup } from '../types';
-import {
-  isFileSystemAccessSupported,
-  promptUserForDirectory,
-  syncAllStoredFilesToDisk,
-} from '../utils/localFileSystemSync';
 
 interface BaileysLocalManagerProps {
   onGroupAuthorized?: () => void;
@@ -56,17 +51,6 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
   const [isSyncingGroups, setIsSyncingGroups] = useState<boolean>(false);
   const [autoAuthorize, setAutoAuthorize] = useState<boolean>(false);
   const [isTogglingAutoAuth, setIsTogglingAutoAuth] = useState<boolean>(false);
-
-  // Direct physical HD sync state
-  const [isSyncingToDisk, setIsSyncingToDisk] = useState<boolean>(false);
-  const [diskSyncProgress, setDiskSyncProgress] = useState<{
-    current: number;
-    total: number;
-    currentFileName: string;
-    status: 'idle' | 'running' | 'completed' | 'error';
-    errorMessage?: string;
-    folderName?: string;
-  }>({ current: 0, total: 0, currentFileName: '', status: 'idle' });
 
   // Storage path state
   const [storagePath, setStoragePath] = useState<string>('');
@@ -224,68 +208,6 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-  };
-
-  const handleStartDirectDiskSync = async () => {
-    try {
-      setIsSyncingToDisk(true);
-      let dirHandle: any = null;
-      try {
-        dirHandle = await promptUserForDirectory();
-      } catch (pickerErr: any) {
-        if (
-          pickerErr.message === 'CROSS_ORIGIN_IFRAME' ||
-          pickerErr.message === 'NOT_SUPPORTED' ||
-          String(pickerErr.message || '').toLowerCase().includes('cross origin')
-        ) {
-          triggerZipDownload();
-          setDiskSyncProgress({
-            current: storedFiles.length,
-            total: storedFiles.length,
-            currentFileName: 'Download do ZIP concluído!',
-            status: 'completed',
-            folderName: 'Pasta Downloads (ZIP)',
-          });
-          setActionMessage('📦 No modo de pré-visualização (iframe), o navegador restringe a abertura direta de pastas no Windows. Iniciamos o download do arquivo ZIP completo com todas as pastas organizadas por grupo e data!');
-          setTimeout(() => setActionMessage(null), 8000);
-          return;
-        }
-        throw pickerErr;
-      }
-
-      setDiskSyncProgress({
-        current: 0,
-        total: storedFiles.length,
-        currentFileName: 'Iniciando gravação no HD...',
-        status: 'running',
-        folderName: dirHandle.name,
-      });
-
-      const result = await syncAllStoredFilesToDisk(dirHandle, (progress) => {
-        setDiskSyncProgress((prev) => ({
-          ...prev,
-          current: progress.current,
-          total: progress.total,
-          currentFileName: progress.currentFileName,
-          status: progress.status,
-          errorMessage: progress.errorMessage,
-          folderName: dirHandle.name,
-        }));
-      });
-
-      setActionMessage(`✅ ${result.totalWritten} arquivos gravados diretamente no seu HD (pasta: ${dirHandle.name}) organizados por grupo e data!`);
-      setTimeout(() => setActionMessage(null), 6000);
-    } catch (err: any) {
-      if (err.name !== 'AbortError') {
-        setDiskSyncProgress((prev) => ({
-          ...prev,
-          status: 'error',
-          errorMessage: err.message || 'Falha ao selecionar pasta ou gravar no HD.',
-        }));
-      }
-    } finally {
-      setIsSyncingToDisk(false);
-    }
   };
 
   useEffect(() => {
@@ -1005,19 +927,6 @@ pause
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {isFileSystemAccessSupported() && (
-                <button
-                  type="button"
-                  onClick={handleStartDirectDiskSync}
-                  disabled={isSyncingToDisk || storedFiles.length === 0}
-                  title="Selecionar pasta no seu HD (ex: C:\QualiArchive\Arquivos) para gravar e baixar os arquivos diretamente no disco do seu computador"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm transition-all cursor-pointer"
-                >
-                  <HardDrive className={`w-3.5 h-3.5 ${isSyncingToDisk ? 'animate-spin' : ''}`} />
-                  <span>{isSyncingToDisk ? 'Gravando no HD...' : '💾 Gravar Direto no Meu HD (Selecionar Pasta)'}</span>
-                </button>
-              )}
-
               <a
                 href="/api/storage/download-all-zip"
                 download="QualiArchive_Arquivos_Computador.zip"
@@ -1051,56 +960,15 @@ pause
             </div>
           </div>
 
-          {/* Card de Progresso da Gravação Direta no HD */}
-          {diskSyncProgress.status !== 'idle' && (
-            <div className={`p-3.5 rounded-xl border text-xs space-y-2 transition-all ${
-              diskSyncProgress.status === 'running'
-                ? 'bg-blue-50 border-blue-200 text-blue-900'
-                : diskSyncProgress.status === 'completed'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : 'bg-rose-50 border-rose-200 text-rose-900'
-            }`}>
-              <div className="flex items-center justify-between font-bold">
-                <div className="flex items-center gap-2">
-                  <HardDrive className={`w-4 h-4 ${diskSyncProgress.status === 'running' ? 'animate-bounce text-blue-600' : 'text-emerald-600'}`} />
-                  <span>
-                    {diskSyncProgress.status === 'running' && `Gravando diretamente no seu HD (Pasta: ${diskSyncProgress.folderName || 'Selecionada'})...`}
-                    {diskSyncProgress.status === 'completed' && `✅ Concluído! ${diskSyncProgress.total} arquivo(s) salvos no seu HD com pastas criadas por grupo e data.`}
-                    {diskSyncProgress.status === 'error' && `Erro na gravação: ${diskSyncProgress.errorMessage}`}
-                  </span>
-                </div>
-                <span className="font-mono text-[11px]">
-                  {diskSyncProgress.current} / {diskSyncProgress.total} ({diskSyncProgress.total > 0 ? Math.round((diskSyncProgress.current / diskSyncProgress.total) * 100) : 0}%)
-                </span>
-              </div>
-
-              {diskSyncProgress.status === 'running' && (
-                <>
-                  <div className="w-full bg-blue-200 rounded-full h-2 overflow-hidden">
-                    <div
-                      className="bg-blue-600 h-2 transition-all duration-200"
-                      style={{
-                        width: `${diskSyncProgress.total > 0 ? Math.round((diskSyncProgress.current / diskSyncProgress.total) * 100) : 0}%`,
-                      }}
-                    />
-                  </div>
-                  <p className="text-[11px] text-blue-700 truncate font-mono">
-                    Gravando agora: {diskSyncProgress.currentFileName}
-                  </p>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* Dica amigável sobre gravação web vs local */}
+          {/* Dica amigável sobre gravação física direta no HD */}
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-[11px] text-slate-600 flex items-start gap-2">
             <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <div>
               <p className="font-semibold text-slate-800">
-                Como os arquivos são salvos no seu disco físico (HD/SSD)?
+                Armazenamento Direto no Windows (Processo Local Node.js)
               </p>
               <p className="text-slate-500 mt-0.5 leading-relaxed">
-                Clique em <strong>"💾 Gravar Direto no Meu HD"</strong> para selecionar qualquer pasta no seu computador (ex: <code>C:\QualiArchive\Arquivos</code>). O navegador cria automaticamente as subpastas por grupo e data (<code>NomeDoGrupo/YYYY/MM/DD/</code>) e vai salvando arquivo por arquivo à medida que são baixados. Você também pode clicar em <strong>"Baixar Pasta Completa (ZIP)"</strong> a qualquer momento.
+                O backend grava diretamente na pasta configurada em <code>LOCAL_ARCHIVE_PATH</code> (padrão: <code>C:\QualiArchive\arquivos\&lt;GRUPO&gt;\YYYY\MM\DD\&lt;ARQUIVO&gt;</code>) no momento da recepção de cada mídia. Não depende de APIs experimentais de navegador.
               </p>
             </div>
           </div>

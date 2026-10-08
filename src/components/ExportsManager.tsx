@@ -407,7 +407,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
               Exportações Mensais e Pacotes de Custódia
             </h2>
             <p className="text-xs text-slate-500 max-w-3xl leading-relaxed">
-              Gera pacotes mensais de preservação digital contendo a planilha analítica (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">documents.csv</code>), metadados estruturados (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">documents.json</code>), todos os arquivos brutos intactos (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">arquivos_originais/</code>), manifesto criptográfico (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">checksums.sha256</code>) e guia de auditoria (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">README.txt</code>).
+              Gera pacotes mensais de preservação digital contendo a planilha analítica (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">documents.csv</code>), metadados estruturados (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">documents.json</code>), todos os arquivos brutos intactos organizados por grupo e data (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">arquivos/&lt;grupo&gt;/YYYY/MM/DD/</code>), manifesto criptográfico (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">checksums.sha256</code>) e guia de auditoria (<code className="bg-slate-100 px-1 py-0.5 rounded text-slate-800">README.txt</code>).
             </p>
           </div>
 

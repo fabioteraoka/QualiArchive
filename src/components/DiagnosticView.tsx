@@ -175,7 +175,7 @@ export const DiagnosticView: React.FC = () => {
               Operação 100% Local-First Sem Dependência de Credenciais Externas
             </h3>
             <p className="text-xs text-emerald-300 mt-1">
-              O backend opera usando exclusivamente os diretórios locais configurados em <strong>LOCAL_ARCHIVE_PATH</strong>, <strong>SQLITE_DATABASE_PATH</strong> e <strong>BAILEYS_AUTH_PATH</strong>.
+              O backend opera usando exclusivamente os diretórios locais configurados em <strong>LOCAL_ARCHIVE_PATH</strong>, <strong>DATABASE_PATH</strong> e <strong>BAILEYS_AUTH_PATH</strong>.
             </p>
           </div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-900 border border-emerald-700 rounded-lg text-xs font-semibold text-emerald-200">

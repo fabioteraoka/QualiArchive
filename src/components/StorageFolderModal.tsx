@@ -17,12 +17,6 @@ import {
   CheckCircle2,
   Download,
 } from 'lucide-react';
-import {
-  isFileSystemAccessSupported,
-  isInIframe,
-  promptUserForDirectory,
-  syncAllStoredFilesToDisk,
-} from '../utils/localFileSystemSync';
 
 interface StorageFolderModalProps {
   isOpen: boolean;
@@ -62,8 +56,6 @@ export const StorageFolderModal: React.FC<StorageFolderModalProps> = ({ isOpen, 
   const [files, setFiles] = useState<ExploreFile[]>([]);
   const [subdirs, setSubdirs] = useState<string[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
-  const [syncingLocal, setSyncingLocal] = useState(false);
-  const [syncProgress, setSyncProgress] = useState<{ current: number; total: number } | null>(null);
   const [syncingAllGroups, setSyncingAllGroups] = useState(false);
 
   const fetchConfigAndFiles = async () => {
@@ -296,47 +288,6 @@ pause
     }
   };
 
-  const handleSyncToLocalComputer = async () => {
-    setFeedback(null);
-    setSyncingLocal(true);
-    try {
-      if (isFileSystemAccessSupported() && !isInIframe()) {
-        const dirHandle = await promptUserForDirectory();
-        setFeedback({
-          type: 'success',
-          message: `Pasta selecionada: ${dirHandle.name}. Gravando os arquivos e criando a estrutura de pastas no seu disco...`,
-        });
-
-        const result = await syncAllStoredFilesToDisk(dirHandle, (prog) => {
-          setSyncProgress({ current: prog.current, total: prog.total });
-        });
-
-        setFeedback({
-          type: 'success',
-          message: `✅ Sucesso! ${result.totalWritten} arquivos gravados diretamente no seu HD (pasta: ${dirHandle.name}) com pastas organizadas por grupo e data.`,
-        });
-        await fetchConfigAndFiles();
-      } else {
-        triggerZipDownload();
-        setFeedback({
-          type: 'success',
-          message: 'Download do pacote ZIP iniciado com sucesso! No modo de visualização integrada (iframe), o download direto do ZIP fornece todas as pastas organizadas por grupo e data para você extrair no seu computador.',
-        });
-      }
-    } catch (err: any) {
-      if (err.name !== 'AbortError') {
-        triggerZipDownload();
-        setFeedback({
-          type: 'success',
-          message: 'Download do pacote ZIP iniciado! Extraia o conteúdo na sua pasta desejada (ex: C:\\QualiArchive\\Arquivos).',
-        });
-      }
-    } finally {
-      setSyncingLocal(false);
-      setSyncProgress(null);
-    }
-  };
-
   const formatBytes = (bytes: number): string => {
     if (bytes === 0) return '0 B';
     const k = 1024;
@@ -482,66 +433,33 @@ pause
               </div>
             </div>
 
-            {/* Progresso de Sincronização Local */}
-            {syncProgress && (
-              <div className="bg-purple-950/60 border border-purple-500/40 p-3 rounded-lg text-xs space-y-1.5 animate-in fade-in">
-                <div className="flex items-center justify-between text-purple-200 font-semibold">
-                  <span>Gravando arquivos na pasta selecionada do seu computador...</span>
-                  <span className="font-mono">{syncProgress.current} / {syncProgress.total}</span>
-                </div>
-                <div className="w-full bg-purple-900/80 rounded-full h-2 overflow-hidden">
-                  <div
-                    className="bg-purple-400 h-2 transition-all duration-150"
-                    style={{ width: `${Math.round((syncProgress.current / syncProgress.total) * 100)}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
             {/* Explicação clara e detalhada para o usuário */}
             <div className="text-[11px] text-slate-200 bg-slate-800/90 p-4 rounded-xl border border-slate-700 space-y-2.5">
               <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-                <span>Os arquivos estão sendo gravados e preservados com sucesso!</span>
+                <span>Os arquivos são gravados diretamente no disco pelo processo local Node.js!</span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                O QualiArchive já recebeu e salvou <strong>{config?.totalFiles || 0} documento(s) e foto(s) ({formatBytes(config?.totalSizeBytes || 0)})</strong> com hash SHA-256 intacto e pastas organizadas automaticamente por grupo (ex: <em>Aviation - CNF - PCP</em>, <em>CMA MCC _ VCP IMPACTO</em>).
+                O QualiArchive salva os arquivos diretamente no diretório físico configurado (padrão Windows: <code>C:\QualiArchive\arquivos\&lt;NOME_DO_GRUPO&gt;\YYYY\MM\DD\&lt;arquivo&gt;</code>) com integridade SHA-256 e sem necessidade de sincronização pelo navegador.
               </p>
 
-              <div className="bg-amber-950/40 p-3.5 rounded-lg border border-amber-500/30 text-amber-200 space-y-2">
-                <div className="flex items-center gap-1.5 font-bold text-amber-300">
-                  <Info className="w-4 h-4 shrink-0 text-amber-400" />
-                  <span>Por que a pasta não abriu automaticamente no Windows Explorer?</span>
+              <div className="bg-slate-900/60 p-3.5 rounded-lg border border-slate-700/60 text-slate-200 space-y-2">
+                <div className="flex items-center gap-1.5 font-bold text-emerald-400">
+                  <HardDrive className="w-4 h-4 shrink-0 text-emerald-400" />
+                  <span>Armazenamento Físico Direto</span>
                 </div>
                 <p className="text-slate-300 leading-relaxed text-[11px]">
-                  Como este sistema é executado em <strong>ambiente Web na Nuvem</strong>, as políticas de segurança de todos os navegadores (Chrome, Edge) impedem que um site abra janelas do Windows Explorer ou crie pastas no disco rígido <code>C:\</code> sem sua autorização.
+                  Total preservado: <strong>{config?.totalFiles || 0} arquivo(s) ({formatBytes(config?.totalSizeBytes || 0)})</strong>. O backend grava os bytes recebidos pelo WhatsApp diretamente no HD físico via <code>fs.writeFileSync</code>.
                 </p>
-                <div className="pt-2 border-t border-amber-500/20 space-y-2">
-                  <span className="text-emerald-300 font-semibold block">
-                    👉 Escolha como deseja ter os arquivos no seu computador agora:
-                  </span>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <button
-                      type="button"
-                      onClick={handleSyncToLocalComputer}
-                      disabled={syncingLocal}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 rounded-md transition-colors"
-                    >
-                      <Folder className="w-3.5 h-3.5" />
-                      <span>1. Gravar Direto no Meu Computador (C:)</span>
-                    </button>
-                    <a
-                      href="/api/storage/download-all-zip"
-                      download="QualiArchive_Arquivos_Computador.zip"
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-md transition-colors"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>2. Baixar Todos ({config?.totalFiles || 0} Arquivos em ZIP)</span>
-                    </a>
-                  </div>
-                  <p className="text-slate-400 text-[10px]">
-                    Ao clicar em "Gravar Direto no Meu Computador", selecione a pasta <code>C:\QualiArchive\Arquivos</code> e o navegador gravará todos os arquivos lá instantaneamente.
-                  </p>
+                <div className="pt-2 border-t border-slate-700/60 flex items-center gap-2">
+                  <a
+                    href="/api/storage/download-all-zip"
+                    download="QualiArchive_Arquivos_Computador.zip"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-md transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Baixar Todos ({config?.totalFiles || 0} Arquivos em ZIP)</span>
+                  </a>
                 </div>
               </div>
             </div>

@@ -345,16 +345,22 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
     return this.data.groups.find((g) => g.id.toLowerCase() === cleanId);
   }
 
+  public getGroupByJidOrId(jidOrId: string): WhitelistGroup | undefined {
+    if (!jidOrId) return undefined;
+    const clean = jidOrId.trim();
+    return this.getGroupByJid(clean) || this.getGroupById(clean);
+  }
+
   public getGroupByIdOrName(idOrName: string): WhitelistGroup | undefined {
     // REGRA DEFINITIVA: O JID é a única identidade do grupo.
     // O nome do grupo NUNCA pode ser usado para identificar ou transferir autorização.
-    return this.getGroupByJid(idOrName) || this.getGroupById(idOrName);
+    return this.getGroupByJidOrId(idOrName);
   }
 
   public isGroupAuthorized(groupIdOrJid: string): { authorized: boolean; group?: WhitelistGroup; reason?: string } {
     const trimmed = (groupIdOrJid || '').trim();
     // Busca estritamente por JID ou ID interno (nunca por nome)
-    const group = this.getGroupByJid(trimmed) || this.getGroupById(trimmed);
+    const group = this.getGroupByJidOrId(trimmed);
 
     if (!group) {
       return { authorized: false, reason: 'GRUPO_NAO_AUTORIZADO' };
@@ -368,10 +374,14 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
   }
 
   public async addGroup(name: string, description?: string, jid?: string): Promise<WhitelistGroup> {
+    const cleanJid = (jid || '').trim();
+    if (!cleanJid || (!cleanJid.endsWith('@g.us') && !cleanJid.includes('@'))) {
+      throw new Error('JID real do WhatsApp é obrigatório para cadastrar grupo (ex: 120363001@g.us).');
+    }
     const id = `grp_${String(this.data.groups.length + 1).padStart(2, '0')}`;
     const newGroup: WhitelistGroup = {
       id,
-      jid: jid || `${Date.now()}@g.us`,
+      jid: cleanJid,
       name: name.trim(),
       status: 'ATIVO',
       description: description || 'Adicionado via Painel de Configuração',

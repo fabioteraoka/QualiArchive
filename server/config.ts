@@ -24,85 +24,88 @@ import { resolveConfigPath } from './pathUtils';
  * └── exports\             <- Pacotes ZIP gerados
  */
 
-// Padrão determinístico no Windows conforme especificação (PARTE 2)
+// Padrões determinísticos no Windows conforme especificação oficial
 export const DEFAULT_WINDOWS_ARCHIVE_PATH = 'C:\\QualiArchive\\arquivos';
+export const DEFAULT_WINDOWS_DATABASE_PATH = 'C:\\QualiArchive\\data\\qualiarchive.db';
+export const DEFAULT_WINDOWS_BAILEYS_AUTH_PATH = 'C:\\QualiArchive\\data\\baileys_auth';
+export const DEFAULT_WINDOWS_EXPORTS_PATH = 'C:\\QualiArchive\\exports';
 
 export const CONFIG = {
+  // Modo de armazenamento (oficial: local)
+  get storageMode(): string {
+    return (process.env.STORAGE_MODE || 'local').trim().toLowerCase();
+  },
+
   // Caminho configurado da raiz dos arquivos preservados (LOCAL_ARCHIVE_PATH)
   configuredArchiveRoot: process.env.LOCAL_ARCHIVE_PATH || DEFAULT_WINDOWS_ARCHIVE_PATH,
 
-  // Caminho físico resolvido no sistema operacional atual
-  get resolvedArchiveRoot(): string {
-    const raw = process.env.LOCAL_ARCHIVE_PATH || DEFAULT_WINDOWS_ARCHIVE_PATH;
+  // 1. Caminho físico dos arquivos preservados
+  get resolvedArchivePath(): string {
+    const raw = process.env.LOCAL_ARCHIVE_PATH || (process.platform === 'win32' ? DEFAULT_WINDOWS_ARCHIVE_PATH : undefined);
     return resolveConfigPath(raw, 'data/arquivos');
   },
+  get resolvedArchiveRoot(): string {
+    return this.resolvedArchivePath;
+  },
 
-  // Caminho do Banco SQLite
+  // 2. Caminho físico do Banco de Dados SQLite (Fonte ÚNICA: DATABASE_PATH)
+  get resolvedDatabasePath(): string {
+    let raw = process.env.DATABASE_PATH || (process.platform === 'win32' ? DEFAULT_WINDOWS_DATABASE_PATH : undefined);
+    if (raw && (raw.endsWith('.json') || raw.includes('qualiarchive_db.json'))) {
+      raw = raw.replace(/qualiarchive_db\.json$/i, 'qualiarchive.db').replace(/\.json$/i, '.db');
+    }
+    return resolveConfigPath(raw, 'data/qualiarchive.db');
+  },
   get resolvedSqliteDbPath(): string {
-    const raw = process.env.SQLITE_DATABASE_PATH || process.env.DATABASE_PATH;
-    if (raw && !raw.endsWith('.json')) {
-      return resolveConfigPath(raw, 'data/qualiarchive.db');
-    }
-    if (process.platform === 'win32') {
-      return 'C:\\QualiArchive\\data\\qualiarchive.db';
-    }
-    return resolveConfigPath(undefined, 'data/qualiarchive.db');
+    return this.resolvedDatabasePath;
   },
 
-  // Caminho da Autenticação Baileys
+  // 3. Caminho da Autenticação Baileys (Fonte ÚNICA: BAILEYS_AUTH_PATH)
   get resolvedBaileysAuthPath(): string {
-    const raw = process.env.BAILEYS_AUTH_PATH;
-    if (raw) {
-      return resolveConfigPath(raw, 'data/baileys_auth');
-    }
-    if (process.platform === 'win32') {
-      return 'C:\\QualiArchive\\data\\baileys_auth';
-    }
-    return resolveConfigPath(undefined, 'data/baileys_auth');
+    const raw = process.env.BAILEYS_AUTH_PATH || (process.platform === 'win32' ? DEFAULT_WINDOWS_BAILEYS_AUTH_PATH : undefined);
+    return resolveConfigPath(raw, 'data/baileys_auth');
   },
 
-  // Caminho de Exportações ZIP
+  // 4. Caminho de Exportações ZIP (Fonte ÚNICA: EXPORTS_PATH)
   get resolvedExportsPath(): string {
-    const raw = process.env.EXPORTS_PATH;
-    if (raw) {
-      return resolveConfigPath(raw, 'exports');
-    }
-    if (process.platform === 'win32') {
-      return 'C:\\QualiArchive\\exports';
-    }
-    return resolveConfigPath(undefined, 'exports');
+    const raw = process.env.EXPORTS_PATH || (process.platform === 'win32' ? DEFAULT_WINDOWS_EXPORTS_PATH : undefined);
+    return resolveConfigPath(raw, 'exports');
   },
 
-  // Representações para log limpo de inicialização (PARTE 6)
+  // Representações para log limpo de inicialização
   get displayStoragePath(): string {
-    return process.env.LOCAL_ARCHIVE_PATH || DEFAULT_WINDOWS_ARCHIVE_PATH;
+    if (process.platform === 'win32') return process.env.LOCAL_ARCHIVE_PATH || DEFAULT_WINDOWS_ARCHIVE_PATH;
+    return this.resolvedArchivePath;
   },
 
   get displayDatabasePath(): string {
-    if (process.env.SQLITE_DATABASE_PATH) return process.env.SQLITE_DATABASE_PATH;
-    if (process.platform === 'win32') return 'C:\\QualiArchive\\data\\qualiarchive.db';
-    return this.resolvedSqliteDbPath;
+    if (process.platform === 'win32') return process.env.DATABASE_PATH || DEFAULT_WINDOWS_DATABASE_PATH;
+    return this.resolvedDatabasePath;
   },
 
   get displayBaileysAuthPath(): string {
-    if (process.env.BAILEYS_AUTH_PATH) return process.env.BAILEYS_AUTH_PATH;
-    if (process.platform === 'win32') return 'C:\\QualiArchive\\data\\baileys_auth';
+    if (process.platform === 'win32') return process.env.BAILEYS_AUTH_PATH || DEFAULT_WINDOWS_BAILEYS_AUTH_PATH;
     return this.resolvedBaileysAuthPath;
   },
 
   get displayExportsPath(): string {
-    if (process.env.EXPORTS_PATH) return process.env.EXPORTS_PATH;
-    if (process.platform === 'win32') return 'C:\\QualiArchive\\exports';
+    if (process.platform === 'win32') return process.env.EXPORTS_PATH || DEFAULT_WINDOWS_EXPORTS_PATH;
     return this.resolvedExportsPath;
   },
 };
 
 /**
- * Log claro e padronizado na inicialização (PARTE 6)
+ * Log claro e padronizado na inicialização (Seção 34)
  */
 export function printStartupPaths(): void {
-  console.log(`[STORAGE] Arquivos físicos: ${CONFIG.displayStoragePath}`);
-  console.log(`[DATABASE] SQLite: ${CONFIG.displayDatabasePath}`);
-  console.log(`[BAILEYS] Auth: ${CONFIG.displayBaileysAuthPath}`);
-  console.log(`[EXPORT] Exports: ${CONFIG.displayExportsPath}`);
+  console.log('------------------------------------------------------------');
+  console.log('QualiArchive iniciado');
+  console.log(`Platform: ${process.platform}`);
+  console.log(`Node: ${process.version}`);
+  console.log(`Archive: ${CONFIG.displayStoragePath}`);
+  console.log(`Database: ${CONFIG.displayDatabasePath}`);
+  console.log(`Baileys Auth: ${CONFIG.displayBaileysAuthPath}`);
+  console.log(`Exports: ${CONFIG.displayExportsPath}`);
+  console.log(`Storage Mode: ${CONFIG.storageMode}`);
+  console.log('------------------------------------------------------------');
 }

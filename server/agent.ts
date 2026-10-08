@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { db } from './db';
 import { storage } from './storage';
 import { DocumentRecord, DocumentStatus, IdentificationStatus, IdentificationMethod } from '../src/types';
@@ -19,7 +20,7 @@ export interface CaptureResult {
   success: boolean;
   document?: DocumentRecord;
   error?: string;
-  reason?: 'GRUPO_NAO_AUTORIZADO' | 'ANEXO_INVALIDO' | 'FALHA_PROCESSAMENTO';
+  reason?: 'GRUPO_NAO_AUTORIZADO' | 'ANEXO_INVALIDO' | 'FALHA_PROCESSAMENTO' | 'FALHA_INTEGRIDADE';
 }
 
 export class WhatsAppCaptureAgent {
@@ -115,32 +116,46 @@ export class WhatsAppCaptureAgent {
    */
   public async processIncomingAttachment(payload: IncomingWhatsAppPayload): Promise<CaptureResult> {
     const receivedTime = payload.receivedAt || new Date().toISOString();
-    const groupIdentifier = payload.groupId || payload.groupName || 'DESCONHECIDO';
+    const cleanGroupId = (payload.groupId || '').trim();
+
+    // Seção 9: groupId (JID) é obrigatório. Sem fallback para groupName ou DESCONHECIDO
+    if (!cleanGroupId) {
+      db.addLog({
+        step: 'GRUPO_REJEITADO',
+        message: 'Captura rejeitada: Identificador do grupo (JID) é obrigatório. O arquivo nunca deve entrar na custódia.',
+        level: 'WARN',
+      });
+      return {
+        success: false,
+        reason: 'GRUPO_NAO_AUTORIZADO',
+        error: 'Identificador do grupo (JID) não fornecido.',
+      };
+    }
 
     // 1. Log: Anexo identificado
     db.addLog({
       step: 'ANEXO_IDENTIFICADO',
       message: `Anexo identificado: ${payload.fileName} (${payload.mimeType || 'application/octet-stream'}) de ${payload.senderName || payload.senderId}`,
       level: 'INFO',
-      groupId: payload.groupId,
+      groupId: cleanGroupId,
       groupName: payload.groupName,
     });
 
-    // 2. Validate Whitelist strictly before proceeding with download/saving
-    const authCheck = db.isGroupAuthorized(groupIdentifier);
+    // 2. Validate Whitelist strictly by JID before proceeding with download/saving (Seção 8, 9, 32)
+    const authCheck = db.isGroupAuthorized(cleanGroupId);
     if (!authCheck.authorized) {
       db.addLog({
         step: 'GRUPO_REJEITADO',
-        message: `Grupo '${payload.groupName || payload.groupId}' REJEITADO: Não consta na lista branca autorizada ou está inativo. Download cancelado e anexo descartado.`,
+        message: `Grupo '${cleanGroupId}' REJEITADO: Não consta na lista branca autorizada ou está inativo. Download cancelado e anexo não custodiado. O arquivo nunca deve entrar na custódia.`,
         level: 'WARN',
-        groupId: payload.groupId,
+        groupId: cleanGroupId,
         groupName: payload.groupName,
       });
 
       return {
         success: false,
         reason: 'GRUPO_NAO_AUTORIZADO',
-        error: `Grupo '${payload.groupName || payload.groupId}' não autorizado para captura.`,
+        error: `Grupo '${cleanGroupId}' não autorizado para captura.`,
       };
     }
 
@@ -214,12 +229,13 @@ export class WhatsAppCaptureAgent {
       // 8. Initial Classification (strictly metadata/filename based, NO OCR, NO AI)
       const classification = this.classifyInitialMetadata(payload.fileName);
 
-      // 9. Store file strictly preserving original bytes in Cloud Storage for Firebase and local mirror
+      // 9. Store file strictly preserving original bytes
+      const effectiveGroupJid = authorizedGroup.jid || authorizedGroup.id;
       const storageResult = await storage.saveOriginalFile(docId, payload.fileName, buffer, {
         source: 'WHATSAPP',
         whatsappMessageId: payload.whatsappMessageId || null,
         whatsappMediaId: payload.mediaId || null,
-        groupId: authorizedGroup.id,
+        groupId: effectiveGroupJid,
         groupName: authorizedGroup.name,
         senderId: payload.senderId,
         senderName: payload.senderName,
@@ -233,6 +249,37 @@ export class WhatsAppCaptureAgent {
         documentType: classification.documentType,
         documentNumber: classification.documentNumber,
         identificationStatus: classification.identificationStatus,
+      });
+
+      // 9.1 Validação de Integridade pós-gravação física (Seção 19)
+      const physicalFilePath = storageResult.absoluteFilePath;
+      if (!fs.existsSync(physicalFilePath)) {
+        throw new Error(`Arquivo físico não encontrado no caminho gravado: ${physicalFilePath}`);
+      }
+      const physicalBuffer = fs.readFileSync(physicalFilePath);
+      const physicalSha256 = storage.computeSha256(physicalBuffer);
+      if (physicalSha256.toLowerCase() !== sha256.toLowerCase()) {
+        try { fs.unlinkSync(physicalFilePath); } catch (_) {}
+        db.addLog({
+          step: 'FALHA_INTEGRIDADE',
+          message: `FALHA DE INTEGRIDADE: SHA-256 do arquivo gravado (${physicalSha256}) difere do buffer recebido (${sha256}). Documento não preservado.`,
+          level: 'ERROR',
+          documentId: docId,
+          groupId: authorizedGroup.id,
+        });
+        return {
+          success: false,
+          reason: 'FALHA_INTEGRIDADE',
+          error: 'Falha de integridade: SHA-256 do arquivo gravado diverge do buffer recebido.',
+        };
+      }
+
+      db.addLog({
+        step: 'INTEGRIDADE_CONFIRMADA',
+        message: `Integridade física confirmada: SHA-256 do arquivo em disco idêntico ao buffer recebido (${sha256}).`,
+        level: 'INFO',
+        documentId: docId,
+        groupId: authorizedGroup.id,
       });
 
       db.addLog({
@@ -250,7 +297,7 @@ export class WhatsAppCaptureAgent {
         source: 'WHATSAPP',
         whatsappMessageId: payload.whatsappMessageId || null,
         whatsappMediaId: payload.mediaId || null,
-        groupId: authorizedGroup.id,
+        groupId: effectiveGroupJid,
         groupName: authorizedGroup.name,
         senderId: payload.senderId,
         senderName: payload.senderName,

@@ -8,8 +8,9 @@ import { db } from './db';
 import { storage } from './storage';
 import { DocumentRecord, ExportPackageRecord } from '../src/types';
 import { resolveConfigPath, sanitizeFolderName } from './pathUtils';
+import { CONFIG } from './config';
 
-const DEFAULT_EXPORTS_DIR = resolveConfigPath(process.env.EXPORTS_PATH, 'data/exports');
+const DEFAULT_EXPORTS_DIR = CONFIG.resolvedExportsPath;
 
 function createZipArchive(options?: any) {
   if (typeof ZipArchive === 'function') {
@@ -155,130 +156,60 @@ export class ExportService {
       }
     };
 
-    // Explicit directory entries for Windows File Explorer compatibility
-    safeAppend(Buffer.alloc(0), '01_Documentos_por_Obra_e_Grupo/');
-    safeAppend(Buffer.alloc(0), '01_Documentos_por_Grupo/');
-    safeAppend(Buffer.alloc(0), '02_Documentos_por_Categoria/');
-    safeAppend(Buffer.alloc(0), 'arquivos_originais/');
-
-    // 2. Add original files and calculate checksums
+    // 2. Add original files via streaming - 1 Documento = 1 Entrada Física no ZIP (Seção 22, 23, 24 e 25)
     for (const doc of documents) {
       totalSizeBytes += doc.sizeBytes || 0;
       typesCount[doc.documentType] = (typesCount[doc.documentType] || 0) + 1;
       groupsCount[doc.groupName] = (groupsCount[doc.groupName] || 0) + 1;
 
-      // Add subdirectory entry for this document (compatibilidade técnica forense)
-      safeAppend(Buffer.alloc(0), `arquivos_originais/${doc.id}/`);
+      // Resolver data e caminho determinístico do documento
+      const groupFolder = sanitizeFolderName(doc.groupName || doc.groupId, 'GERAL');
+      const validDate = doc.receivedAt ? new Date(doc.receivedAt) : (doc.createdAt ? new Date(doc.createdAt) : new Date());
+      const dateObj = isNaN(validDate.getTime()) ? new Date() : validDate;
+      const yearStr = String(dateObj.getFullYear());
+      const monthStr = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const dayStr = String(dateObj.getDate()).padStart(2, '0');
+      const fileName = doc.storedFileName || doc.originalFileName || `doc_${doc.id}.bin`;
 
-      // Retrieve original file buffer
-      const fileData = await storage.getStoredFile(doc.storagePath, doc.storedFileName, doc.id, doc.physicalPath);
-      if (fileData?.buffer) {
-        const calculatedSha = storage.computeSha256(fileData.buffer);
+      // Estrutura física oficial no ZIP: arquivos/<NOME_DO_GRUPO>/YYYY/MM/DD/<arquivo.ext>
+      const relativeZipPath = `arquivos/${groupFolder}/${yearStr}/${monthStr}/${dayStr}/${fileName}`.replace(/\\/g, '/');
+
+      // Localizar o arquivo físico real no disco
+      let physicalPath: string | null = doc.physicalPath || null;
+      if (!physicalPath || !fs.existsSync(physicalPath)) {
+        const candidate1 = path.join(CONFIG.resolvedArchivePath, doc.storagePath || '');
+        if (fs.existsSync(candidate1) && fs.statSync(candidate1).isFile()) {
+          physicalPath = candidate1;
+        } else {
+          const candidate2 = path.join(CONFIG.resolvedArchivePath, groupFolder, yearStr, monthStr, dayStr, fileName);
+          if (fs.existsSync(candidate2) && fs.statSync(candidate2).isFile()) {
+            physicalPath = candidate2;
+          }
+        }
+      }
+
+      if (physicalPath && fs.existsSync(physicalPath)) {
+        // Calcular SHA-256 via stream sem carregar todo o arquivo na RAM (Seção 24 e 25)
+        const calculatedSha = await computeFileSha256(physicalPath);
         if (calculatedSha.toLowerCase() === doc.sha256.toLowerCase()) {
           hashesMatched += 1;
+        } else {
+          console.warn(`[Export] Divergência de hash SHA-256 no documento ${doc.id}: registrado=${doc.sha256}, arquivo=${calculatedSha}`);
         }
 
-        // 1. Caminho forense para compatibilidade com testes e auditoria técnica
-        const relativeZipPath = `arquivos_originais/${doc.id}/${doc.originalFileName}`;
-        safeAppend(fileData.buffer, relativeZipPath);
+        // Adicionar ao ZIP via STREAM (Seção 24)
+        if (!addedEntries.has(relativeZipPath)) {
+          addedEntries.add(relativeZipPath);
+          archive.append(fs.createReadStream(physicalPath), { name: relativeZipPath });
+        }
+
+        // Formato oficial do checksum: <sha256>  arquivos/<grupo>/YYYY/MM/DD/arquivo.ext (Seção 25)
         checksumLines.push(`${calculatedSha}  ${relativeZipPath}`);
-
-        // Include individual metadata.json alongside original file in export
-        const docMetadataJson = JSON.stringify(doc, null, 2);
-        safeAppend(docMetadataJson, `arquivos_originais/${doc.id}/metadata.json`);
-
-        // 2. Estrutura Amigável Identificada por Obra/Grupo (Solicitada pelo usuário para fácil localização)
-        const groupFolder = sanitizeFolderName(doc.groupName || doc.groupId, 'GERAL');
-        const docDate = (doc.receivedAt || doc.createdAt || '').slice(0, 10).replace(/[^0-9-]/g, '') || 'sem_data';
-        const docYearMonth = docDate.slice(0, 7) || 'geral';
-        const docType = sanitizeFolderName(doc.documentType || 'DOCUMENTO_GERAL');
-
-        // Pasta organizada por Obra e Ano/Mês
-        const obraZipPath = `01_Documentos_por_Obra_e_Grupo/${groupFolder}/${docYearMonth}/${docDate}_${doc.id}_${doc.originalFileName}`;
-        safeAppend(fileData.buffer, obraZipPath);
-        safeAppend(docMetadataJson, `01_Documentos_por_Obra_e_Grupo/${groupFolder}/${docYearMonth}/${docDate}_${doc.id}_${doc.originalFileName}.metadados.json`);
-
-        // Compatibilidade de caminho amigável
-        const friendlyZipPath = `01_Documentos_por_Grupo/${groupFolder}/${docType}/${docDate}_${doc.id}_${doc.originalFileName}`;
-        safeAppend(fileData.buffer, friendlyZipPath);
-
-        // Pasta organizada por Categoria / Tipo de Documento
-        const categoryZipPath = `02_Documentos_por_Categoria/${docType}/${groupFolder}_${docDate}_${doc.id}_${doc.originalFileName}`;
-        safeAppend(fileData.buffer, categoryZipPath);
       } else {
-        checksumLines.push(`${doc.sha256}  arquivos_originais/${doc.id}/${doc.originalFileName} (ARQUIVO_FISICO_NAO_ENCONTRADO)`);
+        console.error(`[Export] Arquivo físico não encontrado para documento ${doc.id} (caminho: ${physicalPath || doc.storagePath})`);
+        checksumLines.push(`${doc.sha256}  ${relativeZipPath} (ARQUIVO_FISICO_NAO_ENCONTRADO)`);
       }
     }
-
-    // Gerar Catálogo Visual e Interativo em HTML na raiz do pacote ZIP
-    const htmlRows = documents.map((d: DocumentRecord) => {
-      const gFolder = sanitizeFolderName(d.groupName || d.groupId, 'GERAL');
-      const dDate = (d.receivedAt || d.createdAt || '').slice(0, 10) || '-';
-      const dYearMonth = dDate.slice(0, 7) || 'geral';
-      const relLink = `01_Documentos_por_Obra_e_Grupo/${gFolder}/${dYearMonth}/${dDate}_${d.id}_${d.originalFileName}`;
-      const sizeFormatted = (d.sizeBytes / 1024).toFixed(1) + ' KB';
-      return `<tr>
-        <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-weight:bold; color:#0f172a;">${gFolder}</td>
-        <td style="padding:10px; border-bottom:1px solid #e2e8f0;">
-          <a href="${relLink}" style="color:#059669; font-weight:bold; text-decoration:none;" target="_blank">📄 ${d.originalFileName}</a>
-        </td>
-        <td style="padding:10px; border-bottom:1px solid #e2e8f0; color:#475569;">${d.documentType || 'Geral'}</td>
-        <td style="padding:10px; border-bottom:1px solid #e2e8f0; color:#64748b; font-family:monospace;">${dDate}</td>
-        <td style="padding:10px; border-bottom:1px solid #e2e8f0; color:#64748b;">${sizeFormatted}</td>
-        <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-family:monospace; font-size:11px; color:#64748b;" title="${d.sha256}">${d.sha256.substring(0, 16)}...</td>
-      </tr>`;
-    }).join('\n');
-
-    const htmlCatalog = `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <title>Catálogo de Documentos - QualiArchive (${exportId})</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:#f8fafc; color:#1e293b; margin:0; padding:30px; }
-    .card { max-width:1100px; margin:0 auto; background:#ffffff; border-radius:12px; box-shadow:0 4px 6px -1px rgba(0,0,0,0.1); overflow:hidden; border:1px solid #e2e8f0; }
-    .header { background:#0f172a; color:#ffffff; padding:24px; }
-    .header h1 { margin:0 0 6px 0; font-size:20px; }
-    .header p { margin:0; font-size:13px; color:#94a3b8; }
-    .stats { display:flex; gap:20px; padding:16px 24px; background:#f1f5f9; border-bottom:1px solid #e2e8f0; font-size:13px; font-weight:600; }
-    .table-container { padding:24px; overflow-x:auto; }
-    table { width:100%; border-collapse:collapse; font-size:13px; text-align:left; }
-    th { padding:10px; background:#f8fafc; color:#475569; font-size:11px; text-transform:uppercase; border-bottom:2px solid #cbd5e1; }
-    .badge { display:inline-block; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:bold; background:#dcfce7; color:#166534; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="header">
-      <h1>QualiArchive — Catálogo Geral de Documentos Custodiados</h1>
-      <p>Pacote de Preservação Digital: <strong>${exportId}</strong> | Competência: <strong>${periodFormatted}</strong> | Gerado em: ${new Date().toLocaleString('pt-BR')}</p>
-    </div>
-    <div class="stats">
-      <span>Total de Documentos: <span class="badge">${documents.length}</span></span>
-      <span>Integridade SHA-256: <span class="badge">${hashesMatched} / ${documents.length}</span></span>
-      <span>Volume Total: <strong>${(totalSizeBytes / 1024 / 1024).toFixed(2)} MB</strong></span>
-    </div>
-    <div class="table-container">
-      <table>
-        <thead>
-          <tr>
-            <th>Obra / Grupo</th>
-            <th>Nome do Arquivo (Clique para Abrir)</th>
-            <th>Categoria / Tipo</th>
-            <th>Data de Captura</th>
-            <th>Tamanho</th>
-            <th>Hash SHA-256</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${htmlRows || '<tr><td colspan="6" style="padding:20px; text-align:center; color:#94a3b8;">Nenhum documento registrado neste período.</td></tr>'}
-        </tbody>
-      </table>
-    </div>
-  </div>
-</body>
-</html>`;
-    safeAppend(htmlCatalog, '00_CATALOGO_VISUAL_DO_PACOTE.html');
 
     // 3. documents.json
     const documentsJsonStr = JSON.stringify(
@@ -366,12 +297,12 @@ export class ExportService {
     }
     safeAppend(csvRows.join('\n'), 'documents.csv');
 
-    // 5. checksums.sha256
+    // 5. checksums.sha256 (Seção 25)
     safeAppend(checksumLines.join('\n') + '\n', 'checksums.sha256');
 
-    // 6. README.txt
+    // 6. README.txt (Seção 22)
     const readmeContent = `================================================================================
-QUALIARCHIVE — PACOTE DE EXPORTAÇÃO MENSAL E PRESERVAÇÃO DIGITAL
+QUALIARCHIVE — PACOTE DE EXPORTAÇÃO E PRESERVAÇÃO DIGITAL
 ================================================================================
 Identificador do Pacote: ${exportId}
 Competência / Período:    ${periodFormatted}
@@ -380,35 +311,23 @@ Total de Documentos:     ${documents.length}
 Volume Total (Bytes):    ${totalSizeBytes} (${(totalSizeBytes / 1024 / 1024).toFixed(2)} MB)
 Integridade SHA-256:     ${hashesMatched} de ${documents.length} conferidos com exatidão
 
-CONTEÚDO DO PACOTE:
+ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
 --------------------------------------------------------------------------------
-1. documents.csv
-   Planilha analítica completa com todos os metadados arquivísticos dos documentos
-   recebidos dos grupos autorizados no WhatsApp.
+1. README.txt
+   Informações arquivísticas e instruções do pacote.
 
-2. documents.json
-   Arquivo de metadados em formato JSON estruturado para importação automatizada
-   em sistemas legados de GED, auditoria ou banco de dados.
+2. documents.csv
+   Planilha analítica com metadados de todos os documentos preservados.
 
-3. checksums.sha256
-   Lista de hashes criptográficos SHA-256 de cada arquivo original para conferência
-   forense e verificação de não-repúdio (utilize: sha256sum -c checksums.sha256).
+3. documents.json
+   Metadados arquivísticos em formato JSON estruturado.
 
-4. 01_Documentos_por_Grupo/
-   PASTAS ORGANIZADAS E IDENTIFICADAS POR NOME DO GRUPO (ex: IMPACTO - QUALIDADE)
-   e TIPO DE DOCUMENTO (ex: NOTA_FISCAL, RELATORIO_CAMPO), contendo a data e
-   o nome amigável do arquivo para localização rápida e intuitiva no computador.
+4. checksums.sha256
+   Lista de hashes criptográficos SHA-256 de cada arquivo físico.
+   Para validar integridade: sha256sum -c checksums.sha256
 
-5. arquivos_originais/
-   Pasta técnica de custódia forense contendo os arquivos brutos recebidos via WhatsApp,
-   indexados por ID interno (DOC-XXXX) e metadados JSON individuais.
-
-REGRAS DE CONFORMIDADE E EXCLUSÃO:
---------------------------------------------------------------------------------
-Antes de qualquer exclusão de documento da base operacional, este pacote deve ser
-validado integralmente, conferindo quantidade de registros e hashes criptográficos.
-As operações de exclusão de metadados (Firestore) e exclusão física (Storage) são
-estritamente independentes.
+5. arquivos/<NOME_DO_GRUPO>/YYYY/MM/DD/<arquivo.ext>
+   Estrutura física única dos arquivos preservados na íntegra, sem duplicações.
 ================================================================================
 `;
     safeAppend(readmeContent, 'README.txt');
@@ -625,8 +544,15 @@ estritamente independentes.
 
     // Validar checksums.sha256
     const checksumsText = zip.readAsText('checksums.sha256');
-    if (checksumsText === null || checksumsText === undefined) {
-      missingEntries.push('checksums.sha256 (não legível)');
+    if (!checksumsText || !checksumsText.trim()) {
+      return {
+        valid: false,
+        entriesCount: entries.length,
+        entries: Array.from(entryNames),
+        missingEntries: ['checksums.sha256 (vazio ou ilegível)'],
+        hashesMatched: 0,
+        error: 'checksums.sha256 ausente ou ilegível no pacote ZIP',
+      };
     }
 
     // Validar README.txt
@@ -635,36 +561,88 @@ estritamente independentes.
       missingEntries.push('README.txt (vazio)');
     }
 
-    // Validar cada documento esperado
+    // Seção 26: Ler todas as linhas de checksums.sha256, interpretar hash + caminho e validar
+    const checksumLines = checksumsText.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+    if (expectedDocuments.length > 0 && checksumLines.length === 0) {
+      return {
+        valid: false,
+        entriesCount: entries.length,
+        entries: Array.from(entryNames),
+        missingEntries: ['checksums.sha256 sem entradas de documentos'],
+        hashesMatched: 0,
+        error: 'checksums.sha256 não possui entradas para os documentos esperados.',
+      };
+    }
+
     let hashesMatched = 0;
-    for (const doc of expectedDocuments) {
-      const originalPath = `arquivos_originais/${doc.id}/${doc.originalFileName}`;
-      const metaPath = `arquivos_originais/${doc.id}/metadata.json`;
+    const manifestPaths = new Set<string>();
 
-      if (!entryNames.has(originalPath)) {
-        missingEntries.push(originalPath);
-      } else {
-        const fileBuffer = zip.readFile(originalPath);
-        if (fileBuffer) {
-          const sha = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-          if (sha.toLowerCase() === doc.sha256.toLowerCase()) {
-            hashesMatched++;
-          } else {
-            return {
-              valid: false,
-              entriesCount: entries.length,
-              entries: Array.from(entryNames),
-              missingEntries,
-              hashesMatched,
-              error: `Hash do arquivo '${originalPath}' dentro do ZIP (${sha.substring(0, 8)}...) diverge do documento registrado (${doc.sha256.substring(0, 8)}...).`,
-            };
-          }
-        }
+    for (const line of checksumLines) {
+      // Formato: <sha256>  <caminho>
+      const match = line.match(/^([a-fA-F0-9]{64})\s+(.+)$/);
+      if (!match) {
+        return {
+          valid: false,
+          entriesCount: entries.length,
+          entries: Array.from(entryNames),
+          missingEntries: [line],
+          hashesMatched,
+          error: `Linha inválida ou erro registrado no checksums.sha256: "${line}"`,
+        };
       }
 
-      if (!entryNames.has(metaPath)) {
-        missingEntries.push(metaPath);
+      const expectedSha = match[1].toLowerCase();
+      const relativePath = match[2].trim().replace(/\\/g, '/');
+      manifestPaths.add(relativePath);
+
+      if (!entryNames.has(relativePath)) {
+        return {
+          valid: false,
+          entriesCount: entries.length,
+          entries: Array.from(entryNames),
+          missingEntries: [relativePath],
+          hashesMatched,
+          error: `Arquivo apontado no checksums.sha256 não existe no ZIP: ${relativePath}`,
+        };
       }
+
+      const fileBuffer = zip.readFile(relativePath);
+      if (!fileBuffer) {
+        return {
+          valid: false,
+          entriesCount: entries.length,
+          entries: Array.from(entryNames),
+          missingEntries: [relativePath],
+          hashesMatched,
+          error: `Não foi possível ler o buffer do arquivo no ZIP: ${relativePath}`,
+        };
+      }
+
+      const actualSha = crypto.createHash('sha256').update(fileBuffer).digest('hex').toLowerCase();
+      if (actualSha !== expectedSha) {
+        return {
+          valid: false,
+          entriesCount: entries.length,
+          entries: Array.from(entryNames),
+          missingEntries: [],
+          hashesMatched,
+          error: `Divergência de hash SHA-256 no arquivo '${relativePath}': manifesto indica ${expectedSha}, mas arquivo no ZIP contém ${actualSha}`,
+        };
+      }
+
+      hashesMatched += 1;
+    }
+
+    // Seção 27: Se houver documentos esperados e hashesMatched for menor -> INVALID
+    if (expectedDocuments.length > 0 && hashesMatched < expectedDocuments.length) {
+      return {
+        valid: false,
+        entriesCount: entries.length,
+        entries: Array.from(entryNames),
+        missingEntries,
+        hashesMatched,
+        error: `Incompletude: ${hashesMatched} de ${expectedDocuments.length} documentos esperados foram validados.`,
+      };
     }
 
     if (missingEntries.length > 0) {
@@ -674,7 +652,7 @@ estritamente independentes.
         entries: Array.from(entryNames),
         missingEntries,
         hashesMatched,
-        error: `Arquivos esperados ausentes no ZIP: ${missingEntries.join(', ')}`,
+        error: `Arquivos obrigatórios ausentes no ZIP: ${missingEntries.join(', ')}`,
       };
     }
 
