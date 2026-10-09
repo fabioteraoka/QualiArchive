@@ -10,7 +10,7 @@ import AdmZip from 'adm-zip';
 import { db } from './server/db';
 import { agent } from './server/agent';
 import { storage } from './server/storage';
-import { exportService } from './server/exportService';
+import { exportService, handleExportDownload } from './server/exportService';
 import { baileysConnector } from './server/baileysConnector';
 import { CONFIG } from './server/config';
 import { resolveConfigPath } from './server/pathUtils';
@@ -452,6 +452,213 @@ async function runAllTests() {
     ghostFile === null,
     'storage.getStoredFile() retorna null para arquivo ausente na pasta oficial sem recorrer a pastas legadas'
   );
+
+  // --------------------------------------------------------------------------
+  // TESTE 6E: DOWNLOAD DE EXPORTAÇÃO — EXCLUSIVIDADE DE ID EXATO (SEM SUBSTRINGS OU AMBIGUIDADES)
+  // --------------------------------------------------------------------------
+  console.log('\n[TESTE 6E] DOWNLOAD DE EXPORTAÇÃO — CORRESPONDÊNCIA EXATA DE ID');
+
+  function testDownloadHandler(id: string) {
+    let statusCode = 200;
+    let responseBody: any = null;
+    let downloadedPath: string | null = null;
+    let downloadedName: string | null = null;
+
+    const mockReq = {
+      params: { id },
+      method: 'GET',
+    };
+    const mockRes = {
+      headersSent: false,
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(body: any) {
+        responseBody = body;
+        return this;
+      },
+      setHeader() {
+        return this;
+      },
+      download(filePath: string, fileName: string, cb?: (err?: any) => void) {
+        downloadedPath = filePath;
+        downloadedName = fileName;
+        if (cb) cb();
+      },
+    };
+
+    handleExportDownload(mockReq, mockRes);
+    return { statusCode, responseBody, downloadedPath, downloadedName };
+  }
+
+  // 1. ID Parcial (prefixo como EXP-2026-08) deve retornar 404
+  const partialPrefixId = repExport.id.substring(0, 11);
+  const resPartial = testDownloadHandler(partialPrefixId);
+  assert(
+    resPartial.statusCode === 404,
+    `handleExportDownload() retorna 404 para ID parcial/prefixo ('${partialPrefixId}')`,
+    `Recebido: ${resPartial.statusCode}`
+  );
+  assert(
+    resPartial.responseBody?.error?.includes('não encontrado'),
+    'Mensagem de erro de ID parcial reporta pacote não encontrado'
+  );
+
+  // 2. ID Parcial (sufixo/substring interna) deve retornar 404
+  const partialSuffixId = repExport.id.substring(4);
+  const resSuffix = testDownloadHandler(partialSuffixId);
+  assert(
+    resSuffix.statusCode === 404,
+    `handleExportDownload() retorna 404 para ID por substring/sufixo ('${partialSuffixId}')`
+  );
+
+  // 3. ID Ambíguo (ex: 'EXP-2026') que poderia combinar múltiplos pacotes deve retornar 404
+  const resAmbiguous = testDownloadHandler('EXP-2026');
+  assert(
+    resAmbiguous.statusCode === 404,
+    "handleExportDownload() retorna 404 para ID ambíguo ('EXP-2026')"
+  );
+
+  // 4. ID Inexistente deve retornar 404
+  const resNonExistent = testDownloadHandler('EXP-NAO-EXISTE-9999');
+  assert(
+    resNonExistent.statusCode === 404,
+    'handleExportDownload() retorna 404 para ID inexistente'
+  );
+
+  // 5. ID em branco/espaços deve retornar 400
+  const resEmpty = testDownloadHandler('   ');
+  assert(
+    resEmpty.statusCode === 400,
+    'handleExportDownload() retorna 400 para ID em branco'
+  );
+
+  // 6. ID Exato deve localizar e despachar o download do arquivo físico real
+  const resExact = testDownloadHandler(repExport.id);
+  assert(
+    resExact.downloadedPath !== null && fs.existsSync(resExact.downloadedPath),
+    `handleExportDownload() aceita e serve download exclusivamente para ID exato ('${repExport.id}')`,
+    `Caminho: ${resExact.downloadedPath}`
+  );
+
+  // --------------------------------------------------------------------------
+  // TESTE 6F: VALIDAÇÃO DE CAMINHOS FÍSICOS REAIS E LINKS SIMBÓLICOS (SYMLINKS)
+  // --------------------------------------------------------------------------
+  console.log('\n[TESTE 6F] DESTINO FÍSICO REAL E LINKS SIMBÓLICOS (SYMLINKS)');
+
+  let symlinksSupported = true;
+  const probeTarget = path.join(CONFIG.resolvedArchivePath, 'probe_target.tmp');
+  const probeLink = path.join(CONFIG.resolvedArchivePath, 'probe_link.tmp');
+  try {
+    fs.writeFileSync(probeTarget, 'test');
+    fs.symlinkSync(probeTarget, probeLink);
+    fs.unlinkSync(probeLink);
+    fs.unlinkSync(probeTarget);
+  } catch (_) {
+    symlinksSupported = false;
+  }
+
+  if (!symlinksSupported) {
+    console.log('  ⚠️ Links simbólicos não suportados no ambiente atual. Pulando testes específicos de symlink.');
+  } else {
+    // A. Symlink interno válido dentro de CONFIG.resolvedArchivePath
+    const internalTargetFile = path.join(CONFIG.resolvedArchivePath, 'target_interno_valido.bin');
+    const internalLinkFile = path.join(CONFIG.resolvedArchivePath, 'symlink_interno_valido.bin');
+    const testBytes = Buffer.from('CONTEUDO_SYMLINK_INTERNO_VALIDO', 'utf-8');
+    fs.writeFileSync(internalTargetFile, testBytes);
+    fs.symlinkSync(internalTargetFile, internalLinkFile);
+
+    const storedInternal = await storage.getStoredFile(
+      'symlink_interno_valido.bin',
+      'symlink_interno_valido.bin',
+      undefined,
+      internalLinkFile
+    );
+    assert(
+      storedInternal !== null && storedInternal.buffer.equals(testBytes),
+      'storage.getStoredFile() aceita symlink interno cujo destino físico real permanece dentro da raiz oficial'
+    );
+
+    // B. Symlink apontando para FORA de CONFIG.resolvedArchivePath
+    const tempDirOutside = path.join(process.cwd(), 'temp_symlink_outside');
+    fs.mkdirSync(tempDirOutside, { recursive: true });
+    const outsideTargetFile = path.join(tempDirOutside, 'arquivo_fora_da_raiz.bin');
+    const outsideLinkFile = path.join(CONFIG.resolvedArchivePath, 'symlink_apontando_fora.bin');
+    fs.writeFileSync(outsideTargetFile, Buffer.from('CONTEUDO_FORA_DA_RAIZ', 'utf-8'));
+    fs.symlinkSync(outsideTargetFile, outsideLinkFile);
+
+    const storedOutside = await storage.getStoredFile(
+      'symlink_apontando_fora.bin',
+      'symlink_apontando_fora.bin',
+      undefined,
+      outsideLinkFile
+    );
+    assert(
+      storedOutside === null,
+      'storage.getStoredFile() RECUSA symlink cujo destino físico real aponta para fora da raiz oficial'
+    );
+
+    // Testar que exportação RECUSA documento cujo arquivo é um symlink para fora da raiz
+    const symlinkDocCapture = await agent.processIncomingAttachment({
+      groupId: jidA,
+      groupName: commonName,
+      senderId: '5511999990001@s.whatsapp.net',
+      senderName: 'Operador A',
+      fileName: 'doc_symlink_fora.pdf',
+      mimeType: 'application/pdf',
+      fileBuffer: Buffer.from('CONTEUDO_BASE_SYMLINK', 'utf-8'),
+      receivedAt: '2026-09-01T10:00:00.000Z',
+    });
+    assert(symlinkDocCapture.success === true, 'Documento de teste para symlink externo cadastrado');
+    await db.updateDocument(symlinkDocCapture.document!.id, { physicalPath: outsideLinkFile });
+
+    let symlinkExportFailed = false;
+    let symlinkExportError = '';
+    try {
+      await exportService.generateMonthlyExport({ year: 2026, month: 9 });
+    } catch (err: any) {
+      symlinkExportFailed = true;
+      symlinkExportError = err?.message || String(err);
+    }
+    assert(
+      symlinkExportFailed === true,
+      'Exportação abortou com erro explícito ao detectar symlink apontando para fora da raiz',
+      symlinkExportError
+    );
+    assert(
+      symlinkExportError.includes('FALHA_INTEGRIDADE') && symlinkExportError.includes('fora da raiz oficial'),
+      'Erro de exportação reporta explicitamente FALHA_INTEGRIDADE e destino fora da raiz'
+    );
+
+    // C. Symlink na raiz de exportações apontando para fora de CONFIG.resolvedExportsPath
+    const outsideZipTarget = path.join(tempDirOutside, 'outside_fake.zip');
+    fs.writeFileSync(outsideZipTarget, Buffer.from('FAKE_ZIP_OUTSIDE', 'utf-8'));
+    const outsideZipLink = path.join(CONFIG.resolvedExportsPath, 'EXP-2026-09-OUTSIDE_fake.zip');
+    fs.symlinkSync(outsideZipTarget, outsideZipLink);
+
+    const rejectedZipPath = exportService.getPhysicalZipPath('EXP-2026-09-OUTSIDE', 'fake.zip');
+    assert(
+      rejectedZipPath === null,
+      'getPhysicalZipPath() RECUSA symlink em exports que aponta para fora de CONFIG.resolvedExportsPath'
+    );
+
+    const zipValidationOutside = exportService.validateZipArchive(outsideZipLink, []);
+    assert(
+      zipValidationOutside.valid === false && zipValidationOutside.error?.includes('FALHA_INTEGRIDADE') === true,
+      'validateZipArchive() RECUSA symlink cujo destino físico real aponta para fora da raiz de exportações'
+    );
+
+    // Limpeza de symlinks e arquivos temporários de teste
+    try { fs.unlinkSync(internalLinkFile); } catch (_) {}
+    try { fs.unlinkSync(internalTargetFile); } catch (_) {}
+    try { fs.unlinkSync(outsideLinkFile); } catch (_) {}
+    try { fs.unlinkSync(outsideZipLink); } catch (_) {}
+    try { fs.unlinkSync(outsideTargetFile); } catch (_) {}
+    try { fs.unlinkSync(outsideZipTarget); } catch (_) {}
+    try { fs.rmdirSync(tempDirOutside); } catch (_) {}
+    await db.deleteDocument(symlinkDocCapture.document!.id);
+  }
 
   // --------------------------------------------------------------------------
   // TESTE 7: SESSÃO BAILEYS E ENCERRAMENTO CONTROLADO (Item 10.6, 10.14)

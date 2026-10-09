@@ -208,11 +208,17 @@ export class ExportService {
       }
 
       // Validação estrita de fronteira física: arquivo DEVE residir dentro de CONFIG.resolvedArchivePath
+      // e seu destino físico real (resolvendo links simbólicos) DEVE permanecer dentro da raiz real
       const resolvedArchiveRoot = path.resolve(CONFIG.resolvedArchivePath);
-      const resolvedPhysicalPath = path.resolve(physicalPath);
-      const relToArchiveRoot = path.relative(resolvedArchiveRoot, resolvedPhysicalPath);
-      if (relToArchiveRoot.startsWith('..') || path.isAbsolute(relToArchiveRoot)) {
-        const errorMsg = `[FALHA_INTEGRIDADE] Arquivo físico do documento ${doc.id} (${physicalPath}) está fora da raiz oficial de armazenamento (${CONFIG.resolvedArchivePath}). Exportação abortada.`;
+      const realArchiveRoot = fs.existsSync(resolvedArchiveRoot)
+        ? fs.realpathSync(resolvedArchiveRoot)
+        : resolvedArchiveRoot;
+
+      let realPhysicalPath: string;
+      try {
+        realPhysicalPath = fs.realpathSync(physicalPath);
+      } catch (err: any) {
+        const errorMsg = `[FALHA_INTEGRIDADE] Não foi possível resolver caminho físico real do documento ${doc.id} (${physicalPath}): ${err?.message || err}. Exportação abortada.`;
         console.error(`[Export] ${errorMsg}`);
         db.addLog({
           step: 'FALHA_INTEGRIDADE',
@@ -220,7 +226,25 @@ export class ExportService {
           level: 'ERROR',
           documentId: doc.id,
           groupId: doc.groupId,
-          details: { physicalPath, archiveRoot: CONFIG.resolvedArchivePath },
+        });
+        outputStream.destroy();
+        if (fs.existsSync(zipLocalPath)) {
+          try { fs.unlinkSync(zipLocalPath); } catch (_) {}
+        }
+        throw new Error(errorMsg);
+      }
+
+      const relToArchiveRoot = path.relative(realArchiveRoot, realPhysicalPath);
+      if (relToArchiveRoot.startsWith('..') || path.isAbsolute(relToArchiveRoot)) {
+        const errorMsg = `[FALHA_INTEGRIDADE] Destino físico real do documento ${doc.id} (${realPhysicalPath}) está fora da raiz oficial de armazenamento (${CONFIG.resolvedArchivePath}). Exportação abortada.`;
+        console.error(`[Export] ${errorMsg}`);
+        db.addLog({
+          step: 'FALHA_INTEGRIDADE',
+          message: errorMsg,
+          level: 'ERROR',
+          documentId: doc.id,
+          groupId: doc.groupId,
+          details: { physicalPath, realPhysicalPath, archiveRoot: CONFIG.resolvedArchivePath, realArchiveRoot },
         });
         outputStream.destroy();
         if (fs.existsSync(zipLocalPath)) {
@@ -230,7 +254,7 @@ export class ExportService {
       }
 
       // Calcular SHA-256 via stream sem carregar todo o arquivo na RAM (Seção 24 e 25)
-      const calculatedSha = await computeFileSha256(physicalPath);
+      const calculatedSha = await computeFileSha256(realPhysicalPath);
       if (calculatedSha.toLowerCase() !== doc.sha256.toLowerCase()) {
         const errorMsg = `[FALHA_INTEGRIDADE] Divergência de hash SHA-256 no documento ${doc.id} (${doc.originalFileName}): SQLite=${doc.sha256}, Físico=${calculatedSha}. Exportação abortada imediatamente.`;
         console.error(`[Export] ${errorMsg}`);
@@ -258,7 +282,7 @@ export class ExportService {
       }
 
       addedEntries.add(relativeZipPath);
-      archive.append(fs.createReadStream(physicalPath), { name: relativeZipPath });
+      archive.append(fs.createReadStream(realPhysicalPath), { name: relativeZipPath });
 
       // Formato oficial do checksum: <sha256>  arquivos/<grupo>/YYYY/MM/DD/arquivo.ext (Seção 25)
       // SQLite SHA == Físico SHA == ZIP SHA == checksums.sha256
@@ -533,7 +557,39 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
       };
     }
 
-    const stat = fs.statSync(zipPhysicalPath);
+    const exportsDir = this.getExportsDir();
+    const resolvedExportsDir = path.resolve(exportsDir);
+    const realExportsDir = fs.existsSync(resolvedExportsDir)
+      ? fs.realpathSync(resolvedExportsDir)
+      : resolvedExportsDir;
+
+    let realZipPath: string;
+    try {
+      realZipPath = fs.realpathSync(zipPhysicalPath);
+    } catch (err: any) {
+      return {
+        valid: false,
+        entriesCount: 0,
+        entries: [],
+        missingEntries: ['FALHA_RESOLUCAO_CAMINHO'],
+        hashesMatched: 0,
+        error: `[FALHA_INTEGRIDADE] Não foi possível resolver caminho físico real do ZIP: ${err?.message || err}`,
+      };
+    }
+
+    const relToExports = path.relative(realExportsDir, realZipPath);
+    if (relToExports.startsWith('..') || path.isAbsolute(relToExports)) {
+      return {
+        valid: false,
+        entriesCount: 0,
+        entries: [],
+        missingEntries: ['CAMINHO_EXTERNO_RAIZ_EXPORTS'],
+        hashesMatched: 0,
+        error: `[FALHA_INTEGRIDADE] Destino físico real do arquivo ZIP (${realZipPath}) está fora da raiz oficial de exportações (${exportsDir}).`,
+      };
+    }
+
+    const stat = fs.statSync(realZipPath);
     if (stat.size === 0) {
       return {
         valid: false,
@@ -547,7 +603,7 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
 
     let zip: AdmZip;
     try {
-      zip = new AdmZip(zipPhysicalPath);
+      zip = new AdmZip(realZipPath);
     } catch (err: any) {
       return {
         valid: false,
@@ -880,17 +936,37 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
         if (!candidates.includes(c2)) candidates.push(c2);
       }
 
+      const realExportsDir = fs.existsSync(resolvedExportsDir)
+        ? fs.realpathSync(resolvedExportsDir)
+        : resolvedExportsDir;
+
       for (const candidate of candidates) {
         const resolvedPath = path.resolve(candidate);
-        // Validar que o caminho está estritamente contido dentro de CONFIG.resolvedExportsPath
+        // Validar que o caminho sintático está contido dentro de CONFIG.resolvedExportsPath
         const rel = path.relative(resolvedExportsDir, resolvedPath);
         if (rel.startsWith('..') || path.isAbsolute(rel)) {
-          console.error(`[Export] Caminho ${candidate} está fora da raiz oficial de exports (${exportsDir}). Rejeitado.`);
+          console.error(`[Export] [FALHA_INTEGRIDADE] Caminho candidato ${candidate} está fora da raiz oficial de exports (${exportsDir}). Rejeitado.`);
           continue;
         }
 
-        if (fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isFile()) {
-          return resolvedPath;
+        if (fs.existsSync(resolvedPath)) {
+          try {
+            const stat = fs.statSync(resolvedPath);
+            if (!stat.isFile()) continue;
+
+            // Validar que o destino físico real (resolvendo links simbólicos) permanece dentro da raiz de exports
+            const realCandidatePath = fs.realpathSync(resolvedPath);
+            const realRel = path.relative(realExportsDir, realCandidatePath);
+            if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
+              console.error(`[Export] [FALHA_INTEGRIDADE] Destino físico real do arquivo ZIP (${realCandidatePath}) aponta para fora da raiz oficial de exportações (${realExportsDir}). Rejeitado.`);
+              continue;
+            }
+
+            return realCandidatePath;
+          } catch (statErr) {
+            console.error(`[Export] [FALHA_INTEGRIDADE] Erro ao validar integridade do caminho ZIP ${candidate}:`, statErr);
+            continue;
+          }
         }
       }
 
@@ -974,20 +1050,16 @@ export function handleExportDownload(req: any, res: any): void {
       return;
     }
 
-    let exp = db.getExportById(rawId);
+    // Aceite exclusivamente correspondência exata de exportId. Se não existir, retorne 404.
+    const exp = db.getExportById(rawId);
     if (!exp) {
-      // Busca resiliente: case-insensitive ou por substring nos pacotes registrados
-      const allExports = db.getExports();
-      exp = allExports.find(
-        (e) =>
-          e.id.toLowerCase() === rawId.toLowerCase() ||
-          e.id.includes(rawId) ||
-          rawId.includes(e.id)
-      );
+      console.warn(`[Export] Pacote de exportação com ID exato '${rawId}' não encontrado.`);
+      res.status(404).json({ error: `Pacote de exportação com ID '${rawId}' não encontrado.` });
+      return;
     }
 
-    const downloadFileName = exp?.zipFileName || `QualiArchive_Export_${rawId}.zip`;
-    const physicalPath = exportService.getPhysicalZipPath(rawId, exp?.zipFileName);
+    const downloadFileName = exp.zipFileName || `QualiArchive_Export_${rawId}.zip`;
+    const physicalPath = exportService.getPhysicalZipPath(exp.id, exp.zipFileName);
 
     if (!physicalPath || !fs.existsSync(physicalPath)) {
       console.error(`[Export] physical file not found id=${rawId}`);

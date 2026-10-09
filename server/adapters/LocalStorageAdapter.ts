@@ -170,21 +170,30 @@ export class LocalStorageAdapter implements StorageAdapter {
     physicalPath?: string
   ): Promise<{ buffer: Buffer; filePath?: string } | null> {
     const resolvedBase = path.resolve(this.baseDir);
+    const realBase = fs.existsSync(resolvedBase) ? fs.realpathSync(resolvedBase) : resolvedBase;
 
-    // Prioridade 1: physicalPath registrado no documento, se válido, existente E dentro da raiz oficial
+    // Prioridade 1: physicalPath registrado no documento, se válido, existente E destino real dentro da raiz oficial
     if (physicalPath && fs.existsSync(physicalPath)) {
-      const resolvedPhysical = path.resolve(physicalPath);
-      const relToRoot = path.relative(resolvedBase, resolvedPhysical);
-      const isInside = !relToRoot.startsWith('..') && !path.isAbsolute(relToRoot);
+      try {
+        const resolvedPhysical = path.resolve(physicalPath);
+        const relToRoot = path.relative(resolvedBase, resolvedPhysical);
+        const isSyntacticallyInside = !relToRoot.startsWith('..') && !path.isAbsolute(relToRoot);
 
-      if (isInside) {
-        try {
-          const stat = fs.statSync(resolvedPhysical);
-          if (stat.isFile()) {
-            return { buffer: fs.readFileSync(resolvedPhysical), filePath: resolvedPhysical };
+        if (isSyntacticallyInside) {
+          const realPhysical = fs.realpathSync(resolvedPhysical);
+          const realRel = path.relative(realBase, realPhysical);
+          const isRealInside = !realRel.startsWith('..') && !path.isAbsolute(realRel);
+
+          if (isRealInside) {
+            const stat = fs.statSync(realPhysical);
+            if (stat.isFile()) {
+              return { buffer: fs.readFileSync(realPhysical), filePath: realPhysical };
+            }
+          } else {
+            console.error(`[LocalStorage] [FALHA_INTEGRIDADE] Destino físico real do physicalPath (${realPhysical}) está fora da raiz oficial (${realBase}).`);
           }
-        } catch (_) {}
-      }
+        }
+      } catch (_) {}
     }
 
     // Prioridade 2: CONFIG.resolvedArchivePath + storagePath relativo
@@ -193,14 +202,24 @@ export class LocalStorageAdapter implements StorageAdapter {
         ? path.resolve(storagePath)
         : path.resolve(this.baseDir, storagePath);
 
-      const relToRoot = path.relative(resolvedBase, resolved);
-      const isInside = !relToRoot.startsWith('..') && !path.isAbsolute(relToRoot);
-
-      if (isInside && fs.existsSync(resolved)) {
+      if (fs.existsSync(resolved)) {
         try {
-          const stat = fs.statSync(resolved);
-          if (stat.isFile()) {
-            return { buffer: fs.readFileSync(resolved), filePath: resolved };
+          const relToRoot = path.relative(resolvedBase, resolved);
+          const isSyntacticallyInside = !relToRoot.startsWith('..') && !path.isAbsolute(relToRoot);
+
+          if (isSyntacticallyInside) {
+            const realTarget = fs.realpathSync(resolved);
+            const realRel = path.relative(realBase, realTarget);
+            const isRealInside = !realRel.startsWith('..') && !path.isAbsolute(realRel);
+
+            if (isRealInside) {
+              const stat = fs.statSync(realTarget);
+              if (stat.isFile()) {
+                return { buffer: fs.readFileSync(realTarget), filePath: realTarget };
+              }
+            } else {
+              console.error(`[LocalStorage] [FALHA_INTEGRIDADE] Destino físico real do storagePath (${realTarget}) está fora da raiz oficial (${realBase}).`);
+            }
           }
         } catch (_) {}
       }
