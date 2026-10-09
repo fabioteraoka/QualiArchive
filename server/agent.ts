@@ -160,13 +160,14 @@ export class WhatsAppCaptureAgent {
     }
 
     const authorizedGroup = authCheck.group!;
+    const effectiveGroupJid = authorizedGroup.jid || cleanGroupId;
 
     // 3. Log: Download iniciado
     db.addLog({
       step: 'DOWNLOAD_INICIADO',
       message: `Iniciando download e decodificação do anexo '${payload.fileName}'...`,
       level: 'INFO',
-      groupId: authorizedGroup.id,
+      groupId: effectiveGroupJid,
       groupName: authorizedGroup.name,
     });
 
@@ -181,7 +182,7 @@ export class WhatsAppCaptureAgent {
         step: 'DOWNLOAD_CONCLUIDO',
         message: `Download concluído com sucesso (${(buffer.length / 1024).toFixed(1)} KB). Bytes originais preservados.`,
         level: 'INFO',
-        groupId: authorizedGroup.id,
+        groupId: effectiveGroupJid,
         groupName: authorizedGroup.name,
       });
 
@@ -191,7 +192,7 @@ export class WhatsAppCaptureAgent {
         step: 'HASH_CALCULADO',
         message: `SHA-256 gerado antes do registro: ${sha256}`,
         level: 'INFO',
-        groupId: authorizedGroup.id,
+        groupId: effectiveGroupJid,
         groupName: authorizedGroup.name,
       });
 
@@ -210,7 +211,7 @@ export class WhatsAppCaptureAgent {
           message: `Duplicidade detectada: Arquivo possui mesmo hash SHA-256 do documento ${existingDoc.id}. Preservando novo registro sem sobrescrever o anterior.`,
           level: 'WARN',
           documentId: existingDoc.id,
-          groupId: authorizedGroup.id,
+          groupId: effectiveGroupJid,
         });
       }
 
@@ -230,7 +231,6 @@ export class WhatsAppCaptureAgent {
       const classification = this.classifyInitialMetadata(payload.fileName);
 
       // 9. Store file strictly preserving original bytes
-      const effectiveGroupJid = authorizedGroup.jid || authorizedGroup.id;
       const storageResult = await storage.saveOriginalFile(docId, payload.fileName, buffer, {
         source: 'WHATSAPP',
         whatsappMessageId: payload.whatsappMessageId || null,
@@ -265,7 +265,7 @@ export class WhatsAppCaptureAgent {
           message: `FALHA DE INTEGRIDADE: SHA-256 do arquivo gravado (${physicalSha256}) difere do buffer recebido (${sha256}). Documento não preservado.`,
           level: 'ERROR',
           documentId: docId,
-          groupId: authorizedGroup.id,
+          groupId: effectiveGroupJid,
         });
         return {
           success: false,
@@ -279,7 +279,7 @@ export class WhatsAppCaptureAgent {
         message: `Integridade física confirmada: SHA-256 do arquivo em disco idêntico ao buffer recebido (${sha256}).`,
         level: 'INFO',
         documentId: docId,
-        groupId: authorizedGroup.id,
+        groupId: effectiveGroupJid,
       });
 
       db.addLog({
@@ -287,7 +287,7 @@ export class WhatsAppCaptureAgent {
         message: `Arquivo original gravado em '${storageResult.storagePath}'. Bytes intactos. Metadados metadata.json criados no diretório do storage.`,
         level: 'SUCCESS',
         documentId: docId,
-        groupId: authorizedGroup.id,
+        groupId: effectiveGroupJid,
         groupName: authorizedGroup.name,
       });
 
@@ -333,7 +333,7 @@ export class WhatsAppCaptureAgent {
         message: `Documento ${docId} registrado com sucesso no SQLite local com status '${status}'. Nome físico: '${storageResult.storedFileName}' | Hash: ${sha256.substring(0, 10)}...`,
         level: 'SUCCESS',
         documentId: docId,
-        groupId: authorizedGroup.id,
+        groupId: effectiveGroupJid,
         groupName: authorizedGroup.name,
       });
 
@@ -350,7 +350,7 @@ export class WhatsAppCaptureAgent {
         source: 'WHATSAPP',
         whatsappMessageId: payload.whatsappMessageId || null,
         whatsappMediaId: payload.mediaId || null,
-        groupId: authorizedGroup.id,
+        groupId: effectiveGroupJid,
         groupName: authorizedGroup.name,
         senderId: payload.senderId,
         senderName: payload.senderName,
@@ -383,7 +383,7 @@ export class WhatsAppCaptureAgent {
         message: `Falha na captura do anexo '${payload.fileName}': ${errorMsg}. Registrado como erro para retry.`,
         level: 'ERROR',
         documentId: errDocId,
-        groupId: authorizedGroup.id,
+        groupId: effectiveGroupJid,
         groupName: authorizedGroup.name,
       });
 

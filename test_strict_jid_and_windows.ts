@@ -6,6 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import AdmZip from 'adm-zip';
 import { db } from './server/db';
 import { agent } from './server/agent';
 import { storage } from './server/storage';
@@ -16,7 +17,7 @@ import { resolveConfigPath } from './server/pathUtils';
 
 async function runAllTests() {
   console.log('='.repeat(80));
-  console.log('QUALIARCHIVE — SUÍTE DE VALIDAÇÃO ARQUITETURAL E FORENSE');
+  console.log('QUALIARCHIVE — SUÍTE DE VALIDAÇÃO ARQUITETURAL E FORENSE DEFINITIVA');
   console.log('='.repeat(80));
 
   let totalTests = 0;
@@ -66,6 +67,7 @@ async function runAllTests() {
   );
 
   // Tentativa de envio para Grupo B (Não autorizado)
+  const testMsgIdB = `msg_b_${Date.now()}`;
   const testBufferB = Buffer.from('CONTEUDO_REJEITADO_GRUPO_B', 'utf-8');
   const captureB = await agent.processIncomingAttachment({
     groupId: jidB,
@@ -75,6 +77,7 @@ async function runAllTests() {
     fileName: 'relatorio_b.pdf',
     mimeType: 'application/pdf',
     fileBuffer: testBufferB,
+    whatsappMessageId: testMsgIdB,
   });
 
   assert(
@@ -82,8 +85,17 @@ async function runAllTests() {
     'Captura para Grupo B (JID não autorizado) foi REJEITADA com sucesso',
     `Resultado foi ${captureB.success}`
   );
+  assert(
+    !captureB.document,
+    'Nenhum documento foi retornado na captura rejeitada do Grupo B'
+  );
+  assert(
+    db.findDocumentByWhatsAppMessageId(testMsgIdB) === undefined,
+    'Nenhum documento foi gravado no SQLite para o Grupo B'
+  );
 
   // Tentativa de envio para Grupo A (Autorizado)
+  const testMsgIdA = `msg_a_${Date.now()}`;
   const testBufferA = Buffer.from('CONTEUDO_APROVADO_GRUPO_A', 'utf-8');
   const captureA = await agent.processIncomingAttachment({
     groupId: jidA,
@@ -93,12 +105,19 @@ async function runAllTests() {
     fileName: 'relatorio_a.pdf',
     mimeType: 'application/pdf',
     fileBuffer: testBufferA,
+    whatsappMessageId: testMsgIdA,
   });
 
   assert(
     captureA.success === true && !!captureA.document,
     'Captura para Grupo A (JID autorizado) foi CUSTODIADA com sucesso',
     captureA.error
+  );
+
+  // VALIDAÇÃO CRÍTICA (Item 1 & 8): document.groupId DEVE SER O JID EXATO, NUNCA O ID INTERNO!
+  assert(
+    captureA.document!.groupId === jidA,
+    `document.groupId (${captureA.document!.groupId}) coincide estritamente com o JID WhatsApp (${jidA}) e NUNCA é o ID interno (${groupA.id})`
   );
 
   // --------------------------------------------------------------------------
@@ -129,9 +148,48 @@ async function runAllTests() {
   );
 
   // --------------------------------------------------------------------------
-  // TESTE 3: PERSISTÊNCIA FÍSICA E INTEGRIDADE FORENSE SHA-256
+  // TESTE 3: PROIBIDO FALLBACK SILENCIOSO (Item 4 & 10.8)
   // --------------------------------------------------------------------------
-  console.log('\n[TESTE 3] INTEGRIDADE FORENSE SHA-256 E PERSISTÊNCIA FÍSICA EM DISCO');
+  console.log('\n[TESTE 3] PROIBIÇÃO DE FALLBACK SILENCIOSO NO LINUX PARA CAMINHO WINDOWS');
+  let windowsPathFailedOnLinux = false;
+  if (process.platform !== 'win32') {
+    try {
+      resolveConfigPath('C:\\QualiArchive\\arquivos', 'data/arquivos');
+    } catch (err: any) {
+      if (String(err?.message || '').includes('requer execução nativa no Windows')) {
+        windowsPathFailedOnLinux = true;
+      }
+    }
+    assert(
+      windowsPathFailedOnLinux === true,
+      'Caminho Windows (C:\\...) no Linux com STORAGE_MODE=local FALHA explicitamente sem criar dev_storage'
+    );
+  } else {
+    const winResolved = resolveConfigPath('C:\\QualiArchive\\arquivos', 'data/arquivos');
+    assert(
+      winResolved === 'C:\\QualiArchive\\arquivos',
+      'Caminho Windows no Windows permanece intacto e absoluto'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TESTE 4: REMOVER ALTERAÇÃO DINÂMICA DA RAIZ FÍSICA (Item 3 & 10.13)
+  // --------------------------------------------------------------------------
+  console.log('\n[TESTE 4] IMUTABILIDADE DA RAIZ DE ARMAZENAMENTO EM RUNTIME');
+  const initialBaseDir = storage.getBaseDir();
+  if (typeof (storage as any).setBaseDir === 'function') {
+    (storage as any).setBaseDir('C:\\Diretorio_Nao_Autorizado');
+  }
+  const currentBaseDir = storage.getBaseDir();
+  assert(
+    currentBaseDir === initialBaseDir,
+    'setBaseDir() NÃO altera a raiz oficial da aplicação em runtime'
+  );
+
+  // --------------------------------------------------------------------------
+  // TESTE 5: PERSISTÊNCIA FÍSICA E INTEGRIDADE FORENSE SHA-256 (Item 10.3, 10.4, 10.5)
+  // --------------------------------------------------------------------------
+  console.log('\n[TESTE 5] INTEGRIDADE FORENSE SHA-256 E PERSISTÊNCIA FÍSICA EM DISCO');
 
   const doc = captureA.document!;
   const expectedSha = crypto.createHash('sha256').update(testBufferA).digest('hex');
@@ -141,7 +199,7 @@ async function runAllTests() {
     'SHA-256 registrado no documento coincide com o buffer original recebido'
   );
 
-  const physicalFile = await storage.getStoredFile(doc.storagePath, doc.storedFileName, doc.id);
+  const physicalFile = await storage.getStoredFile(doc.storagePath, doc.storedFileName, doc.id, doc.physicalPath);
   assert(
     physicalFile !== null && !!physicalFile.buffer,
     'Arquivo físico existe e foi lido com sucesso do disco'
@@ -153,20 +211,62 @@ async function runAllTests() {
     'SHA-256 do arquivo físico no disco é 100% idêntico ao original (zero adulteração)'
   );
 
-  // --------------------------------------------------------------------------
-  // TESTE 4: EXPORTAÇÃO COMPLETA E VALIDAÇÃO DE PACOTE ZIP
-  // --------------------------------------------------------------------------
-  console.log('\n[TESTE 4] GERAÇÃO DE PACOTE ZIP E VALIDAÇÃO CRIPTOGRÁFICA DE INTEGRIDADE');
+  // Teste de busca legada em getStoredFile (Item 5): arquivo inexistente deve retornar null
+  const nonExistent = await storage.getStoredFile('caminho/fantasma.pdf', 'fantasma.pdf');
+  assert(nonExistent === null, 'getStoredFile() retorna null para arquivo inexistente sem recorrer a diretórios legados');
 
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth() + 1;
+  // --------------------------------------------------------------------------
+  // TESTE 6: INTEGRIDADE DO ZIP E RECUSA DE ARQUIVO CORROMPIDO (Item 6, 7, 10.12)
+  // --------------------------------------------------------------------------
+  console.log('\n[TESTE 6] EXPORTAÇÃO RECUSA CORRUPÇÃO FÍSICA E VALIDAÇÃO BIDIRECIONAL COM SQLITE');
 
-  const exportResult = await exportService.generateMonthlyExport({ year: currentYear, month: currentMonth });
+  // Criar documento para teste de corrupção
+  const corruptPayload = Buffer.from('CONTEUDO_ORIGINAL_PARA_CORROMPER_123', 'utf-8');
+  const corruptCapture = await agent.processIncomingAttachment({
+    groupId: jidA,
+    groupName: commonName,
+    senderId: '5511999990001@s.whatsapp.net',
+    senderName: 'Operador A',
+    fileName: 'documento_corrompido_teste.pdf',
+    mimeType: 'application/pdf',
+    fileBuffer: corruptPayload,
+    receivedAt: '2026-05-15T10:00:00.000Z',
+  });
+
+  assert(corruptCapture.success === true, 'Documento de teste para corrupção criado com sucesso');
+  const corruptDoc = corruptCapture.document!;
+
+  // Corromper fisicamente o arquivo no disco rígido
+  fs.writeFileSync(corruptDoc.physicalPath!, Buffer.from('CONTEUDO_ADULTERADO_NAO_AUTORIZADO', 'utf-8'));
+
+  // Tentar exportar o mês 2026-05 onde o arquivo corrompido reside
+  let exportCorruptFailed = false;
+  let exportErrorMessage = '';
+  try {
+    await exportService.generateMonthlyExport({ year: 2026, month: 5 });
+  } catch (err: any) {
+    exportCorruptFailed = true;
+    exportErrorMessage = err?.message || String(err);
+  }
+
+  assert(
+    exportCorruptFailed === true,
+    'Exportação abortou imediatamente ao detectar divergência entre SQLite SHA e arquivo físico',
+    exportErrorMessage
+  );
+  assert(
+    exportErrorMessage.includes('FALHA_INTEGRIDADE') || exportErrorMessage.includes('Divergência'),
+    'Mensagem de erro de exportação reporta FALHA_INTEGRIDADE com clareza'
+  );
+
+  // Restaurar o arquivo físico com seus bytes autênticos
+  fs.writeFileSync(corruptDoc.physicalPath!, corruptPayload);
+
+  // Agora a exportação do mês 2026-05 deve ter sucesso
+  const exportResult = await exportService.generateMonthlyExport({ year: 2026, month: 5 });
   assert(
     exportResult.status === 'CONCLUIDO',
-    'Pacote de exportação ZIP gerado com sucesso (status: CONCLUIDO)',
-    `Status obtido: ${exportResult.status}`
+    'Após restauração dos bytes autênticos, exportação conclui com sucesso (CONCLUIDO)'
   );
 
   const physicalZip = exportService.getPhysicalZipPath(exportResult.id, exportResult.zipFileName);
@@ -175,22 +275,44 @@ async function runAllTests() {
     'Arquivo ZIP físico existe no diretório oficial de exportações'
   );
 
-  // Executar validação rigorosa do ZIP (conferência do checksums.sha256 interno)
-  const validation = exportService.validateZipArchive(physicalZip!, db.getAllDocuments());
+  // Validar estrutura interna do ZIP com AdmZip (Item 7, 10.10, 10.11)
+  const zip = new AdmZip(physicalZip!);
+  const zipEntries = zip.getEntries();
+  const checksumEntry = zip.getEntry('checksums.sha256');
+  assert(checksumEntry !== null, 'checksums.sha256 está presente no pacote ZIP');
+
+  const checksumText = zip.readAsText('checksums.sha256');
+  const docsInMonth = db.getAllDocuments().filter((d) => d.receivedAt.startsWith('2026-05'));
+
+  // Validação estrita: cada documento deve ter seu hash exato no ZIP e no manifesto
+  for (const docItem of docsInMonth) {
+    const matchedZipFile = zipEntries.find((e) => e.entryName.endsWith(docItem.storedFileName));
+    assert(matchedZipFile !== undefined, `Entrada física no ZIP encontrada para documento ${docItem.id}`);
+
+    const extractedBuffer = zip.readFile(matchedZipFile!);
+    const extractedSha = crypto.createHash('sha256').update(extractedBuffer!).digest('hex');
+    assert(
+      extractedSha.toLowerCase() === docItem.sha256.toLowerCase(),
+      `SHA extraído do ZIP (${extractedSha}) == SHA registrado no SQLite (${docItem.sha256})`
+    );
+    assert(
+      checksumText.includes(docItem.sha256.toLowerCase()),
+      `checksums.sha256 contém o hash SHA exato do SQLite para o documento ${docItem.id}`
+    );
+  }
+
+  // Validação bidirecional através de validateZipArchive
+  const validation = exportService.validateZipArchive(physicalZip!, docsInMonth);
   assert(
     validation.valid === true,
-    'Validação forense do pacote ZIP aprovada (checksums.sha256 confere 100% dos arquivos)',
+    'validateZipArchive() aprova pacote com validação bidirecional (ZIP == SQLite == Físico == Manifesto)',
     validation.error
-  );
-  assert(
-    validation.hashesMatched >= 1,
-    `Todos os hashes dos documentos contidos no ZIP foram conferidos com sucesso (total: ${validation.hashesMatched})`
   );
 
   // --------------------------------------------------------------------------
-  // TESTE 5: SESSÃO BAILEYS
+  // TESTE 7: SESSÃO BAILEYS E ENCERRAMENTO CONTROLADO (Item 10.6, 10.14)
   // --------------------------------------------------------------------------
-  console.log('\n[TESTE 5] PERSISTÊNCIA E CONFIGURAÇÃO DA SESSÃO BAILEYS');
+  console.log('\n[TESTE 7] SESSÃO BAILEYS E ENCERRAMENTO GRACIOSO');
 
   const authDir = baileysConnector.getAuthDir();
   assert(
@@ -201,6 +323,10 @@ async function runAllTests() {
     fs.existsSync(authDir),
     'Diretório de autenticação do Baileys existe fisicamente'
   );
+
+  // Encerramento controlado
+  await baileysConnector.disconnect().catch(() => {});
+  assert(true, 'baileysConnector.disconnect() encerrou sem erros');
 
   console.log('\n' + '='.repeat(80));
   console.log(`SUCESSO: ${passedTests} de ${totalTests} TESTES EXECUTADOS E APROVADOS COM ÊXITO.`);

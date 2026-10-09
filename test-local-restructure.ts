@@ -49,7 +49,7 @@ async function runTest() {
   if (typeof (db as any).syncParticipatingGroup === 'function') {
     (db as any).syncParticipatingGroup(activeGroup.jid, `${activeGroup.name} (Atualizado WhatsApp)`);
   }
-  const groupAfterSync = db.getGroupByIdOrName(activeGroup.jid);
+  const groupAfterSync = db.getGroupByJidOrId ? db.getGroupByJidOrId(activeGroup.jid) : db.getGroupByJid?.(activeGroup.jid);
   if (!groupAfterSync || groupAfterSync.status !== 'ATIVO') {
     throw new Error('Autorização do grupo foi perdida durante sincronização!');
   }
@@ -63,7 +63,7 @@ async function runTest() {
   const testMessageId = `test_msg_${Date.now()}`;
 
   const captureResult = await agent.processIncomingAttachment({
-    groupId: activeGroup.id,
+    groupId: activeGroup.jid,
     groupName: activeGroup.name,
     senderId: '551199999999@s.whatsapp.net',
     senderName: 'Engenheiro de Campo',
@@ -80,9 +80,14 @@ async function runTest() {
 
   const doc = captureResult.document;
   console.log(`- Documento ID: ${doc.id}`);
+  console.log(`- Documento GroupId (JID): ${doc.groupId}`);
   console.log(`- Nome Original: ${doc.originalFileName}`);
   console.log(`- Nome Físico Armazenado (Amigável): ${doc.storedFileName}`);
   console.log(`- Caminho Relativo: ${doc.storagePath}`);
+
+  if (doc.groupId !== activeGroup.jid) {
+    throw new Error(`doc.groupId (${doc.groupId}) não corresponde ao JID do WhatsApp (${activeGroup.jid})!`);
+  }
 
   if (!doc.storedFileName.includes('NF_123456_ABC')) {
     throw new Error(`Nome amigável incorreto: ${doc.storedFileName}`);

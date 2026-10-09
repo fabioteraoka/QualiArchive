@@ -395,7 +395,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
   }
 
   public async toggleGroup(idOrJid: string): Promise<WhitelistGroup | undefined> {
-    const group = this.getGroupByIdOrName(idOrJid);
+    const group = this.getGroupByJidOrId(idOrJid);
     if (!group) return undefined;
     group.status = group.status === 'ATIVO' ? 'INATIVO' : 'ATIVO';
     group.updatedAt = new Date().toISOString();
@@ -433,7 +433,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
     idOrJid: string,
     updates: { name?: string; description?: string; status?: 'ATIVO' | 'INATIVO' }
   ): Promise<WhitelistGroup | undefined> {
-    const group = this.getGroupByIdOrName(idOrJid);
+    const group = this.getGroupByJidOrId(idOrJid);
     if (!group) return undefined;
     if (updates.name && updates.name.trim()) group.name = updates.name.trim();
     if (updates.description !== undefined) group.description = updates.description.trim();
@@ -546,7 +546,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
   }
 
   public async deauthorizeDetectedGroup(jid: string): Promise<WhitelistGroup | undefined> {
-    const group = this.getGroupByIdOrName(jid);
+    const group = this.getGroupByJidOrId(jid);
     if (!group) return undefined;
     group.status = 'INATIVO';
     group.authorized = false;
@@ -677,7 +677,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
   }
 
   public toggleGroupStatus(idOrJid: string): WhitelistGroup | undefined {
-    const group = this.getGroupByIdOrName(idOrJid);
+    const group = this.getGroupByJidOrId(idOrJid);
     if (!group) return undefined;
     group.status = group.status === 'ATIVO' ? 'INATIVO' : 'ATIVO';
     group.updatedAt = new Date().toISOString();

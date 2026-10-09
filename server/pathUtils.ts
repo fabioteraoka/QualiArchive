@@ -24,13 +24,10 @@ export function resolveConfigPath(rawPath: string | undefined, defaultRelative: 
   // Se estiver fora do Windows e receber um caminho Windows real (ex: C:\QualiArchive\...)
   if (/^[a-zA-Z]:/.test(cleaned)) {
     const storageMode = (process.env.STORAGE_MODE || 'local').trim().toLowerCase();
-    if (storageMode === 'local' && process.env.NODE_ENV === 'production') {
-      throw new Error('QualiArchive em modo local requer execução do backend no Windows.');
+    if (storageMode === 'local') {
+      throw new Error(`[ERRO FATAL DE CONFIGURAÇÃO] QualiArchive em modo local requer execução nativa no Windows para o caminho "${cleaned}". Não é permitido fallback silencioso ou emulação no Linux.`);
     }
-    console.warn('[AVISO] QualiArchive em modo local requer execução do backend no Windows. Utilizando isolamento em modo dev/fallback.');
-    const driveLetter = cleaned[0].toUpperCase();
-    const subPath = cleaned.substring(2).replace(/\\/g, '/').replace(/^\/+/, '');
-    return path.join(process.cwd(), 'data', 'dev_storage', driveLetter, subPath);
+    return path.resolve(process.cwd(), defaultRelative);
   }
 
   return path.isAbsolute(cleaned) ? cleaned : path.resolve(process.cwd(), cleaned);

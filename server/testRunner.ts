@@ -245,17 +245,18 @@ export class TestRunnerService {
     const now = new Date().toISOString();
 
     // Ensure authorized test group exists and is active for testing
-    const testGrp = db.getGroupByIdOrName('grp_01');
+    const testGrp = (db.getGroupByJid ? db.getGroupByJid('120363024829384729@g.us') : undefined) || (db.getGroupById ? db.getGroupById('grp_01') : undefined) || (db.getGroupByJidOrId ? db.getGroupByJidOrId('120363024829384729@g.us') : undefined);
     if (testGrp && testGrp.status !== 'ATIVO') {
-      await db.updateGroup('grp_01', { status: 'ATIVO' });
+      await db.updateGroup(testGrp.id, { status: 'ATIVO' });
     }
+    const testJid = testGrp?.jid || '120363024829384729@g.us';
 
     try {
       switch (testId) {
         case 1: {
           const buffer = createSinglePagePdfBuffer();
           const res = await agent.processIncomingAttachment({
-            groupId: 'grp_01',
+            groupId: testJid,
             groupName: 'IMPACTO - TESTE',
             senderId: '5511998881111@s.whatsapp.net',
             senderName: 'Carlos Engenharia',
@@ -278,7 +279,7 @@ export class TestRunnerService {
         case 2: {
           const buffer = createThreePagePdfBuffer();
           const res = await agent.processIncomingAttachment({
-            groupId: 'grp_01',
+            groupId: testJid,
             groupName: 'IMPACTO - TESTE',
             senderId: '5511998882222@s.whatsapp.net',
             senderName: 'João Operador',
@@ -301,7 +302,7 @@ export class TestRunnerService {
         case 3: {
           const buffer = createJpegBuffer('Nitido');
           const res = await agent.processIncomingAttachment({
-            groupId: 'grp_01',
+            groupId: testJid,
             groupName: 'IMPACTO - TESTE',
             senderId: '5511998883333@s.whatsapp.net',
             senderName: 'Marcos Fiscal',
@@ -324,7 +325,7 @@ export class TestRunnerService {
         case 4: {
           const buffer = createJpegBuffer('Desfocada');
           const res = await agent.processIncomingAttachment({
-            groupId: 'grp_01',
+            groupId: testJid,
             groupName: 'IMPACTO - TESTE',
             senderId: '5511998884444@s.whatsapp.net',
             senderName: 'Equipe Campo 02',
@@ -347,7 +348,7 @@ export class TestRunnerService {
         case 5: {
           const buffer = createJpegBuffer('Inclinada');
           const res = await agent.processIncomingAttachment({
-            groupId: 'grp_01',
+            groupId: testJid,
             groupName: 'IMPACTO - TESTE',
             senderId: '5511998885555@s.whatsapp.net',
             senderName: 'Lucas Manutenção',
@@ -370,7 +371,7 @@ export class TestRunnerService {
         case 6: {
           const buffer = createPngBuffer();
           const res = await agent.processIncomingAttachment({
-            groupId: 'grp_01',
+            groupId: testJid,
             groupName: 'IMPACTO - TESTE',
             senderId: '5511998886666@s.whatsapp.net',
             senderName: 'Engenharia Impacto',
@@ -393,7 +394,7 @@ export class TestRunnerService {
         case 7: {
           const buffer = createZipBasedDocBuffer('DOCX');
           const res = await agent.processIncomingAttachment({
-            groupId: 'grp_01',
+            groupId: testJid,
             groupName: 'IMPACTO - TESTE',
             senderId: '5511998887777@s.whatsapp.net',
             senderName: 'Amanda Qualidade',
@@ -405,7 +406,7 @@ export class TestRunnerService {
           if (res.success && res.document) {
             test.status = 'PASSED';
             test.documentId = res.document.id;
-            test.resultDetails = `Sucesso! Documento DOCX registrado e salvo em /storage | ID: ${res.document.id}`;
+            test.resultDetails = `Sucesso! Documento DOCX registrado e salvo no storage | ID: ${res.document.id}`;
           } else {
             test.status = 'FAILED';
             test.resultDetails = res.error;
@@ -416,7 +417,7 @@ export class TestRunnerService {
         case 8: {
           const buffer = createZipBasedDocBuffer('XLSX');
           const res = await agent.processIncomingAttachment({
-            groupId: 'grp_01',
+            groupId: testJid,
             groupName: 'IMPACTO - TESTE',
             senderId: '5511998888888@s.whatsapp.net',
             senderName: 'Roberto Logística',
@@ -440,7 +441,7 @@ export class TestRunnerService {
           // Re-send the exact buffer of TESTE 1
           const buffer = createSinglePagePdfBuffer();
           const res = await agent.processIncomingAttachment({
-            groupId: 'grp_01',
+            groupId: testJid,
             groupName: 'IMPACTO - TESTE',
             senderId: '5511998889999@s.whatsapp.net',
             senderName: 'Carlos Reenvio',
@@ -463,7 +464,7 @@ export class TestRunnerService {
         case 10: {
           const buffer = createSinglePagePdfBuffer();
           const res = await agent.processIncomingAttachment({
-            groupId: 'grupo_externo_999',
+            groupId: '120363000000000999@g.us',
             groupName: 'GRUPO NÃO AUTORIZADO - EXTERNO',
             senderId: '5511911112222@s.whatsapp.net',
             senderName: 'Desconhecido',
@@ -486,7 +487,7 @@ export class TestRunnerService {
           // Send 3 files in rapid burst sequence
           const promises = [
             agent.processIncomingAttachment({
-              groupId: 'grp_01',
+              groupId: testJid,
               groupName: 'IMPACTO - TESTE',
               senderId: '5511999990001@s.whatsapp.net',
               senderName: 'Operador 1',
@@ -495,7 +496,7 @@ export class TestRunnerService {
               fileBuffer: Buffer.from('%PDF-1.4 Burst File A', 'utf-8'),
             }),
             agent.processIncomingAttachment({
-              groupId: 'grp_01',
+              groupId: testJid,
               groupName: 'IMPACTO - TESTE',
               senderId: '5511999990002@s.whatsapp.net',
               senderName: 'Operador 2',
@@ -504,7 +505,7 @@ export class TestRunnerService {
               fileBuffer: Buffer.from('%PDF-1.4 Burst File B', 'utf-8'),
             }),
             agent.processIncomingAttachment({
-              groupId: 'grp_01',
+              groupId: testJid,
               groupName: 'IMPACTO - TESTE',
               senderId: '5511999990003@s.whatsapp.net',
               senderName: 'Operador 3',

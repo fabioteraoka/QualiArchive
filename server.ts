@@ -39,9 +39,6 @@ async function startServer() {
 
   // Diretório raiz físico centralizado (CONFIG.resolvedArchivePath / LOCAL_ARCHIVE_PATH - Seção 17)
   const activePath = CONFIG.resolvedArchivePath;
-  if (typeof (storage as any).setBaseDir === 'function') {
-    (storage as any).setBaseDir(activePath);
-  }
 
   // Criação preventiva dos diretórios oficiais no sistema de arquivos local
   try {
@@ -171,7 +168,7 @@ async function startServer() {
   const handleGetGroupMetadata = async (req: Request, res: Response) => {
     const jid = decodeURIComponent(req.params.jid);
     const meta = await baileysConnector.fetchGroupMetadata(jid);
-    const existingGroup = db.getGroupByIdOrName(jid);
+    const existingGroup = db.getGroupByJidOrId(jid);
     const detected = db.getDetectedGroups().find((d) => d.jid === jid);
 
     const subject = meta?.subject || existingGroup?.name || detected?.name || 'Nome indisponível';
@@ -199,7 +196,7 @@ async function startServer() {
     const meta = await baileysConnector.fetchGroupMetadata(jid);
 
     if (meta && meta.subject) {
-      const existingGroup = db.getGroupByIdOrName(jid);
+      const existingGroup = db.getGroupByJidOrId(jid);
       res.json({
         success: true,
         message: `Nome atualizado com sucesso para '${meta.subject}'.`,
@@ -211,7 +208,7 @@ async function startServer() {
       return;
     }
 
-    const currentName = db.getGroupByIdOrName(jid)?.name || db.getDetectedGroups().find(d => d.jid === jid)?.name || 'Nome indisponível';
+    const currentName = db.getGroupByJidOrId(jid)?.name || db.getDetectedGroups().find(d => d.jid === jid)?.name || 'Nome indisponível';
     res.json({
       success: false,
       message: 'Não foi possível consultar os metadados no WhatsApp. Verifique se o WhatsApp está conectado.',
@@ -433,7 +430,7 @@ async function startServer() {
       }
     }
     // Fallback: busca pelo JID e inativa
-    const existing = db.getGroupByIdOrName(jid);
+    const existing = db.getGroupByJidOrId(jid);
     if (existing) {
       const updated = await db.updateGroup(existing.id, { status: 'INATIVO' });
       res.json({
@@ -583,20 +580,16 @@ async function startServer() {
 
   // GET /api/storage/config
   app.get('/api/storage/config', (req: Request, res: Response) => {
-    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
-    const configuredPath = typeof (storage as any).getConfiguredPath === 'function'
-      ? (storage as any).getConfiguredPath()
-      : (typeof (db as any).getMeta === 'function' ? (db as any).getMeta('storagePath') : currentBaseDir);
-    const defaultPath = CONFIG.configuredArchiveRoot;
+    const currentBaseDir = CONFIG.resolvedArchivePath;
+    const configuredPath = CONFIG.configuredArchiveRoot;
     const stats = getStorageFolderStats(currentBaseDir);
-    const customPath = typeof (db as any).getMeta === 'function' ? (db as any).getMeta('storagePath') : undefined;
 
     res.json({
-      currentPath: configuredPath || currentBaseDir,
-      configuredPath: configuredPath || currentBaseDir,
+      currentPath: configuredPath,
+      configuredPath,
       physicalPath: currentBaseDir,
-      defaultPath,
-      isCustom: Boolean(customPath && customPath !== defaultPath),
+      defaultPath: CONFIG.configuredArchiveRoot,
+      isCustom: false,
       exists: fs.existsSync(currentBaseDir),
       totalFiles: stats.totalFiles,
       totalSizeBytes: stats.totalSizeBytes,
@@ -604,63 +597,28 @@ async function startServer() {
     });
   });
 
-  // POST /api/storage/config
+  // POST /api/storage/config (Informativo - alteração dinâmica desativada conforme arquitetura oficial)
   app.post('/api/storage/config', (req: Request, res: Response) => {
-    const { path: newPath } = req.body;
-    if (!newPath || typeof newPath !== 'string' || !newPath.trim()) {
-      res.status(400).json({ error: 'Caminho da pasta é obrigatório.' });
-      return;
-    }
+    const currentBaseDir = CONFIG.resolvedArchivePath;
+    const stats = getStorageFolderStats(currentBaseDir);
 
-    try {
-      const cleanPath = newPath.trim().replace(/^["']|["']$/g, '').trim();
-      let configured = cleanPath;
-      let physicalDir = cleanPath;
-
-      if (typeof (storage as any).setBaseDir === 'function') {
-        configured = (storage as any).setBaseDir(cleanPath);
-        physicalDir = (storage as any).getBaseDir();
-      } else {
-        const resolved = resolveConfigPath(cleanPath, 'data/arquivos');
-        physicalDir = resolved;
-        if (!fs.existsSync(resolved)) {
-          fs.mkdirSync(resolved, { recursive: true });
-        }
-      }
-
-      if (typeof (db as any).setMeta === 'function') {
-        (db as any).setMeta('storagePath', cleanPath);
-      }
-
-      db.addLog({
-        step: 'STORAGE_PATH_ATUALIZADO',
-        message: `Diretório de gravação de arquivos alterado para: ${cleanPath}`,
-        level: 'INFO',
-        details: { newPath: cleanPath, physicalDir },
-      });
-
-      const stats = getStorageFolderStats(physicalDir);
-
-      res.json({
-        success: true,
-        message: `Pasta de gravação atualizada com sucesso para: ${cleanPath}`,
-        currentPath: cleanPath,
-        configuredPath: cleanPath,
-        physicalPath: physicalDir,
-        exists: fs.existsSync(physicalDir),
-        totalFiles: stats.totalFiles,
-        totalSizeBytes: stats.totalSizeBytes,
-      });
-    } catch (err: any) {
-      console.error('[StorageConfig] Erro ao alterar pasta:', err);
-      res.status(500).json({ error: `Não foi possível configurar a pasta: ${err?.message || err}` });
-    }
+    res.json({
+      success: false,
+      message: 'Alteração dinâmica da raiz física desativada. A raiz oficial é definida exclusivamente por LOCAL_ARCHIVE_PATH.',
+      currentPath: CONFIG.configuredArchiveRoot,
+      configuredPath: CONFIG.configuredArchiveRoot,
+      physicalPath: currentBaseDir,
+      exists: fs.existsSync(currentBaseDir),
+      totalFiles: stats.totalFiles,
+      totalSizeBytes: stats.totalSizeBytes,
+      platform: process.platform,
+    });
   });
 
   // POST /api/storage/verify
   app.post('/api/storage/verify', (req: Request, res: Response) => {
     try {
-      const physicalDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+      const physicalDir = CONFIG.resolvedArchivePath;
       if (!fs.existsSync(physicalDir)) {
         fs.mkdirSync(physicalDir, { recursive: true });
       }
@@ -682,7 +640,7 @@ async function startServer() {
 
   // GET /api/storage/explore
   app.get('/api/storage/explore', (req: Request, res: Response) => {
-    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+    const currentBaseDir = CONFIG.resolvedArchivePath;
     if (!fs.existsSync(currentBaseDir)) {
       res.json({
         currentPath: currentBaseDir,
@@ -754,8 +712,8 @@ async function startServer() {
 
   // POST /api/storage/open-folder
   app.post('/api/storage/open-folder', (req: Request, res: Response) => {
-    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
-    const configuredPath = typeof (storage as any).getConfiguredPath === 'function' ? (storage as any).getConfiguredPath() : currentBaseDir;
+    const currentBaseDir = CONFIG.resolvedArchivePath;
+    const configuredPath = CONFIG.configuredArchiveRoot;
     const isWindows = process.platform === 'win32';
 
     if (isWindows) {
@@ -789,7 +747,7 @@ async function startServer() {
       res.status(400).json({ error: 'Parâmetro path é obrigatório.' });
       return;
     }
-    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+    const currentBaseDir = CONFIG.resolvedArchivePath;
     const safeRel = path.normalize(rawPath).replace(/^(\.\.[\/\\])+/, '');
     const candidate1 = path.join(currentBaseDir, safeRel);
     const candidate2 = path.isAbsolute(rawPath) ? rawPath : '';
@@ -813,7 +771,7 @@ async function startServer() {
   // GET /api/storage/download-all-zip (Download entire storage folder as ZIP)
   app.get('/api/storage/download-all-zip', (req: Request, res: Response) => {
     try {
-      const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+      const currentBaseDir = CONFIG.resolvedArchivePath;
       if (!fs.existsSync(currentBaseDir)) {
         res.status(404).json({ error: 'A pasta de armazenamento ainda não foi criada.' });
         return;
@@ -837,7 +795,7 @@ async function startServer() {
   // GET /documents/:path(*)/download fallback
   app.get('/documents/:path(*)/download', (req: Request, res: Response) => {
     const relPath = req.params.path;
-    const currentBaseDir = typeof (storage as any).getBaseDir === 'function' ? (storage as any).getBaseDir() : path.join(process.cwd(), 'data/arquivos');
+    const currentBaseDir = CONFIG.resolvedArchivePath;
     const safeRel = path.normalize(relPath).replace(/^(\.\.[\/\\])+/, '');
     const targetFile = path.join(currentBaseDir, safeRel);
     if (fs.existsSync(targetFile) && fs.statSync(targetFile).isFile()) {
@@ -911,9 +869,7 @@ async function startServer() {
         return;
       }
 
-      const grp = (db as any).getGroupByJidOrId
-        ? (db as any).getGroupByJidOrId(targetIdentifier)
-        : db.getGroupByIdOrName(targetIdentifier);
+      const grp = db.getGroupByJidOrId(targetIdentifier);
 
       if (!grp) {
         res.status(403).json({ error: `Grupo '${targetIdentifier}' não consta na lista autorizada.` });
@@ -1275,7 +1231,7 @@ async function startServer() {
 
     // Process attachment preserving original bytes, calculating hash, registering metadata
     const result = await agent.processIncomingAttachment({
-      groupId: authCheck.group?.id || remoteJid,
+      groupId: remoteJid,
       groupName: authCheck.group?.name || remoteJid,
       senderId,
       senderName: pushName,

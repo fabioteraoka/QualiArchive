@@ -188,27 +188,54 @@ export class ExportService {
         }
       }
 
-      if (physicalPath && fs.existsSync(physicalPath)) {
-        // Calcular SHA-256 via stream sem carregar todo o arquivo na RAM (Seção 24 e 25)
-        const calculatedSha = await computeFileSha256(physicalPath);
-        if (calculatedSha.toLowerCase() === doc.sha256.toLowerCase()) {
-          hashesMatched += 1;
-        } else {
-          console.warn(`[Export] Divergência de hash SHA-256 no documento ${doc.id}: registrado=${doc.sha256}, arquivo=${calculatedSha}`);
+      if (!physicalPath || !fs.existsSync(physicalPath)) {
+        const errorMsg = `[FALHA_INTEGRIDADE] Arquivo físico não encontrado para o documento ${doc.id} (${doc.originalFileName}, caminho: ${physicalPath || doc.storagePath}). Exportação abortada.`;
+        console.error(`[Export] ${errorMsg}`);
+        db.addLog({
+          step: 'FALHA_INTEGRIDADE',
+          message: errorMsg,
+          level: 'ERROR',
+          documentId: doc.id,
+          groupId: doc.groupId,
+        });
+        outputStream.destroy();
+        if (fs.existsSync(zipLocalPath)) {
+          try { fs.unlinkSync(zipLocalPath); } catch (_) {}
         }
-
-        // Adicionar ao ZIP via STREAM (Seção 24)
-        if (!addedEntries.has(relativeZipPath)) {
-          addedEntries.add(relativeZipPath);
-          archive.append(fs.createReadStream(physicalPath), { name: relativeZipPath });
-        }
-
-        // Formato oficial do checksum: <sha256>  arquivos/<grupo>/YYYY/MM/DD/arquivo.ext (Seção 25)
-        checksumLines.push(`${calculatedSha}  ${relativeZipPath}`);
-      } else {
-        console.error(`[Export] Arquivo físico não encontrado para documento ${doc.id} (caminho: ${physicalPath || doc.storagePath})`);
-        checksumLines.push(`${doc.sha256}  ${relativeZipPath} (ARQUIVO_FISICO_NAO_ENCONTRADO)`);
+        throw new Error(errorMsg);
       }
+
+      // Calcular SHA-256 via stream sem carregar todo o arquivo na RAM (Seção 24 e 25)
+      const calculatedSha = await computeFileSha256(physicalPath);
+      if (calculatedSha.toLowerCase() !== doc.sha256.toLowerCase()) {
+        const errorMsg = `[FALHA_INTEGRIDADE] Divergência de hash SHA-256 no documento ${doc.id} (${doc.originalFileName}): SQLite=${doc.sha256}, Físico=${calculatedSha}. Exportação abortada imediatamente.`;
+        console.error(`[Export] ${errorMsg}`);
+        db.addLog({
+          step: 'FALHA_INTEGRIDADE',
+          message: errorMsg,
+          level: 'ERROR',
+          documentId: doc.id,
+          groupId: doc.groupId,
+          details: { expectedSha: doc.sha256, physicalSha: calculatedSha },
+        });
+        outputStream.destroy();
+        if (fs.existsSync(zipLocalPath)) {
+          try { fs.unlinkSync(zipLocalPath); } catch (_) {}
+        }
+        throw new Error(errorMsg);
+      }
+
+      hashesMatched += 1;
+
+      // Adicionar ao ZIP via STREAM (Seção 24)
+      if (!addedEntries.has(relativeZipPath)) {
+        addedEntries.add(relativeZipPath);
+        archive.append(fs.createReadStream(physicalPath), { name: relativeZipPath });
+      }
+
+      // Formato oficial do checksum: <sha256>  arquivos/<grupo>/YYYY/MM/DD/arquivo.ext (Seção 25)
+      // SQLite SHA == Físico SHA == ZIP SHA == checksums.sha256
+      checksumLines.push(`${doc.sha256.toLowerCase()}  ${relativeZipPath}`);
     }
 
     // 3. documents.json
@@ -654,6 +681,100 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
         hashesMatched,
         error: `Arquivos obrigatórios ausentes no ZIP: ${missingEntries.join(', ')}`,
       };
+    }
+
+    // Seção 28: Validação bidirecional estrita com SQLite (ZIP == SQLite == Físico == Manifesto)
+    const physicalArchiveEntries = entries.filter(
+      (e) => !e.isDirectory && e.entryName.startsWith('arquivos/')
+    );
+
+    // 1. Quantidade de entradas físicas de documentos no ZIP deve ser exatamente igual ao SQLite
+    if (physicalArchiveEntries.length !== expectedDocuments.length) {
+      return {
+        valid: false,
+        entriesCount: entries.length,
+        entries: Array.from(entryNames),
+        missingEntries: [],
+        hashesMatched,
+        error: `Inconsistência de quantidade: ZIP contém ${physicalArchiveEntries.length} arquivo(s) em arquivos/, mas SQLite esperava ${expectedDocuments.length} documento(s).`,
+      };
+    }
+
+    // 2. Nenhuma entrada física duplicada
+    const uniqueArchiveNames = new Set(physicalArchiveEntries.map((e) => e.entryName));
+    if (uniqueArchiveNames.size !== physicalArchiveEntries.length) {
+      return {
+        valid: false,
+        entriesCount: entries.length,
+        entries: Array.from(entryNames),
+        missingEntries: [],
+        hashesMatched,
+        error: 'Entradas duplicadas detectadas dentro do diretório arquivos/ no pacote ZIP.',
+      };
+    }
+
+    // 3. Todo documento do SQLite deve ter seu arquivo correspondente no ZIP com SHA coincidente
+    const manifestHashMap = new Map<string, string>();
+    for (const line of checksumLines) {
+      const match = line.match(/^([a-fA-F0-9]{64})\s+(.+)$/);
+      if (match) {
+        manifestHashMap.set(match[2].trim().replace(/\\/g, '/'), match[1].toLowerCase());
+      }
+    }
+
+    for (const doc of expectedDocuments) {
+      const fileName = doc.storedFileName || doc.originalFileName;
+      const matchedEntry = physicalArchiveEntries.find((e) =>
+        e.entryName.endsWith(`/${fileName}`) || (doc.storagePath && e.entryName.endsWith(doc.storagePath.replace(/\\/g, '/')))
+      );
+
+      if (!matchedEntry) {
+        return {
+          valid: false,
+          entriesCount: entries.length,
+          entries: Array.from(entryNames),
+          missingEntries: [doc.storedFileName || doc.id],
+          hashesMatched,
+          error: `Documento ${doc.id} (${doc.originalFileName}) esperado pelo SQLite não possui arquivo físico correspondente no ZIP.`,
+        };
+      }
+
+      // Validar SHA do arquivo no ZIP com o doc.sha256 do SQLite
+      const fileBuffer = zip.readFile(matchedEntry.entryName);
+      if (!fileBuffer) {
+        return {
+          valid: false,
+          entriesCount: entries.length,
+          entries: Array.from(entryNames),
+          missingEntries: [matchedEntry.entryName],
+          hashesMatched,
+          error: `Não foi possível ler o arquivo '${matchedEntry.entryName}' do ZIP para validação com o SQLite.`,
+        };
+      }
+      const zipSha = crypto.createHash('sha256').update(fileBuffer).digest('hex').toLowerCase();
+      if (zipSha !== doc.sha256.toLowerCase()) {
+        return {
+          valid: false,
+          entriesCount: entries.length,
+          entries: Array.from(entryNames),
+          missingEntries: [],
+          hashesMatched,
+          error: `Divergência de hash entre ZIP (${zipSha}) e SQLite (${doc.sha256}) para o documento ${doc.id}.`,
+        };
+      }
+
+      // Validar que o hash no checksums.sha256 é igual ao doc.sha256 do SQLite
+      const manifestSha = manifestHashMap.get(matchedEntry.entryName);
+      if (!manifestSha || manifestSha !== doc.sha256.toLowerCase()) {
+        return {
+          valid: false,
+          entriesCount: entries.length,
+          entries: Array.from(entryNames),
+          missingEntries: [],
+          hashesMatched,
+          error: `Divergência entre o manifesto checksums.sha256 (${manifestSha}) e o SQLite (${doc.sha256}) para o documento ${doc.id}.`,
+        };
+      }
     }
 
     return {

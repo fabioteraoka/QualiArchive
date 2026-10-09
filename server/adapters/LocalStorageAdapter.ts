@@ -39,24 +39,10 @@ export class LocalStorageAdapter implements StorageAdapter {
     return this.configuredPath || CONFIG.resolvedArchivePath;
   }
 
-  public setBaseDir(newBaseDir: string): string {
-    const clean = (newBaseDir || '').trim().replace(/^["']|["']$/g, '').trim();
-    this.configuredPath = clean || CONFIG.resolvedArchivePath;
-    try {
-      const resolved = resolveConfigPath(this.configuredPath, 'data/arquivos');
-      if (!fs.existsSync(resolved)) {
-        fs.mkdirSync(resolved, { recursive: true });
-      }
-      this.baseDir = resolved;
-    } catch (mkdirErr) {
-      console.warn('[LocalStorage] Aviso ao criar pasta física:', mkdirErr);
-      const safeFallback = path.join(process.cwd(), 'data', 'arquivos');
-      if (!fs.existsSync(safeFallback)) {
-        fs.mkdirSync(safeFallback, { recursive: true });
-      }
-      this.baseDir = safeFallback;
-    }
-    return this.configuredPath;
+  public setBaseDir(_newBaseDir?: string): string {
+    // A raiz deve vir exclusivamente de CONFIG.resolvedArchivePath / LOCAL_ARCHIVE_PATH.
+    // Não é permitida a alteração dinâmica da raiz física em tempo de execução.
+    return this.baseDir;
   }
 
   public computeSha256(buffer: Buffer): string {
@@ -185,11 +171,11 @@ export class LocalStorageAdapter implements StorageAdapter {
 
   public async getStoredFile(
     storagePath: string,
-    storedFileName: string,
-    localDocId?: string,
+    _storedFileName?: string,
+    _localDocId?: string,
     physicalPath?: string
   ): Promise<{ buffer: Buffer; filePath?: string } | null> {
-    // 0. Se physicalPath direto for fornecido e existir no disco
+    // Prioridade 1: physicalPath registrado no documento, se válido e existente
     if (physicalPath && fs.existsSync(physicalPath)) {
       try {
         const stat = fs.statSync(physicalPath);
@@ -199,73 +185,22 @@ export class LocalStorageAdapter implements StorageAdapter {
       } catch (_) {}
     }
 
-    // 1. Verificar caminho direto em baseDir (data/arquivos)
-    const candidates = [
-      path.isAbsolute(storagePath) ? storagePath : path.join(this.baseDir, storagePath),
-      path.join(this.baseDir, storedFileName),
-      path.join(process.cwd(), 'data', 'arquivos', storagePath),
-      path.join(process.cwd(), 'data', 'arquivos', storedFileName),
-      // Legado em storage/
-      path.join(process.cwd(), 'storage', storagePath),
-      path.join(process.cwd(), storagePath),
-    ];
-
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        const stat = fs.statSync(candidate);
-        if (stat.isFile()) {
-          return { buffer: fs.readFileSync(candidate), filePath: candidate };
-        }
-        if (stat.isDirectory()) {
-          const directFile = path.join(candidate, storedFileName);
-          if (fs.existsSync(directFile) && fs.statSync(directFile).isFile()) {
-            return { buffer: fs.readFileSync(directFile), filePath: directFile };
+    // Prioridade 2: CONFIG.resolvedArchivePath + storagePath relativo
+    if (storagePath) {
+      const resolved = path.isAbsolute(storagePath)
+        ? storagePath
+        : path.join(this.baseDir, storagePath);
+      if (fs.existsSync(resolved)) {
+        try {
+          const stat = fs.statSync(resolved);
+          if (stat.isFile()) {
+            return { buffer: fs.readFileSync(resolved), filePath: resolved };
           }
-          const files = fs.readdirSync(candidate);
-          const anyMatch = files.find((f) => !f.endsWith('.meta.json') && !f.endsWith('.json'));
-          if (anyMatch) {
-            const anyPath = path.join(candidate, anyMatch);
-            if (fs.statSync(anyPath).isFile()) {
-              return { buffer: fs.readFileSync(anyPath), filePath: anyPath };
-            }
-          }
-        }
+        } catch (_) {}
       }
     }
 
-    // 2. Busca recursiva por docId ou storedFileName
-    const searchDirs = [
-      this.baseDir,
-      path.join(process.cwd(), 'data'),
-      path.join(process.cwd(), 'storage'),
-    ];
-    for (const sDir of searchDirs) {
-      if (!fs.existsSync(sDir)) continue;
-
-      const findRecursive = (dir: string): string | null => {
-        const entries = fs.readdirSync(dir, { withFileTypes: true });
-        for (const entry of entries) {
-          const full = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            if (localDocId && entry.name === localDocId) {
-              const fileInDir = path.join(full, storedFileName);
-              if (fs.existsSync(fileInDir) && fs.statSync(fileInDir).isFile()) return fileInDir;
-            }
-            const found = findRecursive(full);
-            if (found) return found;
-          } else if (entry.isFile() && entry.name === storedFileName) {
-            return full;
-          }
-        }
-        return null;
-      };
-
-      const foundPath = findRecursive(sDir);
-      if (foundPath) {
-        return { buffer: fs.readFileSync(foundPath), filePath: foundPath };
-      }
-    }
-
+    // Se não encontrar nas duas fontes oficiais, não procurar em diretórios legados
     return null;
   }
 

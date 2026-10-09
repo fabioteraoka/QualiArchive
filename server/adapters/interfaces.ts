@@ -90,8 +90,8 @@ export interface DatabaseAdapter {
   getGroups(): WhitelistGroup[];
   getGroupByJid?(jid: string): WhitelistGroup | undefined;
   getGroupById?(id: string): WhitelistGroup | undefined;
-  getGroupByJidOrId?(jidOrId: string): WhitelistGroup | undefined;
-  getGroupByIdOrName(idOrName: string): WhitelistGroup | undefined;
+  getGroupByJidOrId(jidOrId: string): WhitelistGroup | undefined;
+  getGroupByIdOrName?(idOrName: string): WhitelistGroup | undefined;
   isGroupAuthorized(groupIdOrName: string): { authorized: boolean; group?: WhitelistGroup; reason?: string };
   addGroup(name: string, description?: string, jid?: string): Promise<WhitelistGroup> | WhitelistGroup;
   toggleGroup(idOrJid: string): Promise<WhitelistGroup | undefined>;
