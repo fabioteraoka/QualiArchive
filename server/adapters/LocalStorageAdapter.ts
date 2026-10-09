@@ -20,8 +20,8 @@ export class LocalStorageAdapter implements StorageAdapter {
   private baseDir: string;
   private configuredPath: string = CONFIG.resolvedArchivePath;
 
-  constructor(baseDir?: string) {
-    this.baseDir = baseDir || CONFIG.resolvedArchivePath;
+  constructor() {
+    this.baseDir = CONFIG.resolvedArchivePath;
     if (!fs.existsSync(this.baseDir)) {
       try {
         fs.mkdirSync(this.baseDir, { recursive: true });
@@ -37,12 +37,6 @@ export class LocalStorageAdapter implements StorageAdapter {
 
   public getConfiguredPath(): string {
     return this.configuredPath || CONFIG.resolvedArchivePath;
-  }
-
-  public setBaseDir(_newBaseDir?: string): string {
-    // A raiz deve vir exclusivamente de CONFIG.resolvedArchivePath / LOCAL_ARCHIVE_PATH.
-    // Não é permitida a alteração dinâmica da raiz física em tempo de execução.
-    return this.baseDir;
   }
 
   public computeSha256(buffer: Buffer): string {
@@ -175,22 +169,34 @@ export class LocalStorageAdapter implements StorageAdapter {
     _localDocId?: string,
     physicalPath?: string
   ): Promise<{ buffer: Buffer; filePath?: string } | null> {
-    // Prioridade 1: physicalPath registrado no documento, se válido e existente
+    const resolvedBase = path.resolve(this.baseDir);
+
+    // Prioridade 1: physicalPath registrado no documento, se válido, existente E dentro da raiz oficial
     if (physicalPath && fs.existsSync(physicalPath)) {
-      try {
-        const stat = fs.statSync(physicalPath);
-        if (stat.isFile()) {
-          return { buffer: fs.readFileSync(physicalPath), filePath: physicalPath };
-        }
-      } catch (_) {}
+      const resolvedPhysical = path.resolve(physicalPath);
+      const relToRoot = path.relative(resolvedBase, resolvedPhysical);
+      const isInside = !relToRoot.startsWith('..') && !path.isAbsolute(relToRoot);
+
+      if (isInside) {
+        try {
+          const stat = fs.statSync(resolvedPhysical);
+          if (stat.isFile()) {
+            return { buffer: fs.readFileSync(resolvedPhysical), filePath: resolvedPhysical };
+          }
+        } catch (_) {}
+      }
     }
 
     // Prioridade 2: CONFIG.resolvedArchivePath + storagePath relativo
     if (storagePath) {
       const resolved = path.isAbsolute(storagePath)
-        ? storagePath
-        : path.join(this.baseDir, storagePath);
-      if (fs.existsSync(resolved)) {
+        ? path.resolve(storagePath)
+        : path.resolve(this.baseDir, storagePath);
+
+      const relToRoot = path.relative(resolvedBase, resolved);
+      const isInside = !relToRoot.startsWith('..') && !path.isAbsolute(relToRoot);
+
+      if (isInside && fs.existsSync(resolved)) {
         try {
           const stat = fs.statSync(resolved);
           if (stat.isFile()) {
@@ -200,7 +206,7 @@ export class LocalStorageAdapter implements StorageAdapter {
       }
     }
 
-    // Se não encontrar nas duas fontes oficiais, não procurar em diretórios legados
+    // Se não encontrar nas duas fontes oficiais dentro da raiz, não procurar em diretórios legados
     return null;
   }
 

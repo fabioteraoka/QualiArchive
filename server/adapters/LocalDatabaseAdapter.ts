@@ -359,8 +359,17 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
 
   public isGroupAuthorized(groupIdOrJid: string): { authorized: boolean; group?: WhitelistGroup; reason?: string } {
     const trimmed = (groupIdOrJid || '').trim();
-    // Busca estritamente por JID ou ID interno (nunca por nome)
-    const group = this.getGroupByJidOrId(trimmed);
+    if (!trimmed) {
+      return { authorized: false, reason: 'Identificador do grupo (JID) não fornecido.' };
+    }
+
+    // REGRA DEFINITIVA: ID interno (grp_...) NUNCA pode autorizar capturas do WhatsApp
+    if (trimmed.startsWith('grp_')) {
+      return { authorized: false, reason: 'GRUPO_NAO_AUTORIZADO: ID interno técnico não é identidade WhatsApp válida.' };
+    }
+
+    // Busca estritamente pelo JID real do WhatsApp
+    const group = this.getGroupByJid(trimmed);
 
     if (!group) {
       return { authorized: false, reason: 'GRUPO_NAO_AUTORIZADO' };

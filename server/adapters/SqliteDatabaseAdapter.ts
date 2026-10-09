@@ -687,10 +687,17 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
 
   public isGroupAuthorized(groupIdOrJid: string): { authorized: boolean; group?: WhitelistGroup; reason?: string } {
     if (!groupIdOrJid) {
-      return { authorized: false, reason: 'Identificador do grupo não fornecido.' };
+      return { authorized: false, reason: 'Identificador do grupo (JID) não fornecido.' };
     }
-    // Procura o grupo SOMENTE por JID real ou ID interno (nunca por nome)
-    const group = this.getGroupByJidOrId(groupIdOrJid);
+    const cleanJid = groupIdOrJid.trim();
+
+    // REGRA DEFINITIVA: ID interno (grp_...) NUNCA pode autorizar capturas do WhatsApp
+    if (cleanJid.startsWith('grp_')) {
+      return { authorized: false, reason: 'ID interno técnico não é uma identidade WhatsApp válida para autorização.' };
+    }
+
+    // Procura o grupo EXCLUSIVAMENTE pelo JID real do WhatsApp
+    const group = this.getGroupByJid(cleanJid);
     if (!group) {
       return { authorized: false, reason: 'Grupo não cadastrado na lista autorizada.' };
     }

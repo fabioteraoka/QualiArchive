@@ -172,7 +172,9 @@ export class ExportService {
       const fileName = doc.storedFileName || doc.originalFileName || `doc_${doc.id}.bin`;
 
       // Estrutura física oficial no ZIP: arquivos/<NOME_DO_GRUPO>/YYYY/MM/DD/<arquivo.ext>
-      const relativeZipPath = `arquivos/${groupFolder}/${yearStr}/${monthStr}/${dayStr}/${fileName}`.replace(/\\/g, '/');
+      let relativeZipPath = doc.storagePath
+        ? `arquivos/${doc.storagePath.replace(/\\/g, '/')}`
+        : `arquivos/${groupFolder}/${yearStr}/${monthStr}/${dayStr}/${fileName}`.replace(/\\/g, '/');
 
       // Localizar o arquivo físico real no disco
       let physicalPath: string | null = doc.physicalPath || null;
@@ -205,6 +207,28 @@ export class ExportService {
         throw new Error(errorMsg);
       }
 
+      // Validação estrita de fronteira física: arquivo DEVE residir dentro de CONFIG.resolvedArchivePath
+      const resolvedArchiveRoot = path.resolve(CONFIG.resolvedArchivePath);
+      const resolvedPhysicalPath = path.resolve(physicalPath);
+      const relToArchiveRoot = path.relative(resolvedArchiveRoot, resolvedPhysicalPath);
+      if (relToArchiveRoot.startsWith('..') || path.isAbsolute(relToArchiveRoot)) {
+        const errorMsg = `[FALHA_INTEGRIDADE] Arquivo físico do documento ${doc.id} (${physicalPath}) está fora da raiz oficial de armazenamento (${CONFIG.resolvedArchivePath}). Exportação abortada.`;
+        console.error(`[Export] ${errorMsg}`);
+        db.addLog({
+          step: 'FALHA_INTEGRIDADE',
+          message: errorMsg,
+          level: 'ERROR',
+          documentId: doc.id,
+          groupId: doc.groupId,
+          details: { physicalPath, archiveRoot: CONFIG.resolvedArchivePath },
+        });
+        outputStream.destroy();
+        if (fs.existsSync(zipLocalPath)) {
+          try { fs.unlinkSync(zipLocalPath); } catch (_) {}
+        }
+        throw new Error(errorMsg);
+      }
+
       // Calcular SHA-256 via stream sem carregar todo o arquivo na RAM (Seção 24 e 25)
       const calculatedSha = await computeFileSha256(physicalPath);
       if (calculatedSha.toLowerCase() !== doc.sha256.toLowerCase()) {
@@ -227,11 +251,14 @@ export class ExportService {
 
       hashesMatched += 1;
 
-      // Adicionar ao ZIP via STREAM (Seção 24)
-      if (!addedEntries.has(relativeZipPath)) {
-        addedEntries.add(relativeZipPath);
-        archive.append(fs.createReadStream(physicalPath), { name: relativeZipPath });
+      // Desambiguação inequívoca caso múltiplos documentos possuam o mesmo caminho relativo
+      if (addedEntries.has(relativeZipPath)) {
+        const parsed = path.parse(relativeZipPath);
+        relativeZipPath = `${parsed.dir}/${parsed.name}_${doc.id}${parsed.ext}`.replace(/\\/g, '/');
       }
+
+      addedEntries.add(relativeZipPath);
+      archive.append(fs.createReadStream(physicalPath), { name: relativeZipPath });
 
       // Formato oficial do checksum: <sha256>  arquivos/<grupo>/YYYY/MM/DD/arquivo.ext (Seção 25)
       // SQLite SHA == Físico SHA == ZIP SHA == checksums.sha256
@@ -722,11 +749,47 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
       }
     }
 
+    const matchedEntriesSet = new Set<string>();
+
     for (const doc of expectedDocuments) {
-      const fileName = doc.storedFileName || doc.originalFileName;
-      const matchedEntry = physicalArchiveEntries.find((e) =>
-        e.entryName.endsWith(`/${fileName}`) || (doc.storagePath && e.entryName.endsWith(doc.storagePath.replace(/\\/g, '/')))
-      );
+      // 1. Caminho canônico exato registrado em doc.storagePath
+      const canonicalZipPath = doc.storagePath
+        ? `arquivos/${doc.storagePath.replace(/\\/g, '/')}`
+        : null;
+
+      let matchedEntry = canonicalZipPath
+        ? physicalArchiveEntries.find((e) => e.entryName === canonicalZipPath && !matchedEntriesSet.has(e.entryName))
+        : undefined;
+
+      // 2. Se desambiguado pelo ID do documento (_docId)
+      if (!matchedEntry && canonicalZipPath) {
+        const parsed = path.parse(canonicalZipPath);
+        const disambiguatedPath = `${parsed.dir}/${parsed.name}_${doc.id}${parsed.ext}`.replace(/\\/g, '/');
+        matchedEntry = physicalArchiveEntries.find((e) => e.entryName === disambiguatedPath && !matchedEntriesSet.has(e.entryName));
+      }
+
+      // 3. Busca estruturada pelo grupo e storedFileName (sem ambiguidade com arquivo de outro grupo)
+      if (!matchedEntry) {
+        const groupFolder = sanitizeFolderName(doc.groupName || doc.groupId, 'GERAL');
+        const expectedGroupPrefix = `arquivos/${groupFolder}/`;
+        const storedName = doc.storedFileName;
+
+        if (storedName) {
+          matchedEntry = physicalArchiveEntries.find((e) =>
+            !matchedEntriesSet.has(e.entryName) &&
+            e.entryName.startsWith(expectedGroupPrefix) &&
+            (e.entryName.endsWith(`/${storedName}`) || e.entryName.includes(`_${doc.id}`))
+          );
+        }
+      }
+
+      // 4. Fallback inequívoco caso o documento tenha nome original preservado
+      if (!matchedEntry) {
+        const fileName = doc.storedFileName || doc.originalFileName;
+        matchedEntry = physicalArchiveEntries.find((e) =>
+          !matchedEntriesSet.has(e.entryName) && e.entryName.endsWith(`/${fileName}`)
+        );
+      }
 
       if (!matchedEntry) {
         return {
@@ -735,9 +798,12 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
           entries: Array.from(entryNames),
           missingEntries: [doc.storedFileName || doc.id],
           hashesMatched,
-          error: `Documento ${doc.id} (${doc.originalFileName}) esperado pelo SQLite não possui arquivo físico correspondente no ZIP.`,
+          error: `Documento ${doc.id} (${doc.originalFileName}) esperado pelo SQLite não possui arquivo físico correspondente inequívoco no ZIP.`,
         };
       }
+
+      // Garante correspondência 1-para-1 estrita: uma entrada do ZIP não pode ser reaproveitada por outro documento
+      matchedEntriesSet.add(matchedEntry.entryName);
 
       // Validar SHA do arquivo no ZIP com o doc.sha256 do SQLite
       const fileBuffer = zip.readFile(matchedEntry.entryName);
@@ -787,51 +853,44 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
   }
 
   /**
-   * Resolves the exact physical file path on disk with resilient fallbacks.
+   * Resolve o caminho físico determinístico do arquivo ZIP exclusivamente dentro de CONFIG.resolvedExportsPath.
+   * Não pesquisa em diretórios legados/alternativos e não utiliza correspondência parcial ou imprecisa.
    */
   public getPhysicalZipPath(exportId: string, zipFileName?: string): string | null {
     try {
       const cleanId = (exportId || '').trim();
-      const searchDirs = [
-        this.getExportsDir(),
-        path.join(process.cwd(), 'data/exports'),
-        path.join(process.cwd(), 'exports'),
-      ];
+      if (!cleanId) return null;
 
-      for (const dir of searchDirs) {
-        if (!fs.existsSync(dir)) continue;
+      const exportsDir = this.getExportsDir();
+      const resolvedExportsDir = path.resolve(exportsDir);
 
-        // 1. Caminho exato com ${cleanId}_${zipFileName}
-        if (zipFileName) {
-          const exactCandidate = path.join(dir, `${cleanId}_${zipFileName}`);
-          if (fs.existsSync(exactCandidate) && fs.statSync(exactCandidate).isFile()) {
-            return exactCandidate;
-          }
-          const directCandidate = path.join(dir, zipFileName);
-          if (fs.existsSync(directCandidate) && fs.statSync(directCandidate).isFile()) {
-            return directCandidate;
-          }
+      const candidates: string[] = [];
+      if (zipFileName) {
+        const cleanName = path.basename(zipFileName.trim());
+        candidates.push(path.join(exportsDir, `${cleanId}_${cleanName}`));
+        candidates.push(path.join(exportsDir, cleanName));
+      }
+
+      const exp = db.getExportById(cleanId);
+      if (exp?.zipFileName) {
+        const cleanName = path.basename(exp.zipFileName.trim());
+        const c1 = path.join(exportsDir, `${cleanId}_${cleanName}`);
+        const c2 = path.join(exportsDir, cleanName);
+        if (!candidates.includes(c1)) candidates.push(c1);
+        if (!candidates.includes(c2)) candidates.push(c2);
+      }
+
+      for (const candidate of candidates) {
+        const resolvedPath = path.resolve(candidate);
+        // Validar que o caminho está estritamente contido dentro de CONFIG.resolvedExportsPath
+        const rel = path.relative(resolvedExportsDir, resolvedPath);
+        if (rel.startsWith('..') || path.isAbsolute(rel)) {
+          console.error(`[Export] Caminho ${candidate} está fora da raiz oficial de exports (${exportsDir}). Rejeitado.`);
+          continue;
         }
 
-        // 2. Busca por arquivos no diretório
-        const files = fs.readdirSync(dir);
-
-        // 2a. Busca estrita por prefixo delimitado `${cleanId}_`
-        const prefixMatch = files.find((f) => f.startsWith(`${cleanId}_`) && f.endsWith('.zip'));
-        if (prefixMatch) {
-          const matchPath = path.join(dir, prefixMatch);
-          if (fs.existsSync(matchPath) && fs.statSync(matchPath).isFile()) {
-            return matchPath;
-          }
-        }
-
-        // 2b. Busca case-insensitive contendo o cleanId
-        const broadMatch = files.find((f) => f.toLowerCase().includes(cleanId.toLowerCase()) && f.endsWith('.zip'));
-        if (broadMatch) {
-          const matchPath = path.join(dir, broadMatch);
-          if (fs.existsSync(matchPath) && fs.statSync(matchPath).isFile()) {
-            return matchPath;
-          }
+        if (fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isFile()) {
+          return resolvedPath;
         }
       }
 
@@ -928,26 +987,12 @@ export function handleExportDownload(req: any, res: any): void {
     }
 
     const downloadFileName = exp?.zipFileName || `QualiArchive_Export_${rawId}.zip`;
-    let physicalPath = exportService.getPhysicalZipPath(rawId, exp?.zipFileName);
-
-    // Fallback: se não encontrou pelo ID do banco, inspeciona o diretório de exports
-    if (!physicalPath || !fs.existsSync(physicalPath)) {
-      const exportsDir = exportService.getExportsDir();
-      if (fs.existsSync(exportsDir)) {
-        const files = fs.readdirSync(exportsDir);
-        const matched = files.find(
-          (f) => f.toLowerCase().includes(rawId.toLowerCase()) && f.endsWith('.zip')
-        );
-        if (matched) {
-          physicalPath = path.join(exportsDir, matched);
-        }
-      }
-    }
+    const physicalPath = exportService.getPhysicalZipPath(rawId, exp?.zipFileName);
 
     if (!physicalPath || !fs.existsSync(physicalPath)) {
       console.error(`[Export] physical file not found id=${rawId}`);
       res.status(404).json({
-        error: 'Arquivo ZIP não encontrado no disco local. Gere novamente o pacote de exportação.',
+        error: `Arquivo ZIP não encontrado no diretório oficial de exportações (${exportService.getExportsDir()}). Gere novamente o pacote de exportação.`,
       });
       return;
     }

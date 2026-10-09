@@ -23,7 +23,6 @@ export interface StorageSaveResult {
 export interface StorageAdapter {
   readonly mode: 'local' | 'firebase';
   getBaseDir(): string;
-  setBaseDir?(newBaseDir: string): string;
   computeSha256(buffer: Buffer): string;
   countPdfPages(buffer: Buffer): number | undefined;
   getStoragePath(date: Date, groupId: string, docId: string, extension: string): string;

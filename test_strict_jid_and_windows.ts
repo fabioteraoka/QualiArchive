@@ -120,6 +120,33 @@ async function runAllTests() {
     `document.groupId (${captureA.document!.groupId}) coincide estritamente com o JID WhatsApp (${jidA}) e NUNCA é o ID interno (${groupA.id})`
   );
 
+  // VALIDAÇÃO CRÍTICA (Item 1): ID INTERNO NUNCA AUTORIZA CAPTURA WHATSAPP
+  const checkInternalId = db.isGroupAuthorized(groupA.id);
+  assert(
+    checkInternalId.authorized === false,
+    `isGroupAuthorized() rejeita categoricamente ID interno técnico (${groupA.id}) como identidade WhatsApp`
+  );
+
+  const captureInternal = await agent.processIncomingAttachment({
+    groupId: groupA.id,
+    groupName: commonName,
+    senderId: '5511999990001@s.whatsapp.net',
+    senderName: 'Operador Teste',
+    fileName: 'relatorio_com_id_interno.pdf',
+    mimeType: 'application/pdf',
+    fileBuffer: Buffer.from('TESTE_REJEICAO_ID_INTERNO', 'utf-8'),
+    whatsappMessageId: `msg_int_${Date.now()}`,
+  });
+
+  assert(
+    captureInternal.success === false && captureInternal.reason === 'GRUPO_NAO_AUTORIZADO',
+    'Captura originada com ID interno técnico como groupId é categoricamente REJEITADA (GRUPO_NAO_AUTORIZADO)'
+  );
+  assert(
+    !captureInternal.document,
+    'Nenhum documento gerado para tentativa de captura com ID interno'
+  );
+
   // --------------------------------------------------------------------------
   // TESTE 2: RESOLUÇÃO DE CAMINHOS ÚNICOS E INDEPENDENTES
   // --------------------------------------------------------------------------
@@ -177,13 +204,13 @@ async function runAllTests() {
   // --------------------------------------------------------------------------
   console.log('\n[TESTE 4] IMUTABILIDADE DA RAIZ DE ARMAZENAMENTO EM RUNTIME');
   const initialBaseDir = storage.getBaseDir();
-  if (typeof (storage as any).setBaseDir === 'function') {
-    (storage as any).setBaseDir('C:\\Diretorio_Nao_Autorizado');
-  }
-  const currentBaseDir = storage.getBaseDir();
   assert(
-    currentBaseDir === initialBaseDir,
-    'setBaseDir() NÃO altera a raiz oficial da aplicação em runtime'
+    initialBaseDir === CONFIG.resolvedArchivePath,
+    'storage.getBaseDir() aponta estritamente para CONFIG.resolvedArchivePath'
+  );
+  assert(
+    typeof (storage as any).setBaseDir === 'undefined',
+    'setBaseDir() foi completamente removido da interface e da implementação LocalStorageAdapter'
   );
 
   // --------------------------------------------------------------------------
@@ -307,6 +334,123 @@ async function runAllTests() {
     validation.valid === true,
     'validateZipArchive() aprova pacote com validação bidirecional (ZIP == SQLite == Físico == Manifesto)',
     validation.error
+  );
+
+  // --------------------------------------------------------------------------
+  // TESTE 6B: VALIDAÇÃO DE CAMINHO FÍSICO FORA DA RAIZ E ZIP FORA DA RAIZ
+  // --------------------------------------------------------------------------
+  console.log('\n[TESTE 6B] REJEIÇÃO DE ZIP E CAMINHOS FÍSICOS FORA DAS RAÍZES OFICIAIS');
+
+  // 1. ZIP fora da raiz oficial não é aceito
+  const outsideZip = exportService.getPhysicalZipPath('EXP_OUTSIDE', '../../etc/passwd.zip');
+  assert(
+    outsideZip === null,
+    'getPhysicalZipPath() rejeita caminhos fora de CONFIG.resolvedExportsPath'
+  );
+
+  // 2. Caminho físico fora da raiz de arquivos é rejeitado durante a exportação
+  const outsideDocPayload = Buffer.from('CONTEUDO_TESTE_CAMINHO_EXTERNO', 'utf-8');
+  const outsideCapture = await agent.processIncomingAttachment({
+    groupId: jidA,
+    groupName: commonName,
+    senderId: '5511999990001@s.whatsapp.net',
+    senderName: 'Operador A',
+    fileName: 'documento_caminho_externo.pdf',
+    mimeType: 'application/pdf',
+    fileBuffer: outsideDocPayload,
+    receivedAt: '2026-07-10T10:00:00.000Z',
+  });
+  assert(outsideCapture.success === true, 'Documento base para teste de caminho externo criado');
+  const outsideDoc = outsideCapture.document!;
+
+  // Cria arquivo fora de CONFIG.resolvedArchivePath (em diretório temporário fora do archive)
+  const tempOutsideDir = path.join(process.cwd(), 'temp_outside_test');
+  fs.mkdirSync(tempOutsideDir, { recursive: true });
+  const tempOutsideFile = path.join(tempOutsideDir, 'fake_outside.pdf');
+  fs.writeFileSync(tempOutsideFile, outsideDocPayload);
+
+  // Aponta physicalPath do documento para o arquivo fora da raiz oficial
+  await db.updateDocument(outsideDoc.id, { physicalPath: tempOutsideFile });
+
+  let exportOutsideFailed = false;
+  let exportOutsideError = '';
+  try {
+    await exportService.generateMonthlyExport({ year: 2026, month: 7 });
+  } catch (err: any) {
+    exportOutsideFailed = true;
+    exportOutsideError = err?.message || String(err);
+  }
+
+  assert(
+    exportOutsideFailed === true,
+    'Exportação abortou imediatamente ao detectar physicalPath fora de CONFIG.resolvedArchivePath',
+    exportOutsideError
+  );
+  assert(
+    exportOutsideError.includes('FALHA_INTEGRIDADE') && exportOutsideError.includes('fora da raiz'),
+    'Mensagem de erro de exportação reporta explicitamente arquivo fora da raiz oficial'
+  );
+
+  // Limpeza
+  try { fs.unlinkSync(tempOutsideFile); } catch (_) {}
+  try { fs.rmdirSync(tempOutsideDir); } catch (_) {}
+  await db.deleteDocument(outsideDoc.id);
+
+  // --------------------------------------------------------------------------
+  // TESTE 6C: DESAMBIGUAÇÃO INEQUÍVOCA DE DOCUMENTOS COM NOMES REPETIDOS
+  // --------------------------------------------------------------------------
+  console.log('\n[TESTE 6C] DOCUMENTOS COM MESMO NOME NÃO GERAM AMBIGUIDADE NO ZIP');
+
+  const repName = 'relatorio_duplicado.pdf';
+  const repDoc1 = await agent.processIncomingAttachment({
+    groupId: jidA,
+    groupName: commonName,
+    senderId: '5511999990001@s.whatsapp.net',
+    senderName: 'Operador A',
+    fileName: repName,
+    mimeType: 'application/pdf',
+    fileBuffer: Buffer.from('CONTEUDO_REPETIDO_DOC_1', 'utf-8'),
+    receivedAt: '2026-08-01T10:00:00.000Z',
+  });
+  const repDoc2 = await agent.processIncomingAttachment({
+    groupId: jidA,
+    groupName: commonName,
+    senderId: '5511999990001@s.whatsapp.net',
+    senderName: 'Operador A',
+    fileName: repName,
+    mimeType: 'application/pdf',
+    fileBuffer: Buffer.from('CONTEUDO_REPETIDO_DOC_2', 'utf-8'),
+    receivedAt: '2026-08-01T10:05:00.000Z',
+  });
+
+  assert(repDoc1.success && repDoc2.success, 'Dois documentos com mesmo nome original capturados');
+  assert(repDoc1.document!.id !== repDoc2.document!.id, 'Documentos possuem IDs distintos no SQLite');
+
+  const repExport = await exportService.generateMonthlyExport({ year: 2026, month: 8 });
+  assert(
+    repExport.status === 'CONCLUIDO',
+    'Exportação com documentos de mesmo nome original concluiu com status CONCLUIDO'
+  );
+
+  const repZipPath = exportService.getPhysicalZipPath(repExport.id, repExport.zipFileName);
+  assert(repZipPath !== null && fs.existsSync(repZipPath), 'ZIP de documentos repetidos existe no disco');
+
+  const repDocsInMonth = db.getAllDocuments().filter((d) => d.receivedAt.startsWith('2026-08'));
+  const repValidation = exportService.validateZipArchive(repZipPath!, repDocsInMonth);
+  assert(
+    repValidation.valid === true,
+    'validateZipArchive() valida com sucesso correspondência inequívoca 1-para-1 de documentos repetidos',
+    repValidation.error
+  );
+
+  // --------------------------------------------------------------------------
+  // TESTE 6D: ARQUIVO AUSENTE NA PASTA OFICIAL NÃO É PROCURADO EM PASTAS ANTIGAS
+  // --------------------------------------------------------------------------
+  console.log('\n[TESTE 6D] ARQUIVO AUSENTE NÃO É BUSCADO EM PASTAS ANTIGAS');
+  const ghostFile = await storage.getStoredFile('caminho/pasta_antiga/arquivo_fantasma.pdf', 'arquivo_fantasma.pdf');
+  assert(
+    ghostFile === null,
+    'storage.getStoredFile() retorna null para arquivo ausente na pasta oficial sem recorrer a pastas legadas'
   );
 
   // --------------------------------------------------------------------------
