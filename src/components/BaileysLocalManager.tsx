@@ -29,6 +29,7 @@ import {
   Folder,
   Clock,
   FileCode,
+  FolderArchive,
 } from 'lucide-react';
 import { BaileysStatusInfo, DetectedGroup } from '../types';
 
@@ -60,6 +61,46 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
   const [copiedPath, setCopiedPath] = useState<boolean>(false);
   const [openingFolder, setOpeningFolder] = useState<boolean>(false);
   const [storageFeedback, setStorageFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // ZIP Batch Threshold state (configuração pré-login/conexão)
+  const [zipThresholdMb, setZipThresholdMb] = useState<number>(50);
+  const [customZipInputMb, setCustomZipInputMb] = useState<string>('50');
+  const [isSavingZipThreshold, setIsSavingZipThreshold] = useState<boolean>(false);
+  const [zipConfigFeedback, setZipConfigFeedback] = useState<string | null>(null);
+
+  const fetchZipConfig = async () => {
+    try {
+      const res = await fetch('/api/exports/auto-status');
+      if (res.ok) {
+        const data = await res.json();
+        const mb = Math.round((data.thresholdBytes || 52428800) / (1024 * 1024));
+        setZipThresholdMb(mb);
+        setCustomZipInputMb(String(mb));
+      }
+    } catch {}
+  };
+
+  const handleSelectZipThreshold = async (mb: number) => {
+    try {
+      setIsSavingZipThreshold(true);
+      setCustomZipInputMb(String(mb));
+      const bytes = mb * 1024 * 1024;
+      const res = await fetch('/api/exports/auto-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ thresholdBytes: bytes }),
+      });
+      if (res.ok) {
+        setZipThresholdMb(mb);
+        setZipConfigFeedback(`Tamanho do ZIP configurado para ${mb} MB!`);
+        setTimeout(() => setZipConfigFeedback(null), 3500);
+      }
+    } catch {
+      setZipConfigFeedback('Erro ao salvar tamanho do ZIP.');
+    } finally {
+      setIsSavingZipThreshold(false);
+    }
+  };
   const [storedFiles, setStoredFiles] = useState<any[]>([]);
   const [totalStorageBytes, setTotalStorageBytes] = useState<number>(0);
   const [queueItems, setQueueItems] = useState<any[]>([]);
@@ -217,6 +258,7 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
     fetchStoredFiles();
     fetchQueue();
     fetchAutoAuthorize();
+    fetchZipConfig();
     const interval = setInterval(() => {
       fetchStatus(controller.signal);
       fetchStoredFiles();
@@ -627,6 +669,92 @@ pause
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Connection State Card */}
         <div className="lg:col-span-6 space-y-6">
+          {/* Card: Configuração Prévia do Tamanho do ZIP */}
+          <div className="bg-white border-2 border-emerald-500/30 rounded-xl p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
+                  <FolderArchive className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                    Tamanho do Pacote ZIP (Lotes de Exportação)
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    Configure antes de conectar para gerar pacotes maiores
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                {zipThresholdMb} MB
+              </span>
+            </div>
+
+            {/* Presets */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold text-slate-600 block">
+                Escolha o tamanho de corte para os arquivos:
+              </span>
+              <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+                {[5, 10, 25, 50, 100, 250, 500].map((mb) => {
+                  const isSelected = zipThresholdMb === mb;
+                  return (
+                    <button
+                      key={mb}
+                      type="button"
+                      onClick={() => handleSelectZipThreshold(mb)}
+                      disabled={isSavingZipThreshold}
+                      className={`py-1.5 px-1 rounded-lg text-xs font-bold transition-all text-center border cursor-pointer ${
+                        isSelected
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs ring-1 ring-emerald-400'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/50'
+                      }`}
+                    >
+                      {mb} MB
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Custom Input */}
+            <div className="flex items-center gap-2 pt-1">
+              <div className="relative flex-1">
+                <input
+                  type="number"
+                  min="1"
+                  max="5000"
+                  value={customZipInputMb}
+                  onChange={(e) => setCustomZipInputMb(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono pr-10"
+                  placeholder="Outro valor..."
+                />
+                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
+                  MB
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const parsed = parseInt(customZipInputMb, 10);
+                  if (!isNaN(parsed) && parsed > 0) {
+                    handleSelectZipThreshold(parsed);
+                  }
+                }}
+                disabled={isSavingZipThreshold}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                Salvar
+              </button>
+            </div>
+
+            {zipConfigFeedback && (
+              <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 p-2 rounded border border-emerald-200">
+                ✓ {zipConfigFeedback}
+              </p>
+            )}
+          </div>
+
           <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-100 pb-2">
               Status da Conexão Local Baileys

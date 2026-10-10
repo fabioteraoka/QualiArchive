@@ -170,6 +170,7 @@ async function runTest() {
   console.log('TODOS OS TESTES BÁSICOS PASSARAM COM SUCESSO!');
   console.log('A arquitetura local (SQLite + data/arquivos + Fila) está 100% validada.');
   console.log('='.repeat(70));
+  process.exit(0);
 }
 
 runTest().catch((err) => {

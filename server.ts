@@ -340,6 +340,50 @@ async function startServer() {
     }
   });
 
+  // Status de auto-exportação em lotes de 5MB (Modelo 2)
+  app.get('/api/exports/auto-status', (req: Request, res: Response) => {
+    try {
+      const year = req.query.year ? parseInt(req.query.year as string, 10) : undefined;
+      const month = req.query.month ? parseInt(req.query.month as string, 10) : undefined;
+      const status = exportService.getAutoExportStatus(year, month);
+      res.json(status);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
+  // Configuração da auto-exportação (ativar/desativar, tamanho do limite)
+  app.post('/api/exports/auto-config', (req: Request, res: Response) => {
+    try {
+      const { enabled, thresholdBytes } = req.body;
+      const config = exportService.setAutoExportConfig({ enabled, thresholdBytes });
+      res.json({ success: true, config });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
+  // Fechar lote atual sob demanda e gerar o pacote imediatamente
+  app.post('/api/exports/close-batch', async (req: Request, res: Response) => {
+    try {
+      const now = new Date();
+      const year = req.body.year ? parseInt(req.body.year, 10) : now.getFullYear();
+      const month = req.body.month ? parseInt(req.body.month, 10) : now.getMonth() + 1;
+      const exportRecord = await exportService.forceCloseCurrentBatch(year, month);
+      if (!exportRecord) {
+        res.status(400).json({ error: 'Nenhum arquivo capturado pendente para fechar lote neste mês.' });
+        return;
+      }
+      res.status(201).json({
+        success: true,
+        message: `Lote Parte ${exportRecord.partNumber || 1} fechado com sucesso!`,
+        export: exportRecord,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
   // Download export package zip
   app.get('/api/exports/:id/download', handleExportDownload);
   app.head('/api/exports/:id/download', handleExportDownload);

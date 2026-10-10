@@ -1,6 +1,7 @@
 import fs from 'fs';
 import { db } from './db';
 import { storage } from './storage';
+import { exportService } from './exportService';
 import { DocumentRecord, DocumentStatus, IdentificationStatus, IdentificationMethod } from '../src/types';
 
 export interface IncomingWhatsAppPayload {
@@ -327,6 +328,19 @@ export class WhatsAppCaptureAgent {
       };
 
       await db.insertDocument(docRecord);
+
+      // Trigger automático do Modelo 2: gera pacotes em lote assim que arquivos somarem 5MB
+      const docDate = docRecord.receivedAt
+        ? new Date(docRecord.receivedAt)
+        : (docRecord.createdAt ? new Date(docRecord.createdAt) : new Date());
+      const validDocDate = isNaN(docDate.getTime()) ? new Date() : docDate;
+      exportService.checkAndTriggerAutoBatchExport({
+        targetYear: validDocDate.getFullYear(),
+        targetMonth: validDocDate.getMonth() + 1,
+        maxBatches: 2,
+      }).catch((err) => {
+        console.warn('[AutoExport] Falha na verificação de lote pós-captura:', err?.message || err);
+      });
 
       db.addLog({
         step: 'DOCUMENTO_REGISTRADO',

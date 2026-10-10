@@ -23,8 +23,10 @@ import {
   Plus,
   FileText,
   FolderOpen,
+  Zap,
+  Sliders,
 } from 'lucide-react';
-import { ExportPackageRecord, FirebaseConnectionStatus, WhitelistGroup } from '../types';
+import { ExportPackageRecord, FirebaseConnectionStatus, WhitelistGroup, AutoExportStatus } from '../types';
 
 interface ExportsManagerProps {
   firebaseStatus?: FirebaseConnectionStatus;
@@ -59,6 +61,91 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   const [activeModalExport, setActiveModalExport] = useState<ExportPackageRecord | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [downloadFeedback, setDownloadFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Modelo 2: Auto-exportação em lotes de 5MB
+  const [autoStatus, setAutoStatus] = useState<AutoExportStatus | null>(null);
+  const [isClosingBatch, setIsClosingBatch] = useState<boolean>(false);
+  const [isTogglingAuto, setIsTogglingAuto] = useState<boolean>(false);
+
+  const fetchAutoStatus = async () => {
+    try {
+      const res = await fetch(`/api/exports/auto-status?year=${selectedYear}&month=${selectedMonth}`);
+      if (res.ok) {
+        const data = await res.json();
+        setAutoStatus(data);
+      }
+    } catch {}
+  };
+
+  const handleToggleAutoExport = async () => {
+    if (!autoStatus) return;
+    setIsTogglingAuto(true);
+    try {
+      const newEnabled = !autoStatus.enabled;
+      const res = await fetch('/api/exports/auto-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: newEnabled }),
+      });
+      if (res.ok) {
+        await fetchAutoStatus();
+      }
+    } catch (err) {
+      console.warn('Erro ao alternar auto-exportação:', err);
+    } finally {
+      setIsTogglingAuto(false);
+    }
+  };
+
+  const handleCloseBatchNow = async () => {
+    setIsClosingBatch(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/exports/close-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ year: selectedYear, month: selectedMonth }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setFeedback({
+          type: 'success',
+          message: data.message || 'Lote fechado com sucesso!',
+        });
+        await fetchExports();
+        await fetchAutoStatus();
+        await fetchDocCounts();
+      } else {
+        setFeedback({
+          type: 'error',
+          message: data.error || 'Não foi possível fechar o lote no momento.',
+        });
+      }
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message: err?.message || 'Erro ao fechar lote.',
+      });
+    } finally {
+      setIsClosingBatch(false);
+    }
+  };
+
+  const handleUpdateThresholdMb = async (mb: number) => {
+    try {
+      const bytes = mb * 1024 * 1024;
+      const res = await fetch('/api/exports/auto-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ thresholdBytes: bytes }),
+      });
+      if (res.ok) {
+        await fetchAutoStatus();
+      }
+    } catch (err) {
+      console.warn('Erro ao atualizar limite de MB:', err);
+    }
+  };
 
   const fetchDocCounts = async () => {
     try {
@@ -122,10 +209,12 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   useEffect(() => {
     fetchExports();
     fetchDocCounts();
+    fetchAutoStatus();
   }, []);
 
   useEffect(() => {
     fetchDocCounts();
+    fetchAutoStatus();
   }, [selectedYear, selectedMonth]);
 
   const handleGenerate = async () => {
@@ -422,6 +511,144 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
         </div>
       </div>
 
+      {/* Modelo 2: Card de Automação por Lotes de 5MB */}
+      <div className="bg-white border-2 border-emerald-500/30 rounded-xl p-5 shadow-sm space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 bg-emerald-50 rounded-lg text-emerald-600 shrink-0 mt-0.5">
+              <Zap className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Automação de Pacotes em Lotes de 5MB (Modelo 2)
+                </h3>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  autoStatus?.enabled
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                }`}>
+                  {autoStatus?.enabled ? 'Ativo' : 'Pausado'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Gera automaticamente pacotes ZIP fracionados a cada <strong>{autoStatus?.thresholdFormatted || '50 MB'}</strong> acumulados em arquivos recebidos no mês, deixando-os prontos para você baixar para o computador.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={handleToggleAutoExport}
+              disabled={isTogglingAuto}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer border ${
+                autoStatus?.enabled
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                  : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+              }`}
+            >
+              {isTogglingAuto ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sliders className="w-3.5 h-3.5" />
+              )}
+              <span>{autoStatus?.enabled ? 'Automação Ativada' : 'Ativar Automação'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Seletor Rápido de Tamanho de Corte */}
+        <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
+          <span className="text-[11px] font-bold text-slate-700">Tamanho de corte do ZIP:</span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[5, 10, 25, 50, 100, 250, 500].map((mb) => {
+              const currentMb = Math.round((autoStatus?.thresholdBytes || 52428800) / (1024 * 1024));
+              const isSelected = currentMb === mb;
+              return (
+                <button
+                  key={mb}
+                  type="button"
+                  onClick={() => handleUpdateThresholdMb(mb)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-all border cursor-pointer ${
+                    isSelected
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs ring-1 ring-emerald-400'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50'
+                  }`}
+                >
+                  {mb} MB
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Progresso do Lote Atual */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-50 border border-slate-200/70 rounded-lg p-4">
+          <div className="space-y-1.5 md:col-span-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-700">
+                Acúmulo do Lote Atual ({autoStatus?.currentPeriodFormatted || 'Mês Atual'}):
+              </span>
+              <span className="font-mono font-bold text-slate-900">
+                {autoStatus?.unpackagedSizeFormatted || '0 B'} / {autoStatus?.thresholdFormatted || '5.00 MB'} ({autoStatus?.progressPercentage || 0}%)
+              </span>
+            </div>
+            
+            {/* Barra de Progresso */}
+            <div className="w-full bg-slate-200 rounded-full h-3 overflow-hidden shadow-inner">
+              <div
+                className={`h-full transition-all duration-500 ${
+                  (autoStatus?.progressPercentage || 0) >= 100
+                    ? 'bg-emerald-500'
+                    : (autoStatus?.progressPercentage || 0) >= 70
+                    ? 'bg-blue-500'
+                    : 'bg-emerald-600'
+                }`}
+                style={{ width: `${Math.min(100, autoStatus?.progressPercentage || 0)}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
+              <span>
+                {autoStatus?.unpackagedCount || 0} arquivo(s) aguardando atingir 5MB
+              </span>
+              <span>
+                {autoStatus?.completedPartsCount || 0} lote(s) já gerado(s) neste mês
+              </span>
+            </div>
+          </div>
+
+          {/* Ação rápida: Fechar lote sob demanda */}
+          <div className="flex flex-col justify-center border-t md:border-t-0 md:border-l border-slate-200 pt-3 md:pt-0 md:pl-4 space-y-1.5">
+            <button
+              onClick={handleCloseBatchNow}
+              disabled={isClosingBatch || (autoStatus?.unpackagedCount || 0) === 0}
+              className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-bold transition-all ${
+                (autoStatus?.unpackagedCount || 0) > 0
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer'
+                  : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+              }`}
+              title="Fecha os arquivos acumulados até agora como o próximo lote sem precisar esperar os 5MB"
+            >
+              {isClosingBatch ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Fechando Lote...</span>
+                </>
+              ) : (
+                <>
+                  <FolderArchive className="w-3.5 h-3.5" />
+                  <span>Fechar Lote Agora &amp; Baixar</span>
+                </>
+              )}
+            </button>
+            <p className="text-[10px] text-slate-400 text-center">
+              Permite baixar a fatia atual antes de atingir os 5MB.
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Generation Control Card */}
       <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white border border-slate-700 rounded-xl p-6 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-700/60 pb-3">
@@ -642,7 +869,19 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
                 {exports.map((exp) => (
                   <tr key={exp.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3 px-4 font-mono font-bold text-slate-900">
-                      {exp.id}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{exp.id}</span>
+                        {exp.partNumber !== undefined && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            Parte {exp.partNumber} • Lote 5MB
+                          </span>
+                        )}
+                        {exp.isAutoGenerated && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                            Auto
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4">
                       <span className="px-2 py-0.5 font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">

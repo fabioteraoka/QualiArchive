@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldCheck, Radio, Server, HardDrive, FileText, CheckCircle2, FolderOpen } from 'lucide-react';
+import { ShieldCheck, Radio, Server, HardDrive, FileText, CheckCircle2, FolderOpen, FolderArchive } from 'lucide-react';
 import { AgentStatusInfo } from '../types';
 
 interface NavbarProps {
@@ -10,6 +10,8 @@ interface NavbarProps {
   onRestartAgent: () => void;
   restarting: boolean;
   onOpenStorageFolder?: () => void;
+  onOpenZipSizeModal?: () => void;
+  zipThresholdMb?: number;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -20,6 +22,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onRestartAgent,
   restarting,
   onOpenStorageFolder,
+  onOpenZipSizeModal,
+  zipThresholdMb,
 }) => {
   return (
     <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-30 text-white shadow-md">
@@ -83,6 +87,17 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Primary Actions */}
           <div className="flex items-center gap-2">
+            {onOpenZipSizeModal && (
+              <button
+                onClick={onOpenZipSizeModal}
+                title="Configurar tamanho dos pacotes de exportação ZIP (ex: 5MB, 50MB, 100MB)"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-white transition-colors cursor-pointer"
+              >
+                <FolderArchive className="w-3.5 h-3.5 text-emerald-400" />
+                <span>ZIP: <strong className="text-emerald-400 font-mono">{zipThresholdMb || 50} MB</strong></span>
+              </button>
+            )}
+
             {onOpenStorageFolder && (
               <button
                 onClick={onOpenStorageFolder}

@@ -12,6 +12,7 @@ import { TechnicalAnalysisView } from './components/TechnicalAnalysisView';
 import { BaileysLocalManager } from './components/BaileysLocalManager';
 import { ExportsManager } from './components/ExportsManager';
 import { StorageFolderModal } from './components/StorageFolderModal';
+import { ZipSizeSelectorModal } from './components/ZipSizeSelectorModal';
 import { DocumentRecord, WhitelistGroup, CaptureLogEntry, AgentStatusInfo } from './types';
 import { ShieldCheck, RefreshCw, FileText, ArrowRight, FolderOpen } from 'lucide-react';
 
@@ -24,6 +25,8 @@ export default function App() {
   const [selectedDoc, setSelectedDoc] = useState<DocumentRecord | null>(null);
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
   const [isStorageFolderOpen, setIsStorageFolderOpen] = useState(false);
+  const [isZipSizeModalOpen, setIsZipSizeModalOpen] = useState(false);
+  const [zipThresholdMb, setZipThresholdMb] = useState(50);
   const [restarting, setRestarting] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -78,9 +81,21 @@ export default function App() {
     }
   }, []);
 
+  const fetchZipConfig = async () => {
+    try {
+      const res = await fetch('/api/exports/auto-status');
+      if (res.ok) {
+        const data = await res.json();
+        const mb = Math.round((data.thresholdBytes || 52428800) / (1024 * 1024));
+        setZipThresholdMb(mb);
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
+    fetchZipConfig();
 
     const interval = setInterval(() => {
       fetchData(controller.signal);
@@ -201,6 +216,8 @@ export default function App() {
         onRestartAgent={handleRestartAgent}
         restarting={restarting}
         onOpenStorageFolder={() => setIsStorageFolderOpen(true)}
+        onOpenZipSizeModal={() => setIsZipSizeModalOpen(true)}
+        zipThresholdMb={zipThresholdMb}
       />
 
       {/* Main Content Container */}
@@ -408,6 +425,14 @@ export default function App() {
       <StorageFolderModal
         isOpen={isStorageFolderOpen}
         onClose={() => setIsStorageFolderOpen(false)}
+      />
+
+      <ZipSizeSelectorModal
+        isOpen={isZipSizeModalOpen}
+        onClose={() => setIsZipSizeModalOpen(false)}
+        onSaved={(newBytes) => {
+          setZipThresholdMb(Math.round(newBytes / (1024 * 1024)));
+        }}
       />
     </div>
   );
