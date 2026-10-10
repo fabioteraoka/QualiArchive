@@ -51,14 +51,14 @@ npm start
 
 O terminal exibirá:
 ```
-Server running on http://localhost:3000
+Server running on http://localhost:3001
 ```
 
 ---
 
 ## 3. Como Conectar o WhatsApp e Parear
 
-1. Abra o navegador em: **`http://localhost:3000`**
+1. Abra o navegador em: **`http://localhost:3001`**
 2. Acesse a aba **"WhatsApp Real (Baileys Local)"**.
 3. Clique no botão verde **"Conectar WhatsApp / Gerar QR"**.
 4. O QR Code aparecerá:

@@ -32,7 +32,7 @@ npm install
 ```bash
 npm run dev
 ```
-O servidor Express inicializará em `http://0.0.0.0:3000` fornecendo tanto a API REST quanto a interface React integrada.
+O servidor Express inicializará em `http://0.0.0.0:3001` fornecendo tanto a API REST quanto a interface React integrada.
 
 ### 4. Build de Produção
 ```bash

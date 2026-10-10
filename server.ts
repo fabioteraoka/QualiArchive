@@ -28,7 +28,20 @@ process.on('unhandledRejection', (reason: any) => {
   console.warn('[Process] Rejeição de Promise interceptada (unhandledRejection):', (reason as any)?.message || reason);
 });
 
-const PORT = parseInt(process.env.PORT || '3001', 10);
+function resolvePort(): number {
+  const portArgIdx = process.argv.indexOf('--port');
+  if (portArgIdx !== -1 && process.argv[portArgIdx + 1]) {
+    const val = parseInt(process.argv[portArgIdx + 1], 10);
+    if (!isNaN(val)) return val;
+  }
+  if (process.env.PORT) {
+    const val = parseInt(process.env.PORT, 10);
+    if (!isNaN(val)) return val;
+  }
+  return 3001;
+}
+
+const PORT = resolvePort();
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024 }, // 50MB

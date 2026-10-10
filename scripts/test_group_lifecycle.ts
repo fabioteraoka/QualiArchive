@@ -6,7 +6,7 @@ async function runTests() {
   console.log(' QUALIARCHIVE — TESTES OBRIGATÓRIOS DO CICLO DE VIDA DE GRUPOS');
   console.log('================================================================\n');
 
-  const BASE_URL = 'http://localhost:3000';
+  const BASE_URL = process.env.BASE_URL || `http://localhost:${process.env.PORT || '3001'}`;
   const testJid = '120363024829384799@g.us';
   const testSubject = 'OBRA LESTE - BLOCO B';
 
