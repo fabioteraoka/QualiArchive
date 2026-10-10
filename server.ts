@@ -28,7 +28,7 @@ process.on('unhandledRejection', (reason: any) => {
   console.warn('[Process] Rejeição de Promise interceptada (unhandledRejection):', (reason as any)?.message || reason);
 });
 
-const PORT = parseInt(process.env.PORT || '3000', 10);
+const PORT = parseInt(process.env.PORT || '3001', 10);
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
