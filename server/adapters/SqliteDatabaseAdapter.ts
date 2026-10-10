@@ -251,8 +251,26 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
   }
 
   private migrateFromJsonIfNeeded(): void {
-    // Não insere grupos fictícios/default automaticamente no SQLite.
-    // Grupos só entram na base quando autorizados explicitamente ou detectados via WhatsApp.
+    const row = this.db.prepare('SELECT count(*) as count FROM groups').get() as { count: number } | undefined;
+    if (!row || row.count === 0) {
+      const stmt = this.db.prepare(`
+        INSERT INTO groups (id, jid, name, status, description, authorized, captured_count, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const g of INITIAL_GROUPS) {
+        stmt.run(
+          g.id,
+          g.jid,
+          g.name,
+          g.status,
+          g.description || null,
+          g.status === 'ATIVO' ? 1 : 0,
+          g.capturedCount || 0,
+          g.createdAt || new Date().toISOString(),
+          g.updatedAt || new Date().toISOString()
+        );
+      }
+    }
   }
 
   // ==========================================

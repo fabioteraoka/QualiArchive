@@ -11,9 +11,13 @@ import { db } from './server/db';
 import { agent } from './server/agent';
 import { storage } from './server/storage';
 import { exportService, handleExportDownload } from './server/exportService';
-import { baileysConnector } from './server/baileysConnector';
 import { CONFIG } from './server/config';
 import { resolveConfigPath } from './server/pathUtils';
+
+if (process.platform !== 'win32' && process.env.BAILEYS_AUTH_PATH && /^[a-zA-Z]:/.test(process.env.BAILEYS_AUTH_PATH)) {
+  delete process.env.BAILEYS_AUTH_PATH;
+}
+const { baileysConnector } = await import('./server/baileysConnector');
 
 async function runAllTests() {
   console.log('='.repeat(80));
@@ -648,6 +652,90 @@ async function runAllTests() {
       zipValidationOutside.valid === false && zipValidationOutside.error?.includes('FALHA_INTEGRIDADE') === true,
       'validateZipArchive() RECUSA symlink cujo destino físico real aponta para fora da raiz de exportações'
     );
+
+    // D. Tentativa de gravação externa via LocalStorageAdapter.saveFile com diretório intermediário sendo symlink
+    const externalTargetDir = path.join(tempDirOutside, 'external_storage_dir');
+    fs.mkdirSync(externalTargetDir, { recursive: true });
+    const rogueGroupDir = path.join(CONFIG.resolvedArchivePath, 'GrupoRogueSymlink');
+    fs.symlinkSync(externalTargetDir, rogueGroupDir);
+
+    let saveIntermediateFailed = false;
+    let saveIntermediateError = '';
+    try {
+      await storage.saveFile(
+        Buffer.from('PAYLOAD_MOCK_SAVE', 'utf-8'),
+        'documento_teste.pdf',
+        '120363024999999999@g.us',
+        {
+          groupName: 'GrupoRogueSymlink',
+          receivedAt: '2026-09-10T12:00:00.000Z',
+        }
+      );
+    } catch (err: any) {
+      saveIntermediateFailed = true;
+      saveIntermediateError = err?.message || String(err);
+    }
+    assert(
+      saveIntermediateFailed === true,
+      'LocalStorageAdapter.saveFile() RECUSA gravação quando diretório intermediário é symlink para fora da raiz',
+      saveIntermediateError
+    );
+    assert(
+      saveIntermediateError.includes('FALHA_INTEGRIDADE'),
+      'Erro no saveFile com symlink intermediário contém FALHA_INTEGRIDADE'
+    );
+    // Verificar que NENHUM arquivo externo foi criado ou sobrescrito dentro de externalTargetDir
+    const externalFilesCount = fs.readdirSync(externalTargetDir).length;
+    assert(
+      externalFilesCount === 0,
+      'Nenhum arquivo externo foi criado no diretório apontado pelo symlink intermediário'
+    );
+    try { fs.unlinkSync(rogueGroupDir); } catch (_) {}
+    try { fs.rmdirSync(externalTargetDir); } catch (_) {}
+
+    // E. Tentativa de criação de ZIP de exportação quando destino preexistente é symlink apontando para fora da raiz
+    const externalZipCanary = path.join(tempDirOutside, 'external_victim_export.zip');
+    const originalVictimContent = 'VICTIM_CONTENT_DO_NOT_OVERWRITE';
+    fs.writeFileSync(externalZipCanary, Buffer.from(originalVictimContent, 'utf-8'));
+
+    const rogueExportId = 'EXP-2026-09-ROGUEZIP';
+    const preExistingSymlinkZip = path.join(
+      CONFIG.resolvedExportsPath,
+      `${rogueExportId}_QualiArchive_Export_2026_09.zip`
+    );
+    fs.symlinkSync(externalZipCanary, preExistingSymlinkZip);
+
+    let zipCreationBlocked = false;
+    let zipCreationError = '';
+    try {
+      await exportService.generateMonthlyExport({
+        year: 2026,
+        month: 9,
+        exportId: rogueExportId,
+        allDocuments: false,
+        fallbackToAllIfEmpty: false,
+      });
+    } catch (err: any) {
+      zipCreationBlocked = true;
+      zipCreationError = err?.message || String(err);
+    }
+    assert(
+      zipCreationBlocked === true,
+      'generateMonthlyExport() RECUSA abrir stream de escrita quando arquivo destino preexiste como symlink para fora da raiz',
+      zipCreationError
+    );
+    assert(
+      zipCreationError.includes('FALHA_INTEGRIDADE'),
+      'Erro ao tentar gravar ZIP sobre symlink externo contém FALHA_INTEGRIDADE'
+    );
+    // Verificar que o arquivo externo NÃO foi sobrescrito nem alterado
+    const victimContentAfter = fs.readFileSync(externalZipCanary, 'utf-8');
+    assert(
+      victimContentAfter === originalVictimContent,
+      'Arquivo externo apontado por symlink preexistente de ZIP NÃO foi sobrescrito nem alterado'
+    );
+    try { fs.unlinkSync(preExistingSymlinkZip); } catch (_) {}
+    try { fs.unlinkSync(externalZipCanary); } catch (_) {}
 
     // Limpeza de symlinks e arquivos temporários de teste
     try { fs.unlinkSync(internalLinkFile); } catch (_) {}

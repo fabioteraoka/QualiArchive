@@ -10,3 +10,5 @@ coverage/
 # Runtime persistent/local data directories
 data/
 storage/
+exports/
+*.zip

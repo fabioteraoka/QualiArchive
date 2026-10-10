@@ -103,15 +103,79 @@ export class LocalStorageAdapter implements StorageAdapter {
     const sizeBytes = fileBuffer.length;
     const extension = resolveFileExtension(originalFileName, documentMetadata.mimeType);
 
-    // 2. Resolver diretório físico de destino: <baseDir>/<NomeAmigavelGrupo>/YYYY/MM/DD/
+    // 2. Resolver raiz oficial e destino físico
+    const resolvedBase = path.resolve(this.baseDir);
+    if (!fs.existsSync(resolvedBase)) {
+      try {
+        fs.mkdirSync(resolvedBase, { recursive: true });
+      } catch (err) {
+        console.warn('[LocalStorage] Falha ao criar diretório base:', err);
+      }
+    }
+    const realBase = fs.existsSync(resolvedBase) ? fs.realpathSync(resolvedBase) : resolvedBase;
+
+    // Resolver diretório físico de destino: <baseDir>/<NomeAmigavelGrupo>/YYYY/MM/DD/
     const year = String(validDate.getFullYear());
     const month = String(validDate.getMonth() + 1).padStart(2, '0');
     const day = String(validDate.getDate()).padStart(2, '0');
     const groupFolderName = sanitizeFolderName(documentMetadata.groupName || groupId);
 
-    const targetDir = path.join(this.baseDir, groupFolderName, year, month, day);
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+    // Validação estrita de cada diretório intermediário antes da criação/gravação:
+    // Impede que links simbólicos em qualquer diretório intermediário desviem gravações para fora de CONFIG.resolvedArchivePath
+    const segments = [groupFolderName, year, month, day];
+    let currentDir = resolvedBase;
+    for (const segment of segments) {
+      currentDir = path.join(currentDir, segment);
+
+      // Verificação sintática
+      const synRel = path.relative(resolvedBase, currentDir);
+      if (synRel.startsWith('..') || path.isAbsolute(synRel)) {
+        throw new Error(
+          `[FALHA_INTEGRIDADE] Diretório intermediário '${currentDir}' viola fronteira sintática da raiz oficial (${resolvedBase}).`
+        );
+      }
+
+      // Se o componente existir ou for link simbólico, validar seu destino físico real
+      let isSymlink = false;
+      try {
+        const lstat = fs.lstatSync(currentDir);
+        isSymlink = lstat.isSymbolicLink();
+      } catch (e: any) {
+        if (e?.code !== 'ENOENT') throw e;
+      }
+
+      if (isSymlink || fs.existsSync(currentDir)) {
+        let realCurrent: string;
+        try {
+          realCurrent = fs.realpathSync(currentDir);
+        } catch (e: any) {
+          if (isSymlink) {
+            const rawTarget = fs.readlinkSync(currentDir);
+            realCurrent = path.isAbsolute(rawTarget)
+              ? path.resolve(rawTarget)
+              : path.resolve(path.dirname(currentDir), rawTarget);
+          } else {
+            throw e;
+          }
+        }
+        const realRel = path.relative(realBase, realCurrent);
+        if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
+          throw new Error(
+            `[FALHA_INTEGRIDADE] Diretório intermediário '${currentDir}' é link simbólico apontando para fora da raiz oficial: ${realCurrent}`
+          );
+        }
+      } else {
+        fs.mkdirSync(currentDir);
+      }
+    }
+
+    const targetDir = currentDir;
+    const realTargetDir = fs.realpathSync(targetDir);
+    const relTargetDir = path.relative(realBase, realTargetDir);
+    if (relTargetDir.startsWith('..') || path.isAbsolute(relTargetDir)) {
+      throw new Error(
+        `[FALHA_INTEGRIDADE] Destino físico real do diretório '${targetDir}' (${realTargetDir}) está fora da raiz oficial (${realBase}).`
+      );
     }
 
     // 3. Gerar Nome Amigável (Seção 3)
@@ -127,12 +191,73 @@ export class LocalStorageAdapter implements StorageAdapter {
     const absoluteFilePath = path.join(targetDir, storedFileName);
     const storagePath = path.join(groupFolderName, year, month, day, storedFileName).replace(/\\/g, '/');
 
+    // Validar se o arquivo de destino já preexiste como link simbólico para fora da raiz antes de gravar
+    try {
+      const lstat = fs.lstatSync(absoluteFilePath);
+      if (lstat.isSymbolicLink()) {
+        let realTarget: string;
+        try {
+          realTarget = fs.realpathSync(absoluteFilePath);
+        } catch (e: any) {
+          const raw = fs.readlinkSync(absoluteFilePath);
+          realTarget = path.isAbsolute(raw)
+            ? path.resolve(raw)
+            : path.resolve(path.dirname(absoluteFilePath), raw);
+        }
+        const relFile = path.relative(realBase, realTarget);
+        if (relFile.startsWith('..') || path.isAbsolute(relFile)) {
+          throw new Error(
+            `[FALHA_INTEGRIDADE] Arquivo de destino '${absoluteFilePath}' é um link simbólico que aponta para fora da raiz oficial: ${realTarget}`
+          );
+        }
+      }
+    } catch (err: any) {
+      if (err?.code !== 'ENOENT') {
+        throw err;
+      }
+    }
+
     // 4. Salvar binário original com preservação estrita (bytes 100% originais)
     fs.writeFileSync(absoluteFilePath, fileBuffer);
+
+    // Validação estrita pós-gravação: garantir que o arquivo gravado permaneceu dentro da raiz oficial
+    const realWritten = fs.realpathSync(absoluteFilePath);
+    const relWritten = path.relative(realBase, realWritten);
+    if (relWritten.startsWith('..') || path.isAbsolute(relWritten)) {
+      try { fs.unlinkSync(absoluteFilePath); } catch (_) {}
+      throw new Error(
+        `[FALHA_INTEGRIDADE] Arquivo gravado '${absoluteFilePath}' resultou em caminho físico real fora da raiz oficial: ${realWritten}`
+      );
+    }
 
     // 5. Salvar metadados locais (.meta.json) de forma não-bloqueante
     try {
       const metaPath = `${absoluteFilePath}.meta.json`;
+      // Validar se o metaPath preexiste como link simbólico para fora da raiz
+      try {
+        const lstatMeta = fs.lstatSync(metaPath);
+        if (lstatMeta.isSymbolicLink()) {
+          let realMetaTarget: string;
+          try {
+            realMetaTarget = fs.realpathSync(metaPath);
+          } catch (e: any) {
+            const raw = fs.readlinkSync(metaPath);
+            realMetaTarget = path.isAbsolute(raw)
+              ? path.resolve(raw)
+              : path.resolve(path.dirname(metaPath), raw);
+          }
+          const relMeta = path.relative(realBase, realMetaTarget);
+          if (relMeta.startsWith('..') || path.isAbsolute(relMeta)) {
+            throw new Error(
+              `[FALHA_INTEGRIDADE] Arquivo de metadados '${metaPath}' é link simbólico para fora da raiz oficial: ${realMetaTarget}`
+            );
+          }
+        }
+      } catch (err: any) {
+        if (err?.code !== 'ENOENT') {
+          throw err;
+        }
+      }
       const fullMeta = {
         ...documentMetadata,
         id: docId,

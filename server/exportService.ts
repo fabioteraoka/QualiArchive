@@ -24,6 +24,7 @@ export interface GenerateExportOptions {
   month?: number;
   allDocuments?: boolean;
   fallbackToAllIfEmpty?: boolean;
+  exportId?: string;
 }
 
 export interface ValidationPreDeleteReport {
@@ -83,9 +84,9 @@ export class ExportService {
     const periodFormatted = isAll ? 'TODOS_OS_PERIODOS' : `${year}/${monthPadded}`;
     const periodQuery = `${year}-${monthPadded}`;
 
-    const exportId = isAll
+    const exportId = options.exportId || (isAll
       ? `EXP-TODOS-${Math.random().toString(36).substring(2, 6).toUpperCase()}`
-      : `EXP-${year}-${monthPadded}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+      : `EXP-${year}-${monthPadded}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`);
     console.log(`[Export] generation started id=${exportId}`);
 
     // 1. Fetch matching documents for that month or all documents
@@ -111,14 +112,56 @@ export class ExportService {
     });
 
     const exportsDir = this.getExportsDir();
-    if (!fs.existsSync(exportsDir)) {
-      fs.mkdirSync(exportsDir, { recursive: true });
+    const resolvedExportsDir = path.resolve(exportsDir);
+    if (!fs.existsSync(resolvedExportsDir)) {
+      fs.mkdirSync(resolvedExportsDir, { recursive: true });
     }
+    const realExportsDir = fs.existsSync(resolvedExportsDir)
+      ? fs.realpathSync(resolvedExportsDir)
+      : resolvedExportsDir;
 
     const zipFileName = isAll
       ? `QualiArchive_Export_Acervo_Completo.zip`
       : `QualiArchive_Export_${year}_${monthPadded}.zip`;
     const zipLocalPath = path.join(exportsDir, `${exportId}_${zipFileName}`);
+    const resolvedZipLocalPath = path.resolve(zipLocalPath);
+
+    // Validação estrita de fronteira sintática
+    const relSynZip = path.relative(resolvedExportsDir, resolvedZipLocalPath);
+    if (relSynZip.startsWith('..') || path.isAbsolute(relSynZip)) {
+      const err = new Error(
+        `[FALHA_INTEGRIDADE] Caminho do arquivo ZIP '${resolvedZipLocalPath}' está fora do diretório oficial de exportações.`
+      );
+      console.error(`[Export] ${err.message}`);
+      throw err;
+    }
+
+    // Impedir que um arquivo de destino preexistente seja um link simbólico para fora da raiz oficial antes de abrir o stream de escrita
+    try {
+      const lstatZip = fs.lstatSync(resolvedZipLocalPath);
+      if (lstatZip.isSymbolicLink()) {
+        let realZipTarget: string;
+        try {
+          realZipTarget = fs.realpathSync(resolvedZipLocalPath);
+        } catch (e: any) {
+          const raw = fs.readlinkSync(resolvedZipLocalPath);
+          realZipTarget = path.isAbsolute(raw)
+            ? path.resolve(raw)
+            : path.resolve(path.dirname(resolvedZipLocalPath), raw);
+        }
+        const relRealZip = path.relative(realExportsDir, realZipTarget);
+        if (relRealZip.startsWith('..') || path.isAbsolute(relRealZip)) {
+          const errorMsg = `[FALHA_INTEGRIDADE] Destino preexistente do ZIP '${resolvedZipLocalPath}' é um link simbólico que aponta para fora da raiz oficial de exportações (${realExportsDir}): ${realZipTarget}`;
+          console.error(`[Export] ${errorMsg}`);
+          throw new Error(errorMsg);
+        }
+      }
+    } catch (err: any) {
+      if (err?.code !== 'ENOENT') {
+        throw err;
+      }
+    }
+
     const outputStream = fs.createWriteStream(zipLocalPath);
     const archive = createZipArchive({ zlib: { level: 9 } });
 

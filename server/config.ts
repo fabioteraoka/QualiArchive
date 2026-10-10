@@ -30,6 +30,17 @@ export const DEFAULT_WINDOWS_DATABASE_PATH = 'C:\\QualiArchive\\data\\qualiarchi
 export const DEFAULT_WINDOWS_BAILEYS_AUTH_PATH = 'C:\\QualiArchive\\data\\baileys_auth';
 export const DEFAULT_WINDOWS_EXPORTS_PATH = 'C:\\QualiArchive\\exports';
 
+// Se estiver rodando em Linux/POSIX e variáveis de ambiente contiverem caminhos Windows absolutos (ex: C:/...),
+// remove-as para permitir a inicialização correta dos diretórios locais no ambiente Linux.
+if (process.platform !== 'win32') {
+  for (const envKey of ['BAILEYS_AUTH_PATH', 'LOCAL_ARCHIVE_PATH', 'DATABASE_PATH', 'EXPORTS_PATH', 'STORAGE_PATH']) {
+    const val = process.env[envKey];
+    if (val && /^[a-zA-Z]:/.test(val.trim().replace(/^["']|["']$/g, ''))) {
+      delete process.env[envKey];
+    }
+  }
+}
+
 export const CONFIG = {
   // Modo de armazenamento (oficial: local)
   get storageMode(): string {
