@@ -22,6 +22,8 @@ function createZipArchive(options?: any) {
 export interface GenerateExportOptions {
   year?: number;
   month?: number;
+  day?: number;
+  date?: string;
   allDocuments?: boolean;
   fallbackToAllIfEmpty?: boolean;
   exportId?: string;
@@ -81,22 +83,54 @@ export class ExportService {
   public async generateMonthlyExport(options: GenerateExportOptions): Promise<ExportPackageRecord> {
     const isAll = options.allDocuments === true;
     const now = new Date();
-    const year = options.year || now.getFullYear();
-    const month = options.month || now.getMonth() + 1;
+    let year = options.year || now.getFullYear();
+    let month = options.month || now.getMonth() + 1;
+    let day = options.day;
+
+    if (options.date) {
+      const parts = options.date.split('-');
+      if (parts.length === 3) {
+        year = parseInt(parts[0], 10);
+        month = parseInt(parts[1], 10);
+        day = parseInt(parts[2], 10);
+      }
+    }
+
+    const isDaily = day !== undefined;
     const monthPadded = String(month).padStart(2, '0');
+    const dayPadded = day !== undefined ? String(day).padStart(2, '0') : undefined;
     const partSuffix = options.partNumber ? ` (Parte ${options.partNumber})` : '';
-    const periodFormatted = isAll ? 'TODOS_OS_PERIODOS' : `${year}/${monthPadded}${partSuffix}`;
+
+    let periodFormatted: string;
+    if (isAll) {
+      periodFormatted = 'TODOS_OS_PERIODOS';
+    } else if (isDaily && dayPadded) {
+      periodFormatted = `${year}/${monthPadded}/${dayPadded}${partSuffix}`;
+    } else {
+      periodFormatted = `${year}/${monthPadded}${partSuffix}`;
+    }
+
     const periodQuery = `${year}-${monthPadded}`;
+    const dayQuery = `${year}-${monthPadded}-${dayPadded}`;
 
     const randomSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
-    const exportId = options.exportId || (isAll
-      ? `EXP-TODOS-${randomSuffix}`
-      : (options.partNumber
+    let exportId: string;
+    if (options.exportId) {
+      exportId = options.exportId;
+    } else if (isAll) {
+      exportId = `EXP-TODOS-${randomSuffix}`;
+    } else if (isDaily && dayPadded) {
+      exportId = options.partNumber
+        ? `EXP-${year}-${monthPadded}-${dayPadded}-PARTE${options.partNumber}-${randomSuffix}`
+        : `EXP-${year}-${monthPadded}-${dayPadded}-${randomSuffix}`;
+    } else {
+      exportId = options.partNumber
         ? `EXP-${year}-${monthPadded}-PARTE${options.partNumber}-${randomSuffix}`
-        : `EXP-${year}-${monthPadded}-${randomSuffix}`));
+        : `EXP-${year}-${monthPadded}-${randomSuffix}`;
+    }
     console.log(`[Export] generation started id=${exportId}`);
 
-    // 1. Fetch matching documents for that month or specific documentIds
+    // 1. Fetch matching documents for that month/day or specific documentIds
     let documents: DocumentRecord[] = [];
     if (Array.isArray(options.documentIds) && options.documentIds.length > 0) {
       documents = options.documentIds
@@ -104,6 +138,8 @@ export class ExportService {
         .filter(Boolean) as DocumentRecord[];
     } else if (isAll) {
       documents = db.getAllDocuments();
+    } else if (isDaily && dayPadded) {
+      documents = db.queryDocuments({ date: dayQuery });
     } else {
       documents = db.queryDocuments({ month: periodQuery });
       // Se a busca mensal retornou vazia mas existem documentos no acervo e não foi proibido fallback
@@ -122,7 +158,7 @@ export class ExportService {
 
     db.addLog({
       step: 'EXPORTACAO_INICIADA',
-      message: `Iniciando geração de pacote mensal de exportação ${periodFormatted} (${documents.length} documentos encontrados).`,
+      message: `Iniciando geração de pacote ${isDaily ? 'diário' : 'mensal'} de exportação ${periodFormatted} (${documents.length} documentos encontrados).`,
       level: 'INFO',
     });
 
@@ -135,11 +171,18 @@ export class ExportService {
       ? fs.realpathSync(resolvedExportsDir)
       : resolvedExportsDir;
 
-    const zipFileName = isAll
-      ? `QualiArchive_Export_Acervo_Completo.zip`
-      : (options.partNumber
+    let zipFileName: string;
+    if (isAll) {
+      zipFileName = `QualiArchive_Export_Acervo_Completo.zip`;
+    } else if (isDaily && dayPadded) {
+      zipFileName = options.partNumber
+        ? `QualiArchive_Export_${year}_${monthPadded}_${dayPadded}_Parte${options.partNumber}.zip`
+        : `QualiArchive_Export_${year}_${monthPadded}_${dayPadded}.zip`;
+    } else {
+      zipFileName = options.partNumber
         ? `QualiArchive_Export_${year}_${monthPadded}_Parte${options.partNumber}.zip`
-        : `QualiArchive_Export_${year}_${monthPadded}.zip`);
+        : `QualiArchive_Export_${year}_${monthPadded}.zip`;
+    }
     const zipLocalPath = path.join(exportsDir, `${exportId}_${zipFileName}`);
     const resolvedZipLocalPath = path.resolve(zipLocalPath);
 
@@ -564,6 +607,8 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
       id: exportId,
       year,
       month,
+      day: options.day !== undefined ? options.day : (options.date ? parseInt(options.date.split('-')[2], 10) : undefined),
+      periodType: isAll ? 'ALL' : (isDaily && dayPadded ? 'DAILY' : 'MONTHLY'),
       periodFormatted,
       partNumber: options.partNumber,
       isAutoGenerated: options.isAutoGenerated === true,
@@ -585,6 +630,8 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
       summary: {
         typesCount,
         groupsCount,
+        day: options.day !== undefined ? options.day : (options.date ? parseInt(options.date.split('-')[2], 10) : undefined),
+        periodType: isAll ? 'ALL' : (isDaily && dayPadded ? 'DAILY' : 'MONTHLY'),
         partNumber: options.partNumber,
         isAutoGenerated: options.isAutoGenerated === true,
         documentIds: documents.map((d) => d.id),
@@ -1112,9 +1159,10 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
     return DEFAULT_EXPORTS_DIR;
   }
 
-  public getAutoExportConfig(): { enabled: boolean; thresholdBytes: number } {
+  public getAutoExportConfig(): { enabled: boolean; thresholdBytes: number; granularity: 'daily' | 'monthly' } {
     let enabled = true;
     let thresholdBytes = 5 * 1024 * 1024; // 5 MB
+    let granularity: 'daily' | 'monthly' = 'daily';
 
     try {
       if (typeof db.getMeta === 'function') {
@@ -1129,13 +1177,21 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
             thresholdBytes = parsed;
           }
         }
+        const savedGranularity = db.getMeta('auto_export_granularity');
+        if (savedGranularity === 'daily' || savedGranularity === 'monthly') {
+          granularity = savedGranularity;
+        }
       }
     } catch {}
 
-    return { enabled, thresholdBytes };
+    return { enabled, thresholdBytes, granularity };
   }
 
-  public setAutoExportConfig(updates: { enabled?: boolean; thresholdBytes?: number }): { enabled: boolean; thresholdBytes: number } {
+  public setAutoExportConfig(updates: {
+    enabled?: boolean;
+    thresholdBytes?: number;
+    granularity?: 'daily' | 'monthly';
+  }): { enabled: boolean; thresholdBytes: number; granularity: 'daily' | 'monthly' } {
     if (typeof db.setMeta === 'function') {
       if (updates.enabled !== undefined) {
         db.setMeta('auto_export_enabled', updates.enabled ? 'true' : 'false');
@@ -1143,23 +1199,41 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
       if (updates.thresholdBytes !== undefined && updates.thresholdBytes > 0) {
         db.setMeta('auto_export_threshold_bytes', String(updates.thresholdBytes));
       }
+      if (updates.granularity !== undefined) {
+        db.setMeta('auto_export_granularity', updates.granularity);
+      }
     }
     return this.getAutoExportConfig();
   }
 
-  public getAutoExportStatus(targetYear?: number, targetMonth?: number): AutoExportStatus {
+  public getAutoExportStatus(targetYear?: number, targetMonth?: number, targetDay?: number): AutoExportStatus {
     const config = this.getAutoExportConfig();
     const now = new Date();
     const year = targetYear || now.getFullYear();
     const month = targetMonth || now.getMonth() + 1;
+    const isDaily = config.granularity === 'daily';
+    const day = targetDay !== undefined ? targetDay : (isDaily ? now.getDate() : undefined);
     const monthPadded = String(month).padStart(2, '0');
-    const periodQuery = `${year}-${monthPadded}`;
-    const currentPeriodFormatted = `${year}/${monthPadded}`;
+    const dayPadded = day !== undefined ? String(day).padStart(2, '0') : undefined;
 
-    const monthDocs = db.queryDocuments({ month: periodQuery });
-    const unpackagedDocs = monthDocs.filter(
-      (d) => !d.exportPackageId && d.status === 'CAPTURADO'
-    );
+    let currentPeriodFormatted: string;
+    let unpackagedDocs: DocumentRecord[] = [];
+
+    if (isDaily && dayPadded) {
+      currentPeriodFormatted = `${year}/${monthPadded}/${dayPadded}`;
+      const dayQuery = `${year}-${monthPadded}-${dayPadded}`;
+      const dayDocs = db.queryDocuments({ date: dayQuery });
+      unpackagedDocs = dayDocs.filter(
+        (d) => !d.exportPackageId && d.status === 'CAPTURADO'
+      );
+    } else {
+      currentPeriodFormatted = `${year}/${monthPadded}`;
+      const periodQuery = `${year}-${monthPadded}`;
+      const monthDocs = db.queryDocuments({ month: periodQuery });
+      unpackagedDocs = monthDocs.filter(
+        (d) => !d.exportPackageId && d.status === 'CAPTURADO'
+      );
+    }
 
     const unpackagedSizeBytes = unpackagedDocs.reduce((acc, d) => acc + (d.sizeBytes || 0), 0);
     const progressPercentage = Math.min(
@@ -1167,10 +1241,15 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
       Math.round((unpackagedSizeBytes / config.thresholdBytes) * 100)
     );
 
-    const existingExports = db.getExports().filter(
-      (e) => e.year === year && e.month === month && e.status === 'CONCLUIDO'
-    );
-    const completedParts = existingExports.filter((e) => e.partNumber !== undefined);
+    const existingExports = db.getExports().filter((e) => {
+      if (e.status !== 'CONCLUIDO') return false;
+      if (e.year !== year || e.month !== month) return false;
+      if (isDaily && day !== undefined) {
+        return e.day === day || (e.periodFormatted && e.periodFormatted.includes(`/${dayPadded}`));
+      }
+      return true;
+    });
+    const completedParts = existingExports.filter((e) => e.partNumber !== undefined || (isDaily && e.day !== undefined));
 
     const formatBytes = (bytes: number) => {
       if (bytes === 0) return '0 B';
@@ -1184,8 +1263,10 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
       enabled: config.enabled,
       thresholdBytes: config.thresholdBytes,
       thresholdFormatted: formatBytes(config.thresholdBytes),
+      granularity: config.granularity,
       currentYear: year,
       currentMonth: month,
+      currentDay: day,
       currentPeriodFormatted,
       unpackagedCount: unpackagedDocs.length,
       unpackagedSizeBytes,
@@ -1202,6 +1283,7 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
   public async checkAndTriggerAutoBatchExport(options?: {
     targetYear?: number;
     targetMonth?: number;
+    targetDay?: number;
     maxBatches?: number;
   }): Promise<ExportPackageRecord[]> {
     const config = this.getAutoExportConfig();
@@ -1234,86 +1316,184 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
         return [];
       }
 
-      // Agrupa por mês (YYYY-MM)
-      const groupsByMonth = new Map<string, DocumentRecord[]>();
-      for (const doc of unpackagedDocs) {
-        const validDate = doc.receivedAt
-          ? new Date(doc.receivedAt)
-          : (doc.createdAt ? new Date(doc.createdAt) : new Date());
-        const dObj = isNaN(validDate.getTime()) ? new Date() : validDate;
-        const key = `${dObj.getFullYear()}-${String(dObj.getMonth() + 1).padStart(2, '0')}`;
-        if (!groupsByMonth.has(key)) {
-          groupsByMonth.set(key, []);
+      if (config.granularity === 'daily') {
+        // Agrupa por dia (YYYY-MM-DD)
+        const groupsByDay = new Map<string, DocumentRecord[]>();
+        for (const doc of unpackagedDocs) {
+          const validDate = doc.receivedAt
+            ? new Date(doc.receivedAt)
+            : (doc.createdAt ? new Date(doc.createdAt) : new Date());
+          const dObj = isNaN(validDate.getTime()) ? new Date() : validDate;
+          const y = dObj.getFullYear();
+          const m = String(dObj.getMonth() + 1).padStart(2, '0');
+          const d = String(dObj.getDate()).padStart(2, '0');
+          const key = `${y}-${m}-${d}`;
+          if (!groupsByDay.has(key)) {
+            groupsByDay.set(key, []);
+          }
+          groupsByDay.get(key)!.push(doc);
         }
-        groupsByMonth.get(key)!.push(doc);
-      }
 
-      for (const [monthKey, docs] of groupsByMonth.entries()) {
-        if (generatedPackages.length >= maxBatches) break;
+        for (const [dayKey, docs] of groupsByDay.entries()) {
+          if (generatedPackages.length >= maxBatches) break;
 
-        const [yearStr, monthStr] = monthKey.split('-');
-        const year = parseInt(yearStr, 10);
-        const month = parseInt(monthStr, 10);
+          const [yearStr, monthStr, dayStr] = dayKey.split('-');
+          const year = parseInt(yearStr, 10);
+          const month = parseInt(monthStr, 10);
+          const day = parseInt(dayStr, 10);
 
-        docs.sort((a, b) => {
-          const tA = new Date(a.receivedAt || a.createdAt).getTime();
-          const tB = new Date(b.receivedAt || b.createdAt).getTime();
-          return tA - tB;
-        });
+          docs.sort((a, b) => {
+            const tA = new Date(a.receivedAt || a.createdAt).getTime();
+            const tB = new Date(b.receivedAt || b.createdAt).getTime();
+            return tA - tB;
+          });
 
-        const totalMonthBytes = docs.reduce((acc, d) => acc + (d.sizeBytes || 0), 0);
+          const totalDayBytes = docs.reduce((acc, d) => acc + (d.sizeBytes || 0), 0);
 
-        if (totalMonthBytes >= config.thresholdBytes) {
-          const existingExports = db.getExports().filter(
-            (e) => e.year === year && e.month === month && e.status === 'CONCLUIDO'
-          );
-          let currentPart = 0;
-          for (const exp of existingExports) {
-            if (exp.partNumber && exp.partNumber > currentPart) {
-              currentPart = exp.partNumber;
+          if (totalDayBytes >= config.thresholdBytes) {
+            const existingExports = db.getExports().filter(
+              (e) =>
+                e.year === year &&
+                e.month === month &&
+                (e.day === day || (e.periodFormatted && e.periodFormatted.includes(`/${dayStr}`))) &&
+                e.status === 'CONCLUIDO'
+            );
+            let currentPart = 0;
+            for (const exp of existingExports) {
+              if (exp.partNumber && exp.partNumber > currentPart) {
+                currentPart = exp.partNumber;
+              }
+            }
+
+            let currentChunkDocs: DocumentRecord[] = [];
+            let currentChunkBytes = 0;
+
+            for (const doc of docs) {
+              currentChunkDocs.push(doc);
+              currentChunkBytes += doc.sizeBytes || 0;
+
+              if (currentChunkBytes >= config.thresholdBytes) {
+                currentPart += 1;
+                console.log(
+                  `[AutoExport] Limite diário de ${(config.thresholdBytes / 1024 / 1024).toFixed(1)}MB atingido para ${dayKey}. Gerando Parte ${currentPart} com ${currentChunkDocs.length} documentos (${(currentChunkBytes / 1024 / 1024).toFixed(2)} MB)...`
+                );
+
+                const exportRecord = await this.generateMonthlyExport({
+                  year,
+                  month,
+                  day,
+                  partNumber: currentPart,
+                  documentIds: currentChunkDocs.map((d) => d.id),
+                  isAutoGenerated: true,
+                });
+
+                generatedPackages.push(exportRecord);
+
+                db.addLog({
+                  step: 'AUTO_EXPORT_LOTE_GERADO',
+                  message: `[AutoExport] Lote diário (${dayKey}) Parte ${currentPart} (${(exportRecord.zipSizeBytes / 1024 / 1024).toFixed(2)} MB) gerado automaticamente ao atingir ${(config.thresholdBytes / 1024 / 1024).toFixed(0)}MB.`,
+                  level: 'SUCCESS',
+                  details: {
+                    exportId: exportRecord.id,
+                    partNumber: currentPart,
+                    day,
+                    totalDocuments: exportRecord.totalDocuments,
+                    zipFileName: exportRecord.zipFileName,
+                  },
+                });
+
+                currentChunkDocs = [];
+                currentChunkBytes = 0;
+
+                if (generatedPackages.length >= maxBatches) {
+                  break;
+                }
+              }
             }
           }
+        }
+      } else {
+        // Agrupa por mês (YYYY-MM)
+        const groupsByMonth = new Map<string, DocumentRecord[]>();
+        for (const doc of unpackagedDocs) {
+          const validDate = doc.receivedAt
+            ? new Date(doc.receivedAt)
+            : (doc.createdAt ? new Date(doc.createdAt) : new Date());
+          const dObj = isNaN(validDate.getTime()) ? new Date() : validDate;
+          const key = `${dObj.getFullYear()}-${String(dObj.getMonth() + 1).padStart(2, '0')}`;
+          if (!groupsByMonth.has(key)) {
+            groupsByMonth.set(key, []);
+          }
+          groupsByMonth.get(key)!.push(doc);
+        }
 
-          let currentChunkDocs: DocumentRecord[] = [];
-          let currentChunkBytes = 0;
+        for (const [monthKey, docs] of groupsByMonth.entries()) {
+          if (generatedPackages.length >= maxBatches) break;
 
-          for (const doc of docs) {
-            currentChunkDocs.push(doc);
-            currentChunkBytes += doc.sizeBytes || 0;
+          const [yearStr, monthStr] = monthKey.split('-');
+          const year = parseInt(yearStr, 10);
+          const month = parseInt(monthStr, 10);
 
-            if (currentChunkBytes >= config.thresholdBytes) {
-              currentPart += 1;
-              console.log(
-                `[AutoExport] Limite de ${(config.thresholdBytes / 1024 / 1024).toFixed(1)}MB atingido para ${monthKey}. Gerando Parte ${currentPart} com ${currentChunkDocs.length} documentos (${(currentChunkBytes / 1024 / 1024).toFixed(2)} MB)...`
-              );
+          docs.sort((a, b) => {
+            const tA = new Date(a.receivedAt || a.createdAt).getTime();
+            const tB = new Date(b.receivedAt || b.createdAt).getTime();
+            return tA - tB;
+          });
 
-              const exportRecord = await this.generateMonthlyExport({
-                year,
-                month,
-                partNumber: currentPart,
-                documentIds: currentChunkDocs.map((d) => d.id),
-                isAutoGenerated: true,
-              });
+          const totalMonthBytes = docs.reduce((acc, d) => acc + (d.sizeBytes || 0), 0);
 
-              generatedPackages.push(exportRecord);
+          if (totalMonthBytes >= config.thresholdBytes) {
+            const existingExports = db.getExports().filter(
+              (e) => e.year === year && e.month === month && e.status === 'CONCLUIDO'
+            );
+            let currentPart = 0;
+            for (const exp of existingExports) {
+              if (exp.partNumber && exp.partNumber > currentPart) {
+                currentPart = exp.partNumber;
+              }
+            }
 
-              db.addLog({
-                step: 'AUTO_EXPORT_LOTE_GERADO',
-                message: `[AutoExport] Lote Parte ${currentPart} (${(exportRecord.zipSizeBytes / 1024 / 1024).toFixed(2)} MB) gerado automaticamente ao atingir 5MB para ${monthKey}.`,
-                level: 'SUCCESS',
-                details: {
-                  exportId: exportRecord.id,
+            let currentChunkDocs: DocumentRecord[] = [];
+            let currentChunkBytes = 0;
+
+            for (const doc of docs) {
+              currentChunkDocs.push(doc);
+              currentChunkBytes += doc.sizeBytes || 0;
+
+              if (currentChunkBytes >= config.thresholdBytes) {
+                currentPart += 1;
+                console.log(
+                  `[AutoExport] Limite de ${(config.thresholdBytes / 1024 / 1024).toFixed(1)}MB atingido para ${monthKey}. Gerando Parte ${currentPart} com ${currentChunkDocs.length} documentos (${(currentChunkBytes / 1024 / 1024).toFixed(2)} MB)...`
+                );
+
+                const exportRecord = await this.generateMonthlyExport({
+                  year,
+                  month,
                   partNumber: currentPart,
-                  totalDocuments: exportRecord.totalDocuments,
-                  zipFileName: exportRecord.zipFileName,
-                },
-              });
+                  documentIds: currentChunkDocs.map((d) => d.id),
+                  isAutoGenerated: true,
+                });
 
-              currentChunkDocs = [];
-              currentChunkBytes = 0;
+                generatedPackages.push(exportRecord);
 
-              if (generatedPackages.length >= maxBatches) {
-                break;
+                db.addLog({
+                  step: 'AUTO_EXPORT_LOTE_GERADO',
+                  message: `[AutoExport] Lote Parte ${currentPart} (${(exportRecord.zipSizeBytes / 1024 / 1024).toFixed(2)} MB) gerado automaticamente ao atingir ${(config.thresholdBytes / 1024 / 1024).toFixed(0)}MB para ${monthKey}.`,
+                  level: 'SUCCESS',
+                  details: {
+                    exportId: exportRecord.id,
+                    partNumber: currentPart,
+                    totalDocuments: exportRecord.totalDocuments,
+                    zipFileName: exportRecord.zipFileName,
+                  },
+                });
+
+                currentChunkDocs = [];
+                currentChunkBytes = 0;
+
+                if (generatedPackages.length >= maxBatches) {
+                  break;
+                }
               }
             }
           }
@@ -1328,25 +1508,44 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
     return generatedPackages;
   }
 
-  public async forceCloseCurrentBatch(targetYear?: number, targetMonth?: number): Promise<ExportPackageRecord | null> {
+  public async forceCloseCurrentBatch(targetYear?: number, targetMonth?: number, targetDay?: number): Promise<ExportPackageRecord | null> {
+    const config = this.getAutoExportConfig();
     const now = new Date();
     const year = targetYear || now.getFullYear();
     const month = targetMonth || now.getMonth() + 1;
+    const isDaily = config.granularity === 'daily' || targetDay !== undefined;
+    const day = targetDay !== undefined ? targetDay : (isDaily ? now.getDate() : undefined);
     const monthPadded = String(month).padStart(2, '0');
-    const periodQuery = `${year}-${monthPadded}`;
+    const dayPadded = day !== undefined ? String(day).padStart(2, '0') : undefined;
 
-    const monthDocs = db.queryDocuments({ month: periodQuery });
-    const unpackagedDocs = monthDocs.filter(
-      (d) => !d.exportPackageId && d.status === 'CAPTURADO'
-    );
+    let unpackagedDocs: DocumentRecord[] = [];
+
+    if (isDaily && dayPadded) {
+      const dayQuery = `${year}-${monthPadded}-${dayPadded}`;
+      const dayDocs = db.queryDocuments({ date: dayQuery });
+      unpackagedDocs = dayDocs.filter(
+        (d) => !d.exportPackageId && d.status === 'CAPTURADO'
+      );
+    } else {
+      const periodQuery = `${year}-${monthPadded}`;
+      const monthDocs = db.queryDocuments({ month: periodQuery });
+      unpackagedDocs = monthDocs.filter(
+        (d) => !d.exportPackageId && d.status === 'CAPTURADO'
+      );
+    }
 
     if (unpackagedDocs.length === 0) {
       return null;
     }
 
-    const existingExports = db.getExports().filter(
-      (e) => e.year === year && e.month === month && e.status === 'CONCLUIDO'
-    );
+    const existingExports = db.getExports().filter((e) => {
+      if (e.year !== year || e.month !== month || e.status !== 'CONCLUIDO') return false;
+      if (isDaily && day !== undefined) {
+        return e.day === day || (e.periodFormatted && e.periodFormatted.includes(`/${dayPadded}`));
+      }
+      return true;
+    });
+
     let nextPart = 1;
     for (const exp of existingExports) {
       if (exp.partNumber && exp.partNumber >= nextPart) {
@@ -1357,6 +1556,7 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
     const exportRecord = await this.generateMonthlyExport({
       year,
       month,
+      day: isDaily ? day : undefined,
       partNumber: nextPart,
       documentIds: unpackagedDocs.map((d) => d.id),
       isAutoGenerated: false,
@@ -1364,9 +1564,9 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
 
     db.addLog({
       step: 'LOTE_FECHADO_MANUALMENTE',
-      message: `Lote Parte ${nextPart} fechado sob demanda com ${unpackagedDocs.length} documentos (${(exportRecord.zipSizeBytes / 1024 / 1024).toFixed(2)} MB).`,
+      message: `Lote ${exportRecord.periodFormatted} fechado sob demanda com ${unpackagedDocs.length} documentos (${(exportRecord.zipSizeBytes / 1024 / 1024).toFixed(2)} MB).`,
       level: 'INFO',
-      details: { exportId: exportRecord.id, partNumber: nextPart },
+      details: { exportId: exportRecord.id, partNumber: nextPart, day },
     });
 
     return exportRecord;

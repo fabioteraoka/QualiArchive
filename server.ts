@@ -321,18 +321,30 @@ async function startServer() {
       const allDocuments = req.body.allDocuments === true;
       const year = req.body.year ? parseInt(req.body.year, 10) : now.getFullYear();
       const month = req.body.month ? parseInt(req.body.month, 10) : now.getMonth() + 1;
+      const day = req.body.day !== undefined && req.body.day !== null ? parseInt(req.body.day, 10) : undefined;
+      const date = req.body.date ? String(req.body.date) : undefined;
 
       if (!allDocuments && (month < 1 || month > 12)) {
         res.status(400).json({ error: 'Mês inválido. Deve ser entre 1 e 12.' });
         return;
       }
+      if (day !== undefined && (day < 1 || day > 31)) {
+        res.status(400).json({ error: 'Dia inválido. Deve ser entre 1 e 31.' });
+        return;
+      }
 
-      const exportRecord = await exportService.generateMonthlyExport({ year, month, allDocuments });
+      const exportRecord = await exportService.generateMonthlyExport({ year, month, day, date, allDocuments });
+      const monthPadded = String(month).padStart(2, '0');
+      const dayPadded = day ? String(day).padStart(2, '0') : '';
+      const periodLabel = allDocuments
+        ? 'com todo o acervo local'
+        : day
+        ? `diário para ${year}/${monthPadded}/${dayPadded}`
+        : `mensal para ${year}/${monthPadded}`;
+
       res.status(201).json({
         success: true,
-        message: allDocuments
-          ? 'Pacote de exportação com todo o acervo local gerado com sucesso.'
-          : `Pacote de exportação mensal para ${year}/${String(month).padStart(2, '0')} gerado com sucesso.`,
+        message: `Pacote de exportação ${periodLabel} gerado com sucesso.`,
         export: exportRecord,
       });
     } catch (err: any) {
@@ -340,23 +352,24 @@ async function startServer() {
     }
   });
 
-  // Status de auto-exportação em lotes de 5MB (Modelo 2)
+  // Status de auto-exportação em lotes de tamanho configurável (Modelo 2: Diário ou Mensal)
   app.get('/api/exports/auto-status', (req: Request, res: Response) => {
     try {
       const year = req.query.year ? parseInt(req.query.year as string, 10) : undefined;
       const month = req.query.month ? parseInt(req.query.month as string, 10) : undefined;
-      const status = exportService.getAutoExportStatus(year, month);
+      const day = req.query.day ? parseInt(req.query.day as string, 10) : undefined;
+      const status = exportService.getAutoExportStatus(year, month, day);
       res.json(status);
     } catch (err: any) {
       res.status(500).json({ error: err?.message || String(err) });
     }
   });
 
-  // Configuração da auto-exportação (ativar/desativar, tamanho do limite)
+  // Configuração da auto-exportação (ativar/desativar, tamanho do limite, granularidade diária/mensal)
   app.post('/api/exports/auto-config', (req: Request, res: Response) => {
     try {
-      const { enabled, thresholdBytes } = req.body;
-      const config = exportService.setAutoExportConfig({ enabled, thresholdBytes });
+      const { enabled, thresholdBytes, granularity } = req.body;
+      const config = exportService.setAutoExportConfig({ enabled, thresholdBytes, granularity });
       res.json({ success: true, config });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || String(err) });
@@ -369,14 +382,15 @@ async function startServer() {
       const now = new Date();
       const year = req.body.year ? parseInt(req.body.year, 10) : now.getFullYear();
       const month = req.body.month ? parseInt(req.body.month, 10) : now.getMonth() + 1;
-      const exportRecord = await exportService.forceCloseCurrentBatch(year, month);
+      const day = req.body.day !== undefined && req.body.day !== null ? parseInt(req.body.day, 10) : undefined;
+      const exportRecord = await exportService.forceCloseCurrentBatch(year, month, day);
       if (!exportRecord) {
-        res.status(400).json({ error: 'Nenhum arquivo capturado pendente para fechar lote neste mês.' });
+        res.status(400).json({ error: 'Nenhum arquivo capturado pendente para fechar lote neste período.' });
         return;
       }
       res.status(201).json({
         success: true,
-        message: `Lote Parte ${exportRecord.partNumber || 1} fechado com sucesso!`,
+        message: `Lote ${exportRecord.periodFormatted} fechado com sucesso!`,
         export: exportRecord,
       });
     } catch (err: any) {

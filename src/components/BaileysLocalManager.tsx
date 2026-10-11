@@ -62,8 +62,9 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
   const [openingFolder, setOpeningFolder] = useState<boolean>(false);
   const [storageFeedback, setStorageFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // ZIP Batch Threshold state (configuração pré-login/conexão)
+  // ZIP Batch Threshold & Granularity state (configuração pré-login/conexão)
   const [zipThresholdMb, setZipThresholdMb] = useState<number>(50);
+  const [zipGranularity, setZipGranularity] = useState<'daily' | 'monthly'>('daily');
   const [customZipInputMb, setCustomZipInputMb] = useState<string>('50');
   const [isSavingZipThreshold, setIsSavingZipThreshold] = useState<boolean>(false);
   const [zipConfigFeedback, setZipConfigFeedback] = useState<string | null>(null);
@@ -76,11 +77,14 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
         const mb = Math.round((data.thresholdBytes || 52428800) / (1024 * 1024));
         setZipThresholdMb(mb);
         setCustomZipInputMb(String(mb));
+        if (data.granularity === 'daily' || data.granularity === 'monthly') {
+          setZipGranularity(data.granularity);
+        }
       }
     } catch {}
   };
 
-  const handleSelectZipThreshold = async (mb: number) => {
+  const handleSelectZipThreshold = async (mb: number, gran: 'daily' | 'monthly' = zipGranularity) => {
     try {
       setIsSavingZipThreshold(true);
       setCustomZipInputMb(String(mb));
@@ -88,11 +92,13 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
       const res = await fetch('/api/exports/auto-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ thresholdBytes: bytes }),
+        body: JSON.stringify({ thresholdBytes: bytes, granularity: gran }),
       });
       if (res.ok) {
         setZipThresholdMb(mb);
-        setZipConfigFeedback(`Tamanho do ZIP configurado para ${mb} MB!`);
+        setZipGranularity(gran);
+        const granLabel = gran === 'daily' ? 'diário' : 'mensal';
+        setZipConfigFeedback(`Configurado: ${mb} MB (${granLabel})!`);
         setTimeout(() => setZipConfigFeedback(null), 3500);
       }
     } catch {
@@ -678,22 +684,58 @@ pause
                 </div>
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                    Tamanho do Pacote ZIP (Lotes de Exportação)
+                    Modo e Tamanho do Pacote ZIP (Lotes de Exportação)
                   </h4>
                   <p className="text-[11px] text-slate-500">
-                    Configure antes de conectar para gerar pacotes maiores
+                    Configure antes de conectar para agrupar por dia ou mês no tamanho desejado
                   </p>
                 </div>
               </div>
               <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {zipThresholdMb} MB
+                {zipThresholdMb} MB ({zipGranularity === 'daily' ? 'Diário' : 'Mensal'})
               </span>
             </div>
 
+            {/* Granularity Choice: Por Dia vs Por Mês */}
+            <div className="space-y-1">
+              <span className="text-[11px] font-bold text-slate-700 block">
+                Frequência de empacotamento:
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSelectZipThreshold(zipThresholdMb, 'daily')}
+                  disabled={isSavingZipThreshold}
+                  className={`py-1.5 px-2.5 rounded-lg text-xs font-bold transition-all text-center border cursor-pointer flex items-center justify-center gap-1.5 ${
+                    zipGranularity === 'daily'
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs ring-1 ring-emerald-400'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/50'
+                  }`}
+                >
+                  <span>📅 Empacotar por Dia</span>
+                  {zipGranularity === 'daily' && <span className="text-[10px] bg-emerald-700 px-1 rounded">Ativo</span>}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectZipThreshold(zipThresholdMb, 'monthly')}
+                  disabled={isSavingZipThreshold}
+                  className={`py-1.5 px-2.5 rounded-lg text-xs font-bold transition-all text-center border cursor-pointer flex items-center justify-center gap-1.5 ${
+                    zipGranularity === 'monthly'
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs ring-1 ring-emerald-400'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/50'
+                  }`}
+                >
+                  <span>🗓️ Empacotar por Mês</span>
+                  {zipGranularity === 'monthly' && <span className="text-[10px] bg-emerald-700 px-1 rounded">Ativo</span>}
+                </button>
+              </div>
+            </div>
+
             {/* Presets */}
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 pt-1">
               <span className="text-[11px] font-semibold text-slate-600 block">
-                Escolha o tamanho de corte para os arquivos:
+                Tamanho de corte do arquivo ZIP:
               </span>
               <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
                 {[5, 10, 25, 50, 100, 250, 500].map((mb) => {
@@ -702,7 +744,7 @@ pause
                     <button
                       key={mb}
                       type="button"
-                      onClick={() => handleSelectZipThreshold(mb)}
+                      onClick={() => handleSelectZipThreshold(mb, zipGranularity)}
                       disabled={isSavingZipThreshold}
                       className={`py-1.5 px-1 rounded-lg text-xs font-bold transition-all text-center border cursor-pointer ${
                         isSelected
@@ -738,7 +780,7 @@ pause
                 onClick={() => {
                   const parsed = parseInt(customZipInputMb, 10);
                   if (!isNaN(parsed) && parsed > 0) {
-                    handleSelectZipThreshold(parsed);
+                    handleSelectZipThreshold(parsed, zipGranularity);
                   }
                 }}
                 disabled={isSavingZipThreshold}

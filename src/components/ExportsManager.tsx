@@ -42,7 +42,8 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   const [generating, setGenerating] = useState(false);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
-  const [exportMode, setExportMode] = useState<'monthly' | 'all'>('monthly');
+  const [selectedDay, setSelectedDay] = useState(new Date().getDate());
+  const [exportMode, setExportMode] = useState<'daily' | 'monthly' | 'all'>('daily');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // States for custody modal (Guardar localmente e ao mesmo tempo empacotar)
@@ -54,6 +55,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   const [groups, setGroups] = useState<WhitelistGroup[]>([]);
   const [totalDocsCount, setTotalDocsCount] = useState<number>(0);
   const [monthDocsCount, setMonthDocsCount] = useState<number>(0);
+  const [dayDocsCount, setDayDocsCount] = useState<number>(0);
 
   // States for download management and iframe resilience
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -62,14 +64,14 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [downloadFeedback, setDownloadFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Modelo 2: Auto-exportação em lotes de 5MB
+  // Modelo 2: Auto-exportação em lotes configuráveis (Por Dia ou Por Mês)
   const [autoStatus, setAutoStatus] = useState<AutoExportStatus | null>(null);
   const [isClosingBatch, setIsClosingBatch] = useState<boolean>(false);
   const [isTogglingAuto, setIsTogglingAuto] = useState<boolean>(false);
 
   const fetchAutoStatus = async () => {
     try {
-      const res = await fetch(`/api/exports/auto-status?year=${selectedYear}&month=${selectedMonth}`);
+      const res = await fetch(`/api/exports/auto-status?year=${selectedYear}&month=${selectedMonth}&day=${selectedDay}`);
       if (res.ok) {
         const data = await res.json();
         setAutoStatus(data);
@@ -97,14 +99,34 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
     }
   };
 
+  const handleUpdateGranularity = async (gran: 'daily' | 'monthly') => {
+    try {
+      const res = await fetch('/api/exports/auto-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ granularity: gran }),
+      });
+      if (res.ok) {
+        await fetchAutoStatus();
+      }
+    } catch (err) {
+      console.warn('Erro ao atualizar frequência de empacotamento:', err);
+    }
+  };
+
   const handleCloseBatchNow = async () => {
     setIsClosingBatch(true);
     setFeedback(null);
     try {
+      const isDaily = autoStatus?.granularity === 'daily' || exportMode === 'daily';
       const res = await fetch('/api/exports/close-batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ year: selectedYear, month: selectedMonth }),
+        body: JSON.stringify({
+          year: selectedYear,
+          month: selectedMonth,
+          day: isDaily ? selectedDay : undefined,
+        }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
@@ -158,13 +180,23 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
         const list = Array.isArray(allDocs) ? allDocs : (allDocs.documents || []);
         setTotalDocsCount(list.length);
         const paddedMonth = String(selectedMonth).padStart(2, '0');
-        const periodStr = `${selectedYear}-${paddedMonth}`;
-        const matchCount = list.filter((d: any) =>
-          (d.receivedAt && d.receivedAt.startsWith(periodStr)) ||
-          (d.createdAt && d.createdAt.startsWith(periodStr)) ||
-          (d.capturedAt && d.capturedAt.startsWith(periodStr))
+        const paddedDay = String(selectedDay).padStart(2, '0');
+        const monthPeriodStr = `${selectedYear}-${paddedMonth}`;
+        const dayPeriodStr = `${selectedYear}-${paddedMonth}-${paddedDay}`;
+
+        const monthMatch = list.filter((d: any) =>
+          (d.receivedAt && d.receivedAt.startsWith(monthPeriodStr)) ||
+          (d.createdAt && d.createdAt.startsWith(monthPeriodStr)) ||
+          (d.capturedAt && d.capturedAt.startsWith(monthPeriodStr))
         ).length;
-        setMonthDocsCount(matchCount);
+        setMonthDocsCount(monthMatch);
+
+        const dayMatch = list.filter((d: any) =>
+          (d.receivedAt && d.receivedAt.startsWith(dayPeriodStr)) ||
+          (d.createdAt && d.createdAt.startsWith(dayPeriodStr)) ||
+          (d.capturedAt && d.capturedAt.startsWith(dayPeriodStr))
+        ).length;
+        setDayDocsCount(dayMatch);
       }
       if (resGroups.ok) {
         const grps = await resGroups.json();
@@ -215,16 +247,18 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   useEffect(() => {
     fetchDocCounts();
     fetchAutoStatus();
-  }, [selectedYear, selectedMonth]);
+  }, [selectedYear, selectedMonth, selectedDay]);
 
   const handleGenerate = async () => {
     setGenerating(true);
     setFeedback(null);
     try {
       const isAll = exportMode === 'all';
+      const isDaily = exportMode === 'daily';
       const payload = JSON.stringify({
         year: selectedYear,
         month: selectedMonth,
+        day: isDaily ? selectedDay : undefined,
         allDocuments: isAll,
       });
 
@@ -265,9 +299,12 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
 
       if (res.ok) {
         if (data.export?.totalDocuments === 0) {
+          const periodText = isDaily
+            ? `${selectedYear}/${String(selectedMonth).padStart(2, '0')}/${String(selectedDay).padStart(2, '0')}`
+            : `${selectedYear}/${String(selectedMonth).padStart(2, '0')}`;
           setFeedback({
             type: 'error',
-            message: `Pacote ${data.export?.id} foi gerado, mas não continha nenhum documento arquivado para o período selecionado (${selectedYear}/${String(selectedMonth).padStart(2, '0')}). Alterne para "Acervo Completo (Todos os Meses)" ou use o botão "Guardar Arquivo Localmente e Empacotar" para adicionar documentos.`,
+            message: `Pacote ${data.export?.id} foi gerado, mas não continha nenhum documento arquivado para o período selecionado (${periodText}). Alterne para outro dia/mês, "Acervo Completo (Todos os Meses)" ou use o botão "Guardar Arquivo Localmente e Empacotar" para adicionar documentos.`,
           });
         } else {
           setFeedback({
@@ -511,7 +548,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
         </div>
       </div>
 
-      {/* Modelo 2: Card de Automação por Lotes de 5MB */}
+      {/* Modelo 2: Card de Automação por Lotes Configuráveis */}
       <div className="bg-white border-2 border-emerald-500/30 rounded-xl p-5 shadow-sm space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div className="flex items-start gap-3">
@@ -521,7 +558,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-sm font-bold text-slate-900">
-                  Automação de Pacotes em Lotes de 5MB (Modelo 2)
+                  Automação de Pacotes em Lotes (Modelo 2: {autoStatus?.granularity === 'daily' ? 'Por Dia' : 'Por Mês'})
                 </h3>
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                   autoStatus?.enabled
@@ -530,9 +567,12 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
                 }`}>
                   {autoStatus?.enabled ? 'Ativo' : 'Pausado'}
                 </span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  {autoStatus?.granularity === 'daily' ? '📅 Empacotamento Diário' : '🗓️ Empacotamento Mensal'}
+                </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Gera automaticamente pacotes ZIP fracionados a cada <strong>{autoStatus?.thresholdFormatted || '50 MB'}</strong> acumulados em arquivos recebidos no mês, deixando-os prontos para você baixar para o computador.
+                Gera automaticamente pacotes ZIP fracionados a cada <strong>{autoStatus?.thresholdFormatted || '50 MB'}</strong> acumulados em arquivos recebidos {autoStatus?.granularity === 'daily' ? 'no dia' : 'no mês'}, deixando-os prontos para você baixar para o computador.
               </p>
             </div>
           </div>
@@ -557,10 +597,39 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
           </div>
         </div>
 
-        {/* Seletor Rápido de Tamanho de Corte */}
-        <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
-          <span className="text-[11px] font-bold text-slate-700">Tamanho de corte do ZIP:</span>
-          <div className="flex items-center gap-1.5 flex-wrap">
+        {/* Escolha da Granularidade: Empacotar por Dia vs Empacotar por Mês */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-bold text-slate-700 shrink-0">Frequência automática:</span>
+            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
+              <button
+                type="button"
+                onClick={() => handleUpdateGranularity('daily')}
+                className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all cursor-pointer ${
+                  autoStatus?.granularity === 'daily'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                📅 Empacotar por Dia
+              </button>
+              <button
+                type="button"
+                onClick={() => handleUpdateGranularity('monthly')}
+                className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all cursor-pointer ${
+                  autoStatus?.granularity === 'monthly'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🗓️ Empacotar por Mês
+              </button>
+            </div>
+          </div>
+
+          {/* Seletor Rápido de Tamanho de Corte */}
+          <div className="flex items-center gap-1.5 flex-wrap sm:justify-end">
+            <span className="text-[11px] font-bold text-slate-700">Tamanho do ZIP:</span>
             {[5, 10, 25, 50, 100, 250, 500].map((mb) => {
               const currentMb = Math.round((autoStatus?.thresholdBytes || 52428800) / (1024 * 1024));
               const isSelected = currentMb === mb;
@@ -569,7 +638,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
                   key={mb}
                   type="button"
                   onClick={() => handleUpdateThresholdMb(mb)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-all border cursor-pointer ${
+                  className={`px-2 py-0.5 rounded text-xs font-bold transition-all border cursor-pointer ${
                     isSelected
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs ring-1 ring-emerald-400'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50'
@@ -587,10 +656,10 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
           <div className="space-y-1.5 md:col-span-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-700">
-                Acúmulo do Lote Atual ({autoStatus?.currentPeriodFormatted || 'Mês Atual'}):
+                Acúmulo do Lote Atual ({autoStatus?.currentPeriodFormatted || 'Hoje'}):
               </span>
               <span className="font-mono font-bold text-slate-900">
-                {autoStatus?.unpackagedSizeFormatted || '0 B'} / {autoStatus?.thresholdFormatted || '5.00 MB'} ({autoStatus?.progressPercentage || 0}%)
+                {autoStatus?.unpackagedSizeFormatted || '0 B'} / {autoStatus?.thresholdFormatted || '50.00 MB'} ({autoStatus?.progressPercentage || 0}%)
               </span>
             </div>
             
@@ -610,10 +679,10 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
 
             <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
               <span>
-                {autoStatus?.unpackagedCount || 0} arquivo(s) aguardando atingir 5MB
+                {autoStatus?.unpackagedCount || 0} arquivo(s) aguardando corte de {autoStatus?.thresholdFormatted || '50 MB'}
               </span>
               <span>
-                {autoStatus?.completedPartsCount || 0} lote(s) já gerado(s) neste mês
+                {autoStatus?.completedPartsCount || 0} lote(s) gerado(s) neste {autoStatus?.granularity === 'daily' ? 'dia' : 'mês'}
               </span>
             </div>
           </div>
@@ -628,7 +697,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer'
                   : 'bg-slate-200 text-slate-400 cursor-not-allowed'
               }`}
-              title="Fecha os arquivos acumulados até agora como o próximo lote sem precisar esperar os 5MB"
+              title="Fecha os arquivos acumulados até agora como o próximo lote imediatamente"
             >
               {isClosingBatch ? (
                 <>
@@ -643,7 +712,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
               )}
             </button>
             <p className="text-[10px] text-slate-400 text-center">
-              Permite baixar a fatia atual antes de atingir os 5MB.
+              Permite baixar a fatia atual antes de atingir o tamanho de corte.
             </p>
           </div>
         </div>
@@ -673,20 +742,34 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
           </button>
         </div>
 
-        {/* Seletor de Modo: Mês Específico vs Acervo Completo */}
+        {/* Seletor de Modo: Diário vs Mês Específico vs Acervo Completo */}
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs text-slate-300 font-semibold mr-1">Escopo do Pacote:</span>
+          
+          <button
+            type="button"
+            onClick={() => setExportMode('daily')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
+              exportMode === 'daily'
+                ? 'bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-400'
+                : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span>📅 Por Dia (Diário) ({dayDocsCount} docs)</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setExportMode('monthly')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               exportMode === 'monthly'
-                ? 'bg-emerald-600 text-white shadow-xs'
+                ? 'bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-400'
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700'
             }`}
           >
             <Calendar className="w-3.5 h-3.5" />
-            <span>Mês de Competência ({monthDocsCount} docs)</span>
+            <span>🗓️ Mês de Competência ({monthDocsCount} docs)</span>
           </button>
 
           <button
@@ -694,17 +777,17 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
             onClick={() => setExportMode('all')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
               exportMode === 'all'
-                ? 'bg-emerald-600 text-white shadow-xs'
+                ? 'bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-400'
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Acervo Completo / Todos os Meses ({totalDocsCount} docs)</span>
+            <span>📦 Acervo Completo ({totalDocsCount} docs)</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 items-end pt-1">
-          {exportMode === 'monthly' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-4 md:grid-cols-5 gap-3 items-end pt-1">
+          {exportMode === 'daily' ? (
             <>
               <div>
                 <label className="block text-xs text-slate-300 font-medium mb-1">Ano</label>
@@ -717,6 +800,59 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
               </div>
 
               <div>
+                <label className="block text-xs text-slate-300 font-medium mb-1">Mês</label>
+                <select
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(parseInt(e.target.value, 10))}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                >
+                  {[
+                    { m: 1, name: '01 - Jan' },
+                    { m: 2, name: '02 - Fev' },
+                    { m: 3, name: '03 - Mar' },
+                    { m: 4, name: '04 - Abr' },
+                    { m: 5, name: '05 - Mai' },
+                    { m: 6, name: '06 - Jun' },
+                    { m: 7, name: '07 - Jul' },
+                    { m: 8, name: '08 - Ago' },
+                    { m: 9, name: '09 - Set' },
+                    { m: 10, name: '10 - Out' },
+                    { m: 11, name: '11 - Nov' },
+                    { m: 12, name: '12 - Dez' },
+                  ].map((item) => (
+                    <option key={item.m} value={item.m}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-300 font-medium mb-1">Dia do Mês</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="31"
+                  value={selectedDay}
+                  onChange={(e) => setSelectedDay(parseInt(e.target.value, 10))}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
+                  placeholder="Ex: 10"
+                />
+              </div>
+            </>
+          ) : exportMode === 'monthly' ? (
+            <>
+              <div>
+                <label className="block text-xs text-slate-300 font-medium mb-1">Ano</label>
+                <input
+                  type="number"
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
                 <label className="block text-xs text-slate-300 font-medium mb-1">Mês de Competência</label>
                 <select
                   value={selectedMonth}
@@ -745,7 +881,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
               </div>
             </>
           ) : (
-            <div className="sm:col-span-2 bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-xs text-slate-300 flex items-center gap-2">
+            <div className="sm:col-span-3 bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-xs text-slate-300 flex items-center gap-2">
               <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>
                 Serão reunidos <strong>todos os {totalDocsCount} documentos</strong> existentes no acervo com pastas identificadas por obra/grupo.
@@ -769,7 +905,9 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
                   <Archive className="w-4 h-4" />
                   <span>
                     {exportMode === 'all'
-                      ? `Gerar Pacote do Acervo Completo (${totalDocsCount} docs)`
+                      ? `Gerar Acervo Completo (${totalDocsCount} docs)`
+                      : exportMode === 'daily'
+                      ? `Gerar Pacote Diário (${selectedYear}/${String(selectedMonth).padStart(2, '0')}/${String(selectedDay).padStart(2, '0')})`
                       : `Gerar Pacote Mensal (${selectedYear}/${String(selectedMonth).padStart(2, '0')})`}
                   </span>
                 </>
@@ -871,13 +1009,26 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
                     <td className="py-3 px-4 font-mono font-bold text-slate-900">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span>{exp.id}</span>
+                        {exp.day !== undefined ? (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                            📅 Diário
+                          </span>
+                        ) : exp.periodType === 'ALL' ? (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-800 border border-slate-300">
+                            📦 Acervo Completo
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                            🗓️ Mensal
+                          </span>
+                        )}
                         {exp.partNumber !== undefined && (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                            Parte {exp.partNumber} • Lote 5MB
+                            Parte {exp.partNumber}
                           </span>
                         )}
                         {exp.isAutoGenerated && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             Auto
                           </span>
                         )}

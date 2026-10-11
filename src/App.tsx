@@ -27,6 +27,7 @@ export default function App() {
   const [isStorageFolderOpen, setIsStorageFolderOpen] = useState(false);
   const [isZipSizeModalOpen, setIsZipSizeModalOpen] = useState(false);
   const [zipThresholdMb, setZipThresholdMb] = useState(50);
+  const [zipGranularity, setZipGranularity] = useState<'daily' | 'monthly'>('daily');
   const [restarting, setRestarting] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -88,6 +89,9 @@ export default function App() {
         const data = await res.json();
         const mb = Math.round((data.thresholdBytes || 52428800) / (1024 * 1024));
         setZipThresholdMb(mb);
+        if (data.granularity === 'daily' || data.granularity === 'monthly') {
+          setZipGranularity(data.granularity);
+        }
       }
     } catch {}
   };
@@ -218,6 +222,7 @@ export default function App() {
         onOpenStorageFolder={() => setIsStorageFolderOpen(true)}
         onOpenZipSizeModal={() => setIsZipSizeModalOpen(true)}
         zipThresholdMb={zipThresholdMb}
+        zipGranularity={zipGranularity}
       />
 
       {/* Main Content Container */}
@@ -291,6 +296,35 @@ export default function App() {
               >
                 <span>Acessar Laboratório de Testes</span>
                 <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Quick Banner for Pre-login ZIP & Granularity Configuration */}
+            <div className="bg-white border-2 border-emerald-500/30 rounded-xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-emerald-50 text-emerald-700 rounded-lg">
+                  <FolderOpen className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Configuração de Empacotamento ZIP (Pré-Conexão)
+                    </h4>
+                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      {zipThresholdMb} MB ({zipGranularity === 'daily' ? 'Diário' : 'Mensal'})
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Escolha se prefere <strong>empacotar por dia</strong> (mais fácil de armazenar) ou por mês, e o tamanho de corte desejado (5MB, 50MB, etc.).
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsZipSizeModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                <span>Configurar Tamanho &amp; Frequência</span>
+                <ArrowRight className="w-3.5 h-3.5 text-emerald-700" />
               </button>
             </div>
 
@@ -430,8 +464,9 @@ export default function App() {
       <ZipSizeSelectorModal
         isOpen={isZipSizeModalOpen}
         onClose={() => setIsZipSizeModalOpen(false)}
-        onSaved={(newBytes) => {
+        onSaved={(newBytes, newGran) => {
           setZipThresholdMb(Math.round(newBytes / (1024 * 1024)));
+          if (newGran) setZipGranularity(newGran);
         }}
       />
     </div>

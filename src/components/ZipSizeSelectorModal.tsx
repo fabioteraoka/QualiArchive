@@ -4,7 +4,7 @@ import { FolderArchive, Check, X, Sliders, Info, Zap, Loader2 } from 'lucide-rea
 interface ZipSizeSelectorModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSaved?: (newThresholdBytes: number) => void;
+  onSaved?: (newThresholdBytes: number, newGranularity: 'daily' | 'monthly') => void;
 }
 
 const PRESET_OPTIONS_MB = [5, 10, 25, 50, 100, 250, 500];
@@ -15,6 +15,7 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
   onSaved,
 }) => {
   const [currentThresholdMb, setCurrentThresholdMb] = useState<number>(50);
+  const [granularity, setGranularity] = useState<'daily' | 'monthly'>('daily');
   const [customInputMb, setCustomInputMb] = useState<string>('50');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -26,9 +27,12 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
       const res = await fetch('/api/exports/auto-status');
       if (res.ok) {
         const data = await res.json();
-        const mb = Math.round((data.thresholdBytes || 5242880) / (1024 * 1024));
+        const mb = Math.round((data.thresholdBytes || 52428800) / (1024 * 1024));
         setCurrentThresholdMb(mb);
         setCustomInputMb(String(mb));
+        if (data.granularity === 'daily' || data.granularity === 'monthly') {
+          setGranularity(data.granularity);
+        }
       }
     } catch (err) {
       console.warn('Erro ao carregar configuração de tamanho do ZIP:', err);
@@ -48,7 +52,12 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
 
   const handleSelectPreset = async (mb: number) => {
     setCustomInputMb(String(mb));
-    await saveThreshold(mb);
+    await saveConfig(mb, granularity);
+  };
+
+  const handleToggleGranularity = async (newGran: 'daily' | 'monthly') => {
+    setGranularity(newGran);
+    await saveConfig(currentThresholdMb, newGran);
   };
 
   const handleSaveCustom = async (e: React.FormEvent) => {
@@ -58,10 +67,10 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
       setFeedback('Informe um valor válido em MB (mínimo 1 MB).');
       return;
     }
-    await saveThreshold(parsed);
+    await saveConfig(parsed, granularity);
   };
 
-  const saveThreshold = async (mb: number) => {
+  const saveConfig = async (mb: number, gran: 'daily' | 'monthly') => {
     try {
       setSaving(true);
       setFeedback(null);
@@ -69,15 +78,17 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
       const res = await fetch('/api/exports/auto-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ thresholdBytes: bytes }),
+        body: JSON.stringify({ thresholdBytes: bytes, granularity: gran }),
       });
       if (res.ok) {
         setCurrentThresholdMb(mb);
-        setFeedback(`Tamanho configurado para ${mb} MB com sucesso!`);
-        if (onSaved) onSaved(bytes);
+        setGranularity(gran);
+        const granLabel = gran === 'daily' ? 'por dia (diário)' : 'por mês (mensal)';
+        setFeedback(`Configurado com sucesso: ${mb} MB empacotado ${granLabel}!`);
+        if (onSaved) onSaved(bytes, gran);
         setTimeout(() => {
           setFeedback(null);
-        }, 3000);
+        }, 3500);
       } else {
         setFeedback('Falha ao salvar configuração no servidor.');
       }
@@ -99,10 +110,10 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-bold text-white">
-                Tamanho dos Pacotes ZIP de Exportação
+                Tamanho e Modo dos Pacotes ZIP
               </h3>
               <p className="text-xs text-slate-300 mt-0.5">
-                Configure antes de conectar para agrupar arquivos maiores
+                Configure antes de conectar para empacotar por dia ou mês com o tamanho desejado
               </p>
             </div>
           </div>
@@ -115,22 +126,80 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="p-6 space-y-6">
+        <div className="p-6 space-y-5">
+          {/* Frequency / Granularity Selection: Por Dia vs Por Mês */}
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+              1. Frequência de Empacotamento:
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleToggleGranularity('daily')}
+                disabled={saving}
+                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1 ${
+                  granularity === 'daily'
+                    ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-400/40'
+                    : 'bg-slate-50 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className={`text-xs font-bold ${granularity === 'daily' ? 'text-emerald-950' : 'text-slate-800'}`}>
+                    📅 Empacotar por Dia
+                  </span>
+                  {granularity === 'daily' && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-extrabold uppercase rounded bg-emerald-600 text-white">
+                      Ativo
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 leading-snug">
+                  Cria pacotes diários (<code className="font-mono text-[10px] bg-white px-1 py-0.5 rounded border border-slate-200">YYYY_MM_DD.zip</code>). Mais fácil de armazenar e organizar.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleToggleGranularity('monthly')}
+                disabled={saving}
+                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1 ${
+                  granularity === 'monthly'
+                    ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-400/40'
+                    : 'bg-slate-50 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className={`text-xs font-bold ${granularity === 'monthly' ? 'text-emerald-950' : 'text-slate-800'}`}>
+                    🗓️ Empacotar por Mês
+                  </span>
+                  {granularity === 'monthly' && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-extrabold uppercase rounded bg-emerald-600 text-white">
+                      Ativo
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 leading-snug">
+                  Cria pacotes mensais (<code className="font-mono text-[10px] bg-white px-1 py-0.5 rounded border border-slate-200">YYYY_MM.zip</code>). Consolida os lotes do mês inteiro.
+                </p>
+              </button>
+            </div>
+          </div>
+
           {/* Explanation Info Box */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-600 space-y-2">
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-600 space-y-1.5">
             <div className="flex items-center gap-2 font-bold text-slate-800">
               <Info className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>Como funciona a divisão por tamanho:</span>
             </div>
             <p>
-              Ao atingir o tamanho escolhido em arquivos recebidos no mês, o sistema "fecha" um lote (ex: <code className="bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-800 font-mono">Parte 1</code>, <code className="bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-800 font-mono">Parte 2</code>) e já deixa pronto para você baixar direto para o seu computador.
+              Ao atingir o tamanho escolhido em arquivos recebidos {granularity === 'daily' ? 'no mesmo dia' : 'no mês'}, o sistema fecha automaticamente um lote (ex: <code className="bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-800 font-mono">Parte 1</code>, <code className="bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-800 font-mono">Parte 2</code>) e já deixa pronto para baixar para o seu computador.
             </p>
           </div>
 
           {/* Quick Presets */}
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2.5">
-              Escolha uma opção de corte:
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+              2. Escolha o tamanho de corte do arquivo ZIP:
             </label>
             <div className="grid grid-cols-4 gap-2">
               {PRESET_OPTIONS_MB.map((mb) => {
@@ -141,7 +210,7 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
                     type="button"
                     onClick={() => handleSelectPreset(mb)}
                     disabled={saving}
-                    className={`py-3 px-2 rounded-xl text-xs font-bold transition-all flex flex-col items-center justify-center gap-1 border cursor-pointer ${
+                    className={`py-2.5 px-2 rounded-xl text-xs font-bold transition-all flex flex-col items-center justify-center gap-0.5 border cursor-pointer ${
                       isSelected
                         ? 'bg-emerald-600 text-white border-emerald-600 shadow-md scale-102 ring-2 ring-emerald-300'
                         : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/50'
@@ -149,7 +218,7 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
                   >
                     <span className="text-sm font-extrabold">{mb} MB</span>
                     <span className={`text-[10px] ${isSelected ? 'text-emerald-100' : 'text-slate-400'}`}>
-                      {mb === 5 ? 'Leve' : mb === 50 ? 'Recomendado' : mb === 100 ? 'Grande' : 'Lote'}
+                      {mb === 5 ? 'Leve (5MB)' : mb === 50 ? 'Recomendado' : mb >= 250 ? 'Grande' : 'Lote'}
                     </span>
                   </button>
                 );
@@ -160,7 +229,7 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
           {/* Custom Size Input Form */}
           <form onSubmit={handleSaveCustom} className="pt-2 border-t border-slate-100">
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Ou defina um tamanho personalizado (em MegaBytes):
+              Ou defina outro tamanho personalizado (em MegaBytes):
             </label>
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
@@ -208,7 +277,7 @@ export const ZipSizeSelectorModal: React.FC<ZipSizeSelectorModalProps> = ({
         {/* Footer */}
         <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
           <div className="text-xs text-slate-500">
-            Tamanho atual ativo: <strong className="text-slate-900">{currentThresholdMb} MB</strong>
+            Configuração ativa: <strong className="text-slate-900">{currentThresholdMb} MB</strong> ({granularity === 'daily' ? 'Diário' : 'Mensal'})
           </div>
           <button
             type="button"

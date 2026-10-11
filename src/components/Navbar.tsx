@@ -12,6 +12,7 @@ interface NavbarProps {
   onOpenStorageFolder?: () => void;
   onOpenZipSizeModal?: () => void;
   zipThresholdMb?: number;
+  zipGranularity?: 'daily' | 'monthly';
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -24,6 +25,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenStorageFolder,
   onOpenZipSizeModal,
   zipThresholdMb,
+  zipGranularity = 'daily',
 }) => {
   return (
     <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-30 text-white shadow-md">
@@ -90,11 +92,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             {onOpenZipSizeModal && (
               <button
                 onClick={onOpenZipSizeModal}
-                title="Configurar tamanho dos pacotes de exportação ZIP (ex: 5MB, 50MB, 100MB)"
+                title="Configurar tamanho e modo dos pacotes de exportação ZIP (Diário ou Mensal, 5MB a 500MB)"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-white transition-colors cursor-pointer"
               >
                 <FolderArchive className="w-3.5 h-3.5 text-emerald-400" />
-                <span>ZIP: <strong className="text-emerald-400 font-mono">{zipThresholdMb || 50} MB</strong></span>
+                <span>ZIP: <strong className="text-emerald-400 font-mono">{zipThresholdMb || 50} MB</strong> <span className="text-[10px] text-slate-300">({zipGranularity === 'daily' ? 'Diário' : 'Mensal'})</span></span>
               </button>
             )}
 
