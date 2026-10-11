@@ -520,6 +520,86 @@ class BaileysConnector {
     };
   }
 
+  /**
+   * Varre e sincroniza especificamente os grupos selecionados pelo usuário para o empacotador por IA
+   */
+  public async syncSelectedGroups(groupIds: string[]): Promise<{
+    groupsCount: number;
+    enqueuedFromBuffer: number;
+    requeuedFailed: number;
+    historyRequestsSent: number;
+    message: string;
+  }> {
+    const allGroups = db.getGroups();
+    const targetGroups = allGroups.filter((g) => {
+      const match =
+        groupIds.includes(g.id) ||
+        (g.jid && groupIds.includes(g.jid)) ||
+        (g.name && groupIds.includes(g.name));
+      return match;
+    });
+
+    console.log(`[Baileys] syncSelectedGroups iniciado para ${targetGroups.length} grupo(s) selecionado(s)`);
+
+    db.addLog({
+      step: 'SYNC_GRUPOS_SELECIONADOS_INICIO',
+      message: `Iniciada varredura de arquivos em ${targetGroups.length} grupo(s) selecionados para o empacotamento.`,
+      level: 'INFO',
+    });
+
+    let historyRequestsSent = 0;
+    if (this.sock && this.status === 'CONECTADO') {
+      for (const group of targetGroups) {
+        if (!group.jid || !group.jid.endsWith('@g.us')) continue;
+        try {
+          try {
+            const meta = await this.sock.groupMetadata(group.jid);
+            if (meta?.subject) {
+              db.updateGroupNameByJid(group.jid, meta.subject);
+              this.groupMetadataCache.set(group.jid, { subject: meta.subject, cachedAt: Date.now() });
+            }
+          } catch (_) {}
+
+          if (typeof (this.sock as any).sendPeerDataOperationMessage === 'function') {
+            const pdoMessage: any = {
+              historySyncOnDemandRequest: {
+                chatJid: group.jid,
+                onDemandMsgCount: 100,
+              },
+              peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND,
+            };
+            await (this.sock as any).sendPeerDataOperationMessage(pdoMessage);
+            historyRequestsSent++;
+          }
+        } catch (pdoErr: any) {
+          console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
+        }
+      }
+    }
+
+    let enqueuedFromBuffer = 0;
+    if (typeof (db as any).processAllPendingMessagesForAuthorizedGroups === 'function') {
+      enqueuedFromBuffer = await (db as any).processAllPendingMessagesForAuthorizedGroups();
+    }
+
+    const requeuedFailed = await preservationQueue.retryFailed();
+    preservationQueue.processQueue().catch(() => {});
+
+    db.addLog({
+      step: 'SYNC_GRUPOS_SELECIONADOS_FIM',
+      message: `Varredura concluída em ${targetGroups.length} grupo(s): ${enqueuedFromBuffer} mídias enfileiradas do buffer, ${requeuedFailed} downloads reprocessados.`,
+      level: 'INFO',
+    });
+
+    return {
+      groupsCount: targetGroups.length,
+      enqueuedFromBuffer,
+      requeuedFailed,
+      historyRequestsSent,
+      message: `Varredura concluída em ${targetGroups.length} grupo(s) selecionados!`,
+    };
+  }
+
   public async syncActiveGroups(): Promise<void> {
     if (!this.sock) return;
     try {

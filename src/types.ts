@@ -160,6 +160,30 @@ export interface ExportPackageRecord {
   };
 }
 
+export interface AiPackageDaySummary {
+  date: string;
+  year: number;
+  month: number;
+  day: number;
+  totalDocuments: number;
+  totalSizeBytes: number;
+  packages: ExportPackageRecord[];
+  groupsCovered: string[];
+}
+
+export interface AiPackageResult {
+  success: boolean;
+  selectedGroupIds: string[];
+  selectedGroupNames: string[];
+  totalGroupsScanned: number;
+  totalDaysProcessed: number;
+  totalPackagesCreated: number;
+  totalDocumentsPreserved: number;
+  days: AiPackageDaySummary[];
+  message: string;
+  error?: string;
+}
+
 export interface AutoExportStatus {
   enabled: boolean;
   thresholdBytes: number;

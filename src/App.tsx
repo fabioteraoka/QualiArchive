@@ -14,7 +14,7 @@ import { ExportsManager } from './components/ExportsManager';
 import { StorageFolderModal } from './components/StorageFolderModal';
 import { ZipSizeSelectorModal } from './components/ZipSizeSelectorModal';
 import { DocumentRecord, WhitelistGroup, CaptureLogEntry, AgentStatusInfo } from './types';
-import { ShieldCheck, RefreshCw, FileText, ArrowRight, FolderOpen } from 'lucide-react';
+import { ShieldCheck, RefreshCw, FileText, ArrowRight, FolderOpen, Sparkles } from 'lucide-react';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('overview');
@@ -325,6 +325,35 @@ export default function App() {
               >
                 <span>Configurar Tamanho &amp; Frequência</span>
                 <ArrowRight className="w-3.5 h-3.5 text-emerald-700" />
+              </button>
+            </div>
+
+            {/* Quick Banner for AI Packaging (Varredura Multi-Grupos e Fechamento Dia a Dia) */}
+            <div className="bg-gradient-to-r from-amber-500/10 via-yellow-500/10 to-slate-900/5 border-2 border-amber-400/40 rounded-xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-amber-400/20 text-amber-800 rounded-lg">
+                  <Sparkles className="w-5 h-5 fill-amber-400" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Empacotamento Inteligente por IA (Varredura de Grupos)
+                    </h4>
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                      Varre Grupos &amp; Fecha Dia a Dia
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Selecione todos os grupos desejados. A IA varre os arquivos de todas as datas (incluindo dias anteriores) e empacota automaticamente cada dia em ZIP com verificação completa de hash.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setActiveTab('exports')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 border border-amber-500 rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
+              >
+                <Sparkles className="w-3.5 h-3.5 fill-amber-300" />
+                <span>Empacotar por IA</span>
               </button>
             </div>
 

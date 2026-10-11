@@ -25,8 +25,19 @@ import {
   FolderOpen,
   Zap,
   Sliders,
+  Sparkles,
+  CheckSquare,
+  Square,
+  Search,
 } from 'lucide-react';
-import { ExportPackageRecord, FirebaseConnectionStatus, WhitelistGroup, AutoExportStatus } from '../types';
+import {
+  ExportPackageRecord,
+  FirebaseConnectionStatus,
+  WhitelistGroup,
+  AutoExportStatus,
+  AiPackageResult,
+  AiPackageDaySummary,
+} from '../types';
 
 interface ExportsManagerProps {
   firebaseStatus?: FirebaseConnectionStatus;
@@ -68,6 +79,82 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
   const [autoStatus, setAutoStatus] = useState<AutoExportStatus | null>(null);
   const [isClosingBatch, setIsClosingBatch] = useState<boolean>(false);
   const [isTogglingAuto, setIsTogglingAuto] = useState<boolean>(false);
+
+  // Estados para Empacotamento Inteligente por IA (Varredura Multi-Grupos e Fechamento Diário)
+  const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
+  const [selectedAiGroupIds, setSelectedAiGroupIds] = useState<string[]>([]);
+  const [aiThresholdMb, setAiThresholdMb] = useState<number>(50);
+  const [aiSyncWhatsApp, setAiSyncWhatsApp] = useState<boolean>(true);
+  const [isAiProcessing, setIsAiProcessing] = useState<boolean>(false);
+  const [aiProcessingStep, setAiProcessingStep] = useState<string>('');
+  const [aiResult, setAiResult] = useState<AiPackageResult | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiGroupSearch, setAiGroupSearch] = useState<string>('');
+
+  const handleOpenAiModal = () => {
+    setIsAiModalOpen(true);
+    setAiResult(null);
+    setAiError(null);
+    if (selectedAiGroupIds.length === 0 && groups.length > 0) {
+      setSelectedAiGroupIds(groups.map((g) => g.id || g.jid || ''));
+    }
+    if (autoStatus?.thresholdBytes) {
+      setAiThresholdMb(Math.round(autoStatus.thresholdBytes / (1024 * 1024)));
+    }
+  };
+
+  const handleToggleAiGroup = (groupId: string) => {
+    setSelectedAiGroupIds((prev) =>
+      prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId]
+    );
+  };
+
+  const handleSelectAllAiGroups = () => {
+    setSelectedAiGroupIds(groups.map((g) => g.id || g.jid || ''));
+  };
+
+  const handleDeselectAllAiGroups = () => {
+    setSelectedAiGroupIds([]);
+  };
+
+  const handleStartAiPackaging = async () => {
+    if (selectedAiGroupIds.length === 0) {
+      setAiError('Selecione pelo menos um grupo para iniciar o empacotamento por IA.');
+      return;
+    }
+
+    setIsAiProcessing(true);
+    setAiError(null);
+    setAiResult(null);
+    setAiProcessingStep('Iniciando varredura nos grupos selecionados, buscando arquivos de todas as datas...');
+
+    try {
+      const res = await fetch('/api/exports/ai-package', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          groupIds: selectedAiGroupIds,
+          thresholdBytes: aiThresholdMb * 1024 * 1024,
+          syncWhatsApp: aiSyncWhatsApp,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setAiResult(data);
+        await fetchExports();
+        await fetchDocCounts();
+        await fetchAutoStatus();
+        if (onRefreshDocs) onRefreshDocs();
+      } else {
+        setAiError(data.error || 'Erro ao processar empacotamento por IA.');
+      }
+    } catch (err: any) {
+      setAiError(err?.message || 'Falha de comunicação ao conectar com o servidor.');
+    } finally {
+      setIsAiProcessing(false);
+    }
+  };
 
   const fetchAutoStatus = async () => {
     try {
@@ -731,15 +818,27 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
             </p>
           </div>
 
-          {/* Botão de Guardar Localmente e Empacotar */}
-          <button
-            onClick={() => setIsCustodyModalOpen(true)}
-            title="Escolha um arquivo do seu computador para salvar localmente e gerar pacote ZIP ao mesmo tempo"
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-lg shadow-sm transition-all cursor-pointer shrink-0"
-          >
-            <UploadCloud className="w-4 h-4" />
-            <span>Guardar Arquivo no Computador &amp; Empacotar</span>
-          </button>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            {/* Botão Empacotar por IA */}
+            <button
+              onClick={handleOpenAiModal}
+              title="A IA aguarda sua seleção de grupos, varre todos os grupos e arquivos (mesmo de dias anteriores), e empacota automaticamente cada dia em pacotes ZIP fechando o dia!"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-slate-950 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 hover:from-amber-300 hover:to-yellow-200 rounded-lg shadow-sm border border-amber-300 transition-all cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-amber-900 fill-amber-500" />
+              <span>✨ Empacotar por IA (Dia a Dia)</span>
+            </button>
+
+            {/* Botão de Guardar Localmente e Empacotar */}
+            <button
+              onClick={() => setIsCustodyModalOpen(true)}
+              title="Escolha um arquivo do seu computador para salvar localmente e gerar pacote ZIP ao mesmo tempo"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-lg shadow-sm transition-all cursor-pointer shrink-0"
+            >
+              <UploadCloud className="w-4 h-4" />
+              <span>Guardar Arquivo no Computador &amp; Empacotar</span>
+            </button>
+          </div>
         </div>
 
         {/* Seletor de Modo: Diário vs Mês Específico vs Acervo Completo */}
@@ -917,6 +1016,41 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
         </div>
 
         {/* Dicas e Avisos de Contagem de Documentos */}
+        {exportMode === 'daily' && dayDocsCount === 0 && (
+          <div className="bg-amber-500/15 border border-amber-500/30 rounded-lg p-3 text-xs text-amber-200 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">
+                Nenhum documento encontrado especificamente para {selectedYear}/{String(selectedMonth).padStart(2, '0')}/{String(selectedDay).padStart(2, '0')}.
+              </p>
+              <p className="text-amber-300/80 leading-relaxed">
+                {totalDocsCount > 0 ? (
+                  <>
+                    Existem <strong>{totalDocsCount} documento(s)</strong> no acervo total ({monthDocsCount} neste mês).{' '}
+                    <button
+                      onClick={() => setExportMode('all')}
+                      className="underline font-bold text-amber-200 hover:text-white cursor-pointer ml-1"
+                    >
+                      Empacotar Acervo Completo
+                    </button>{' '}
+                    ou use o botão "Guardar Arquivo no Computador &amp; Empacotar" acima.
+                  </>
+                ) : (
+                  <>
+                    O acervo local ainda está vazio.{' '}
+                    <button
+                      onClick={() => setIsCustodyModalOpen(true)}
+                      className="underline font-bold text-amber-200 hover:text-white cursor-pointer ml-1"
+                    >
+                      Clique aqui para guardar um arquivo do seu computador e empacotar
+                    </button>.
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+        )}
+
         {exportMode === 'monthly' && monthDocsCount === 0 && (
           <div className="bg-amber-500/15 border border-amber-500/30 rounded-lg p-3 text-xs text-amber-200 flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
@@ -1517,6 +1651,422 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* MODAL: EMPACOTAMENTO INTELIGENTE POR IA (Item Solicitado) */}
+      {/* ======================================================== */}
+      {isAiModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl border border-slate-200 space-y-5 animate-in fade-in zoom-in-95 duration-150 my-8 max-h-[90vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between border-b border-slate-100 pb-4 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-gradient-to-br from-amber-400 to-yellow-500 rounded-xl text-slate-950 shadow-sm">
+                  <Sparkles className="w-5 h-5 fill-amber-300 text-slate-950" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-bold text-slate-900">
+                      Empacotamento Inteligente por IA
+                    </h3>
+                    <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-200 rounded-full">
+                      Fechamento Diário Automatizado
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Varre os grupos selecionados, busca arquivos de todas as datas (inclusive anteriores) e fecha cada dia em ZIP.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isAiProcessing) {
+                    setIsAiModalOpen(false);
+                    setAiResult(null);
+                    setAiError(null);
+                  }
+                }}
+                disabled={isAiProcessing}
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Content Area */}
+            <div className="overflow-y-auto flex-1 pr-1 space-y-4">
+              {!aiResult ? (
+                <>
+                  {/* Instructions Banner */}
+                  <div className="p-3.5 bg-gradient-to-r from-amber-50 to-yellow-50 border border-amber-200 rounded-xl flex items-start gap-3">
+                    <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="text-xs text-amber-950 space-y-1">
+                      <p className="font-semibold">
+                        Como funciona o fechamento dia a dia por IA:
+                      </p>
+                      <p className="text-[11px] leading-relaxed text-amber-900">
+                        1. <strong>Escolha todos os grupos desejados</strong> abaixo.<br />
+                        2. A IA <strong>varre todos os grupos</strong> e localiza todos os arquivos de todas as datas (incluindo dias anteriores automaticamente).<br />
+                        3. Quando ela entende que um determinado dia já foi <strong>totalmente verificado em todos os grupos</strong>, ela <strong>empacota aquele dia em ZIP automaticamente</strong>.<br />
+                        4. Se o dia exceder o limite de tamanho configurado, ela aplica a regra de <strong>múltiplos ZIPs (Parte 1, Parte 2...)</strong>, fechando o dia completo com todos os arquivos!
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Group Selection Section */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <span>1. Selecione os Grupos para a Varredura:</span>
+                        <span className="text-[11px] font-normal text-slate-500">
+                          ({selectedAiGroupIds.length} de {groups.length} selecionados)
+                        </span>
+                      </label>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleSelectAllAiGroups}
+                          disabled={isAiProcessing}
+                          className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer"
+                        >
+                          Selecionar Todos
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          type="button"
+                          onClick={handleDeselectAllAiGroups}
+                          disabled={isAiProcessing}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-slate-800 hover:underline cursor-pointer"
+                        >
+                          Desmarcar Todos
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Filter search */}
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={aiGroupSearch}
+                        onChange={(e) => setAiGroupSearch(e.target.value)}
+                        placeholder="Filtrar grupos por nome ou JID..."
+                        className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-amber-400 focus:bg-white"
+                      />
+                    </div>
+
+                    {/* Groups list */}
+                    <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-56 overflow-y-auto bg-slate-50/50">
+                      {groups.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-500">
+                          Nenhum grupo cadastrado no momento. Adicione grupos na aba de Grupos Autorizados ou conecte o WhatsApp.
+                        </div>
+                      ) : (
+                        groups
+                          .filter((g) => {
+                            if (!aiGroupSearch.trim()) return true;
+                            const q = aiGroupSearch.toLowerCase();
+                            return (
+                              (g.name && g.name.toLowerCase().includes(q)) ||
+                              (g.jid && g.jid.toLowerCase().includes(q))
+                            );
+                          })
+                          .map((group) => {
+                            const isSelected = selectedAiGroupIds.includes(group.id || group.jid || '');
+                            return (
+                              <div
+                                key={group.id || group.jid}
+                                onClick={() => !isAiProcessing && handleToggleAiGroup(group.id || group.jid || '')}
+                                className={`p-2.5 flex items-center justify-between gap-3 hover:bg-amber-50/50 transition-colors cursor-pointer ${
+                                  isSelected ? 'bg-amber-50/30' : ''
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={() => {}}
+                                    disabled={isAiProcessing}
+                                    className="rounded text-amber-600 focus:ring-amber-500 cursor-pointer"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-bold text-slate-900 truncate">
+                                        {group.name}
+                                      </span>
+                                      <span
+                                        className={`px-1.5 py-0.2 text-[9px] font-bold rounded ${
+                                          group.status === 'ATIVO'
+                                            ? 'bg-emerald-100 text-emerald-800'
+                                            : 'bg-slate-200 text-slate-700'
+                                        }`}
+                                      >
+                                        {group.status}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10px] text-slate-500 font-mono truncate">
+                                      {group.jid || group.id}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="shrink-0 text-right">
+                                  <span className="text-[11px] font-semibold text-slate-700 bg-white px-2 py-0.5 rounded border border-slate-200">
+                                    {group.capturedCount || 0} arquivos
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Threshold Selection Section */}
+                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                    <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                      <span>2. Limite Máximo de Tamanho por Arquivo ZIP:</span>
+                      <span className="text-amber-800 font-mono font-bold">{aiThresholdMb} MB</span>
+                    </label>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {[10, 25, 50, 100, 250, 500].map((mb) => (
+                        <button
+                          key={mb}
+                          type="button"
+                          onClick={() => setAiThresholdMb(mb)}
+                          disabled={isAiProcessing}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                            aiThresholdMb === mb
+                              ? 'bg-amber-400 text-slate-950 border-amber-500 shadow-xs ring-1 ring-amber-400'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {mb} MB
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Regra de múltiplos pacotes: Se um dia tiver mais de <strong>{aiThresholdMb} MB</strong>, a IA dividirá em <strong>Parte 1, Parte 2...</strong> sem truncar nenhum arquivo.
+                    </p>
+                  </div>
+
+                  {/* Sync WhatsApp Checkbox */}
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <span className="text-xs font-bold text-slate-800 block">
+                        Varredura de Histórico e Mensagens Pendentes
+                      </span>
+                      <span className="text-[11px] text-slate-500 block">
+                        Verifica mídias recebidas no WhatsApp e enfileira downloads pendentes antes de fechar os dias.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={aiSyncWhatsApp}
+                      onChange={(e) => setAiSyncWhatsApp(e.target.checked)}
+                      disabled={isAiProcessing}
+                      className="rounded text-amber-600 focus:ring-amber-500 cursor-pointer h-4 w-4"
+                    />
+                  </div>
+
+                  {/* Processing Status Banner */}
+                  {isAiProcessing && (
+                    <div className="p-4 bg-amber-50 border border-amber-300 rounded-xl flex items-center gap-3">
+                      <Loader2 className="w-5 h-5 text-amber-700 animate-spin shrink-0" />
+                      <div className="space-y-0.5 text-xs text-amber-950">
+                        <span className="font-bold block">Varredura e empacotamento em andamento...</span>
+                        <span className="text-[11px] text-amber-800 block font-mono">
+                          {aiProcessingStep}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Error Banner */}
+                  {aiError && (
+                    <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>{aiError}</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                /* Report View: Empacotamento Concluído */
+                <div className="space-y-4">
+                  <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-xl flex items-start gap-3">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <h4 className="text-sm font-bold text-emerald-950">
+                        Fechamento Diário por IA Concluído com Sucesso!
+                      </h4>
+                      <p className="text-xs text-emerald-800">
+                        {aiResult.message}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Summary Metric Cards */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-center">
+                      <span className="text-[10px] uppercase font-bold text-slate-500 block">Grupos Varidos</span>
+                      <span className="text-lg font-bold text-slate-900">{aiResult.totalGroupsScanned}</span>
+                    </div>
+                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-center">
+                      <span className="text-[10px] uppercase font-bold text-slate-500 block">Dias Fechados</span>
+                      <span className="text-lg font-bold text-emerald-600">{aiResult.totalDaysProcessed}</span>
+                    </div>
+                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-center">
+                      <span className="text-[10px] uppercase font-bold text-slate-500 block">Pacotes ZIP</span>
+                      <span className="text-lg font-bold text-amber-600">{aiResult.totalPackagesCreated}</span>
+                    </div>
+                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-center">
+                      <span className="text-[10px] uppercase font-bold text-slate-500 block">Arquivos Salvos</span>
+                      <span className="text-lg font-bold text-blue-600">{aiResult.totalDocumentsPreserved}</span>
+                    </div>
+                  </div>
+
+                  {/* List of Days Processed */}
+                  <div className="space-y-3">
+                    <h5 className="text-xs font-bold text-slate-800">
+                      Pacotes Fechados Dia a Dia (Prontos para Download):
+                    </h5>
+
+                    {aiResult.days.length === 0 ? (
+                      <p className="text-xs text-slate-500 p-3 bg-slate-50 rounded-lg text-center">
+                        Nenhum arquivo encontrado nas datas pesquisadas.
+                      </p>
+                    ) : (
+                      aiResult.days.map((daySummary) => (
+                        <div
+                          key={daySummary.date}
+                          className="border border-slate-200 rounded-xl p-3 bg-white space-y-2.5 shadow-2xs"
+                        >
+                          <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-2">
+                            <div className="flex items-center gap-2">
+                              <Calendar className="w-4 h-4 text-emerald-600" />
+                              <span className="text-xs font-bold text-slate-900">
+                                📅 Dia {daySummary.date}
+                              </span>
+                              <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-100 text-emerald-800 rounded">
+                                {daySummary.totalDocuments} arquivos ({formatBytes(daySummary.totalSizeBytes)})
+                              </span>
+                            </div>
+
+                            <span className="text-[10px] text-slate-500">
+                              Grupos: {daySummary.groupsCovered.join(', ')}
+                            </span>
+                          </div>
+
+                          {/* List of Packages for this Day */}
+                          <div className="space-y-1.5">
+                            {daySummary.packages.map((pkg) => (
+                              <div
+                                key={pkg.id}
+                                className="flex items-center justify-between gap-3 p-2 bg-slate-50 rounded-lg border border-slate-200/80 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono font-bold text-slate-800 truncate">
+                                      {pkg.id}
+                                    </span>
+                                    {pkg.partNumber && (
+                                      <span className="px-1.5 py-0.2 text-[9px] font-bold bg-amber-100 text-amber-900 rounded">
+                                        Parte {pkg.partNumber}
+                                      </span>
+                                    )}
+                                    <span className="text-[10px] text-slate-500">
+                                      {formatBytes(pkg.zipSizeBytes)}
+                                    </span>
+                                  </div>
+                                  <p className="text-[10px] text-slate-400 font-mono truncate">
+                                    SHA-256: {pkg.checksumSha256.substring(0, 16)}...
+                                  </p>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleStreamDownload(pkg)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-emerald-700 bg-emerald-100 hover:bg-emerald-200 rounded-md transition-colors cursor-pointer shrink-0"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>Baixar ZIP</span>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 shrink-0">
+              {!aiResult ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsAiModalOpen(false)}
+                    disabled={isAiProcessing}
+                    className="px-4 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    Cancelar
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleStartAiPackaging}
+                    disabled={isAiProcessing || selectedAiGroupIds.length === 0}
+                    className="inline-flex items-center gap-2 px-5 py-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-lg shadow-sm transition-all cursor-pointer"
+                  >
+                    {isAiProcessing ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
+                        <span>Varrendo e Empacotando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4 fill-amber-300 text-slate-950" />
+                        <span>Iniciar Varredura e Empacotamento por IA</span>
+                      </>
+                    )}
+                  </button>
+                </>
+              ) : (
+                <div className="w-full flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiResult(null);
+                      setAiError(null);
+                    }}
+                    className="px-3 py-1.5 text-xs text-slate-600 hover:text-slate-900 font-semibold cursor-pointer"
+                  >
+                    ← Executar Nova Varredura
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAiModalOpen(false);
+                      setAiResult(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg shadow-sm transition-colors cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Concluir e Voltar aos Pacotes</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

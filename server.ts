@@ -38,7 +38,7 @@ function resolvePort(): number {
     const val = parseInt(process.env.PORT, 10);
     if (!isNaN(val)) return val;
   }
-  return 3001;
+  return 3000;
 }
 
 const PORT = resolvePort();
@@ -394,6 +394,30 @@ async function startServer() {
         export: exportRecord,
       });
     } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
+  // Empacotamento Inteligente por IA (Varredura de grupos selecionados e fechamento diário automático)
+  app.post('/api/exports/ai-package', async (req: Request, res: Response) => {
+    try {
+      const { groupIds, thresholdBytes, syncWhatsApp } = req.body;
+      if (!Array.isArray(groupIds) || groupIds.length === 0) {
+        res.status(400).json({
+          error: 'É necessário selecionar ao menos um grupo para o empacotamento por IA.',
+        });
+        return;
+      }
+
+      const result = await exportService.packageAllDaysByAi({
+        groupIds,
+        thresholdBytes: thresholdBytes ? parseInt(thresholdBytes, 10) : undefined,
+        syncWhatsApp: syncWhatsApp !== false,
+      });
+
+      res.status(200).json(result);
+    } catch (err: any) {
+      console.error('[AI Packager Error]', err);
       res.status(500).json({ error: err?.message || String(err) });
     }
   });

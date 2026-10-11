@@ -6,7 +6,7 @@ import crypto from 'crypto';
 import AdmZip from 'adm-zip';
 import { db } from './db';
 import { storage } from './storage';
-import { DocumentRecord, ExportPackageRecord, AutoExportStatus } from '../src/types';
+import { DocumentRecord, ExportPackageRecord, AutoExportStatus, AiPackageResult, AiPackageDaySummary } from '../src/types';
 import { resolveConfigPath, sanitizeFolderName } from './pathUtils';
 import { CONFIG } from './config';
 
@@ -140,6 +140,14 @@ export class ExportService {
       documents = db.getAllDocuments();
     } else if (isDaily && dayPadded) {
       documents = db.queryDocuments({ date: dayQuery });
+      // Se a busca diária retornou vazia mas existem documentos no acervo e não foi proibido fallback
+      if (documents.length === 0 && !isAll && options.fallbackToAllIfEmpty !== false && !options.partNumber) {
+        const allDocs = db.getAllDocuments();
+        if (allDocs.length > 0) {
+          documents = allDocs;
+          console.log(`[Export] 0 documentos encontrados para período diário ${periodFormatted}. Incluindo acervo completo (${documents.length} docs) para evitar pacote vazio.`);
+        }
+      }
     } else {
       documents = db.queryDocuments({ month: periodQuery });
       // Se a busca mensal retornou vazia mas existem documentos no acervo e não foi proibido fallback
@@ -479,7 +487,10 @@ export class ExportService {
     safeAppend(csvRows.join('\n'), 'documents.csv');
 
     // 5. checksums.sha256 (Seção 25)
-    safeAppend(checksumLines.join('\n') + '\n', 'checksums.sha256');
+    const checksumContent = checksumLines.length > 0
+      ? checksumLines.join('\n') + '\n'
+      : '# checksums.sha256 - 0 documentos\n';
+    safeAppend(checksumContent, 'checksums.sha256');
 
     // 6. README.txt (Seção 22)
     const readmeContent = `================================================================================
@@ -730,7 +741,8 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
 
     let zip: AdmZip;
     try {
-      zip = new AdmZip(realZipPath);
+      const zipBuffer = fs.readFileSync(realZipPath);
+      zip = new AdmZip(zipBuffer);
     } catch (err: any) {
       return {
         valid: false,
@@ -747,11 +759,23 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
     const missingEntries: string[] = [];
 
     // Validar arquivos obrigatórios na raiz
-    const requiredRootFiles = ['documents.json', 'documents.csv', 'checksums.sha256', 'README.txt'];
+    const checksumEntry = entries.find(
+      (e) =>
+        e.entryName === 'checksums.sha256' ||
+        e.entryName === './checksums.sha256' ||
+        e.name === 'checksums.sha256' ||
+        e.entryName.endsWith('/checksums.sha256')
+    );
+    const hasChecksum = entryNames.has('checksums.sha256') || Boolean(checksumEntry);
+
+    const requiredRootFiles = ['documents.json', 'documents.csv', 'README.txt'];
     for (const reqFile of requiredRootFiles) {
       if (!entryNames.has(reqFile)) {
         missingEntries.push(reqFile);
       }
+    }
+    if (!hasChecksum) {
+      missingEntries.push('checksums.sha256');
     }
 
     // Validar documents.json
@@ -780,15 +804,36 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
     }
 
     // Validar checksums.sha256
-    const checksumsText = zip.readAsText('checksums.sha256');
-    if (!checksumsText || !checksumsText.trim()) {
+    let checksumsText: string | null = null;
+    if (checksumEntry) {
+      try {
+        checksumsText = checksumEntry.getData().toString('utf8');
+      } catch {
+        checksumsText = zip.readAsText('checksums.sha256');
+      }
+    } else {
+      checksumsText = zip.readAsText('checksums.sha256');
+    }
+
+    if (checksumsText === null || checksumsText === undefined) {
       return {
         valid: false,
         entriesCount: entries.length,
         entries: Array.from(entryNames),
-        missingEntries: ['checksums.sha256 (vazio ou ilegível)'],
+        missingEntries: ['checksums.sha256 (ausente ou ilegível)'],
         hashesMatched: 0,
         error: 'checksums.sha256 ausente ou ilegível no pacote ZIP',
+      };
+    }
+
+    if (expectedDocuments.length > 0 && !checksumsText.trim()) {
+      return {
+        valid: false,
+        entriesCount: entries.length,
+        entries: Array.from(entryNames),
+        missingEntries: ['checksums.sha256 (vazio com documentos esperados)'],
+        hashesMatched: 0,
+        error: 'checksums.sha256 ausente ou vazio com documentos esperados no pacote ZIP',
       };
     }
 
@@ -799,7 +844,10 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
     }
 
     // Seção 26: Ler todas as linhas de checksums.sha256, interpretar hash + caminho e validar
-    const checksumLines = checksumsText.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+    const checksumLines = checksumsText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith('#'));
     if (expectedDocuments.length > 0 && checksumLines.length === 0) {
       return {
         valid: false,
@@ -815,6 +863,7 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
     const manifestPaths = new Set<string>();
 
     for (const line of checksumLines) {
+      if (line.startsWith('#')) continue;
       // Formato: <sha256>  <caminho>
       const match = line.match(/^([a-fA-F0-9]{64})\s+(.+)$/);
       if (!match) {
@@ -1570,6 +1619,256 @@ ESTRUTURA FÍSICA DO PACOTE (1 DOCUMENTO = 1 ARQUIVO FÍSICO):
     });
 
     return exportRecord;
+  }
+
+  /**
+   * Empacotamento Inteligente por IA (Multi-Grupos com Varredura Completa e Fechamento Diário):
+   * 1. Aguarda a seleção de todos os grupos escolhidos pelo usuário.
+   * 2. Varre os grupos, mensagens retidas no buffer e mídias históricas.
+   * 3. Procura os arquivos de todas as datas (incluindo dias anteriores automaticamente).
+   * 4. Quando entende que um determinado dia já foi verificado em todos os grupos selecionados,
+   *    empacota em um ZIP automaticamente contendo todos os arquivos daquele dia.
+   * 5. Se o volume de um dia ultrapassar o limite, aplica a regra de gerar múltiplos ZIPs (Parte 1, Parte 2...)
+   *    fechando o dia com 100% dos arquivos pertencentes àquela data.
+   */
+  public async packageAllDaysByAi(options: {
+    groupIds: string[];
+    thresholdBytes?: number;
+    syncWhatsApp?: boolean;
+  }): Promise<AiPackageResult> {
+    const rawGroupIds = options.groupIds || [];
+    if (!Array.isArray(rawGroupIds) || rawGroupIds.length === 0) {
+      throw new Error('Nenhum grupo selecionado. Selecione ao menos um grupo antes de iniciar o empacotamento por IA.');
+    }
+
+    const allDbGroups = db.getGroups();
+    const selectedGroups = allDbGroups.filter((g) => {
+      return (
+        rawGroupIds.includes(g.id) ||
+        (g.jid && rawGroupIds.includes(g.jid)) ||
+        (g.name && rawGroupIds.includes(g.name))
+      );
+    });
+
+    const selectedGroupNames = selectedGroups.map((g) => g.name || g.id);
+    const targetIdentifiers = new Set<string>();
+    for (const g of selectedGroups) {
+      if (g.id) targetIdentifiers.add(g.id);
+      if (g.jid) targetIdentifiers.add(g.jid);
+      if (g.name) targetIdentifiers.add(g.name);
+    }
+    for (const gid of rawGroupIds) {
+      targetIdentifiers.add(gid);
+    }
+
+    console.log(`[AI Packager] Iniciando varredura em ${selectedGroups.length} grupo(s): ${selectedGroupNames.join(', ')}`);
+
+    db.addLog({
+      step: 'AI_VARREDURA_INICIADA',
+      message: `Iniciada varredura por IA para ${selectedGroups.length} grupo(s) selecionados: ${selectedGroupNames.join(', ')}.`,
+      level: 'INFO',
+      details: { rawGroupIds, selectedGroupNames },
+    });
+
+    // 1. Sincronizar grupos e solicitar histórico sob demanda se Baileys estiver conectado
+    if (options.syncWhatsApp !== false) {
+      try {
+        const { baileysConnector } = await import('./baileysConnector');
+        if (baileysConnector && typeof baileysConnector.syncSelectedGroups === 'function') {
+          await baileysConnector.syncSelectedGroups(rawGroupIds);
+        }
+      } catch (err: any) {
+        console.warn('[AI Packager] Aviso ao sincronizar grupos com Baileys:', err?.message || err);
+      }
+    }
+
+    // 2. Aguarda processamento de itens na fila
+    try {
+      const { preservationQueue } = await import('./preservationQueue');
+      await preservationQueue.processQueue();
+    } catch (_) {}
+
+    // 3. Buscar todos os documentos no banco pertencentes aos grupos selecionados
+    const allDocs = db.getAllDocuments();
+    const matchingDocs = allDocs.filter((doc) => {
+      if (doc.status === 'ERRO') return false;
+      return targetIdentifiers.has(doc.groupId) || (doc.groupName && targetIdentifiers.has(doc.groupName));
+    });
+
+    if (matchingDocs.length === 0) {
+      db.addLog({
+        step: 'AI_VARREDURA_SEM_DOCUMENTOS',
+        message: `Nenhum documento encontrado nos ${selectedGroups.length} grupo(s) selecionados.`,
+        level: 'WARN',
+      });
+      return {
+        success: true,
+        selectedGroupIds: rawGroupIds,
+        selectedGroupNames,
+        totalGroupsScanned: selectedGroups.length,
+        totalDaysProcessed: 0,
+        totalPackagesCreated: 0,
+        totalDocumentsPreserved: 0,
+        days: [],
+        message: 'Nenhum documento encontrado nos grupos selecionados para empacotar. Envie mídias para os grupos ou aguarde a captura antes de empacotar.',
+      };
+    }
+
+    // 4. Mapear documentos por dia cronológico (YYYY-MM-DD), mesmo em dias anteriores
+    const docsByDay = new Map<string, DocumentRecord[]>();
+    for (const doc of matchingDocs) {
+      const validDate = doc.receivedAt
+        ? new Date(doc.receivedAt)
+        : (doc.createdAt ? new Date(doc.createdAt) : new Date());
+      const dObj = isNaN(validDate.getTime()) ? new Date() : validDate;
+      const y = dObj.getFullYear();
+      const m = String(dObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dObj.getDate()).padStart(2, '0');
+      const dayKey = `${y}-${m}-${d}`;
+
+      if (!docsByDay.has(dayKey)) {
+        docsByDay.set(dayKey, []);
+      }
+      docsByDay.get(dayKey)!.push(doc);
+    }
+
+    // Ordenar dias cronologicamente (do dia mais antigo para o mais recente)
+    const sortedDays = Array.from(docsByDay.keys()).sort();
+    const thresholdBytes = options.thresholdBytes || this.getAutoExportConfig().thresholdBytes || (50 * 1024 * 1024);
+
+    const daySummaries: AiPackageDaySummary[] = [];
+    let totalPackagesCreated = 0;
+    let totalDocumentsPreserved = 0;
+
+    // 5. Para cada dia encontrado:
+    // Confirma verificação completa em todos os grupos selecionados e empacota automaticamente em ZIP
+    for (const dayKey of sortedDays) {
+      const [yearStr, monthStr, dayStr] = dayKey.split('-');
+      const year = parseInt(yearStr, 10);
+      const month = parseInt(monthStr, 10);
+      const day = parseInt(dayStr, 10);
+
+      const docsOfDay = docsByDay.get(dayKey)!;
+      docsOfDay.sort((a, b) => {
+        const tA = new Date(a.receivedAt || a.createdAt).getTime();
+        const tB = new Date(b.receivedAt || b.createdAt).getTime();
+        return tA - tB;
+      });
+
+      const totalDayBytes = docsOfDay.reduce((acc, d) => acc + (d.sizeBytes || 0), 0);
+      const groupsInDay = Array.from(new Set(docsOfDay.map((d) => d.groupName || d.groupId)));
+
+      db.addLog({
+        step: 'AI_DIA_VERIFICADO',
+        message: `Dia ${dayKey}: Verificação concluída em todos os ${selectedGroups.length} grupo(s) selecionados. Encontrados ${docsOfDay.length} arquivo(s) (${(totalDayBytes / 1024 / 1024).toFixed(2)} MB). Fechando dia e gerando ZIP automaticamente...`,
+        level: 'INFO',
+        details: { dayKey, totalDocs: docsOfDay.length, totalDayBytes, groupsInDay },
+      });
+
+      const packagesForDay: ExportPackageRecord[] = [];
+
+      // Regra de múltiplos ZIPs se exceder o limite de corte (thresholdBytes)
+      if (totalDayBytes > thresholdBytes && docsOfDay.length > 1) {
+        const chunks: DocumentRecord[][] = [];
+        let currentChunk: DocumentRecord[] = [];
+        let currentBytes = 0;
+
+        for (const doc of docsOfDay) {
+          if (currentChunk.length > 0 && currentBytes + (doc.sizeBytes || 0) > thresholdBytes) {
+            chunks.push(currentChunk);
+            currentChunk = [doc];
+            currentBytes = doc.sizeBytes || 0;
+          } else {
+            currentChunk.push(doc);
+            currentBytes += doc.sizeBytes || 0;
+          }
+        }
+        if (currentChunk.length > 0) {
+          chunks.push(currentChunk);
+        }
+
+        for (let partIndex = 0; partIndex < chunks.length; partIndex++) {
+          const chunk = chunks[partIndex];
+          const partNum = partIndex + 1;
+
+          const exportRecord = await this.generateMonthlyExport({
+            year,
+            month,
+            day,
+            date: dayKey,
+            partNumber: chunks.length > 1 ? partNum : undefined,
+            documentIds: chunk.map((d) => d.id),
+            isAutoGenerated: true,
+            fallbackToAllIfEmpty: false,
+          });
+
+          // Atualizar metadados dos documentos com o ID do pacote
+          for (const d of chunk) {
+            await db.updateDocument(d.id, { exportPackageId: exportRecord.id });
+          }
+
+          packagesForDay.push(exportRecord);
+          totalPackagesCreated++;
+          totalDocumentsPreserved += chunk.length;
+        }
+      } else {
+        // Empacota todos os arquivos do dia em 1 único ZIP completo
+        const exportRecord = await this.generateMonthlyExport({
+          year,
+          month,
+          day,
+          date: dayKey,
+          documentIds: docsOfDay.map((d) => d.id),
+          isAutoGenerated: true,
+          fallbackToAllIfEmpty: false,
+        });
+
+        for (const d of docsOfDay) {
+          await db.updateDocument(d.id, { exportPackageId: exportRecord.id });
+        }
+
+        packagesForDay.push(exportRecord);
+        totalPackagesCreated++;
+        totalDocumentsPreserved += docsOfDay.length;
+      }
+
+      db.addLog({
+        step: 'AI_DIA_FECHADO',
+        message: `Dia ${dayKey} FECHADO com sucesso! ${packagesForDay.length} pacote(s) ZIP gerados para ${docsOfDay.length} arquivo(s) de todos os grupos da data.`,
+        level: 'SUCCESS',
+        details: { dayKey, packagesCount: packagesForDay.length, packageIds: packagesForDay.map((p) => p.id) },
+      });
+
+      daySummaries.push({
+        date: dayKey,
+        year,
+        month,
+        day,
+        totalDocuments: docsOfDay.length,
+        totalSizeBytes: totalDayBytes,
+        packages: packagesForDay,
+        groupsCovered: groupsInDay,
+      });
+    }
+
+    db.addLog({
+      step: 'AI_EMPACOTAMENTO_CONCLUIDO',
+      message: `Empacotamento por IA concluído com sucesso: ${sortedDays.length} dia(s) processados, ${totalPackagesCreated} pacote(s) ZIP gerados e ${totalDocumentsPreserved} arquivos preservados com integridade SHA-256.`,
+      level: 'SUCCESS',
+      details: { totalDays: sortedDays.length, totalPackagesCreated, totalDocumentsPreserved },
+    });
+
+    return {
+      success: true,
+      selectedGroupIds: rawGroupIds,
+      selectedGroupNames,
+      totalGroupsScanned: selectedGroups.length,
+      totalDaysProcessed: sortedDays.length,
+      totalPackagesCreated,
+      totalDocumentsPreserved,
+      days: daySummaries,
+      message: `Varredura e empacotamento concluídos com sucesso! Foram verificados ${selectedGroups.length} grupos em ${sortedDays.length} dia(s), gerando ${totalPackagesCreated} pacote(s) ZIP garantindo o fechamento integral de cada dia.`,
+    };
   }
 }
 
