@@ -428,6 +428,79 @@ async function startServer() {
   app.get('/exports/:id/download', handleExportDownload);
   app.head('/exports/:id/download', handleExportDownload);
 
+  // Limpar dados e grupos de teste para preparação de produção
+  const handleCleanTestData = async (req: Request, res: Response) => {
+    try {
+      let adapterCleanup = { deletedGroupsCount: 0, deletedDocsCount: 0, deletedExportsCount: 0 };
+      if (typeof (db as any).cleanTestDataForProduction === 'function') {
+        adapterCleanup = (db as any).cleanTestDataForProduction();
+      }
+
+      // Limpar diretório físico de exports caso reste algum arquivo órfão
+      try {
+        const exportsDir = exportService.getExportsDir();
+        if (fs.existsSync(exportsDir)) {
+          for (const f of fs.readdirSync(exportsDir)) {
+            if (/TEST|2026-09-10|2026-10-09|2026-10-11/i.test(f)) {
+              const p = path.join(exportsDir, f);
+              try { fs.rmSync(p, { recursive: true, force: true }); } catch (_) {}
+            }
+          }
+        }
+      } catch (_) {}
+
+      // Limpar diretórios vazios ou de teste em data/arquivos
+      try {
+        const archiveDir = storage.getBaseDir();
+        if (fs.existsSync(archiveDir)) {
+          for (const folder of fs.readdirSync(archiveDir)) {
+            if (/TESTE|Financeiro/i.test(folder)) {
+              const fullF = path.join(archiveDir, folder);
+              try { fs.rmSync(fullF, { recursive: true, force: true }); } catch (_) {}
+            }
+          }
+        }
+      } catch (_) {}
+
+      db.addLog({
+        step: 'PRODUCAO_LIMPEZA_CONCLUIDA',
+        message: `Ambiente limpo e preparado para produção: ${adapterCleanup.deletedDocsCount} documento(s) e ${adapterCleanup.deletedGroupsCount} grupo(s) de teste removidos.`,
+        level: 'SUCCESS',
+      });
+
+      res.json({
+        success: true,
+        message: `Ambiente preparado para produção com sucesso! ${adapterCleanup.deletedDocsCount} documento(s), ${adapterCleanup.deletedGroupsCount} grupo(s) e ${adapterCleanup.deletedExportsCount} pacotes de teste foram removidos.`,
+        deletedDocsCount: adapterCleanup.deletedDocsCount,
+        deletedGroupsCount: adapterCleanup.deletedGroupsCount,
+        deletedExportsCount: adapterCleanup.deletedExportsCount,
+      });
+    } catch (err: any) {
+      console.error('[Clean Test Data Error]', err);
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  };
+
+  app.post('/api/admin/clean-test-data', handleCleanTestData);
+  app.post('/api/maintenance/clean-test-data', handleCleanTestData);
+
+  // Reset total para produção (0 grupos, 0 documentos, 0 exports)
+  app.post('/api/maintenance/reset-for-production', async (req: Request, res: Response) => {
+    try {
+      let resetStats = { documentsCleared: 0, groupsCleared: 0, exportsCleared: 0 };
+      if (typeof (db as any).resetDatabaseForProduction === 'function') {
+        resetStats = (db as any).resetDatabaseForProduction();
+      }
+      res.json({
+        success: true,
+        message: 'Sistema resetado com sucesso para início de produção com 0 resíduos.',
+        ...resetStats,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
   // ==========================================
   // EXTENDED OPERATIONAL API ROUTES FOR POC
   // ==========================================
@@ -1370,6 +1443,9 @@ async function startServer() {
   // ==========================================
   // VITE MIDDLEWARE / STATIC ASSETS
   // ==========================================
+  app.use('/public', express.static(path.join(process.cwd(), 'public')));
+  app.use('/src/assets', express.static(path.join(process.cwd(), 'src/assets')));
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

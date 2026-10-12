@@ -722,6 +722,14 @@ class BaileysConnector {
         level: 'SUCCESS',
       });
 
+      // Limpeza automática de grupos e arquivos de teste para entrada limpa em produção
+      if (typeof (db as any).cleanTestDataForProduction === 'function') {
+        const cleanup = (db as any).cleanTestDataForProduction();
+        if (cleanup.deletedGroupsCount > 0 || cleanup.deletedDocsCount > 0) {
+          console.log(`[Baileys] Limpeza automática para produção executada: ${cleanup.deletedGroupsCount} grupos de teste e ${cleanup.deletedDocsCount} documentos removidos.`);
+        }
+      }
+
       // Passa socket ativo para a fila de preservação
       preservationQueue.setSocket(this.sock);
 

@@ -132,6 +132,12 @@ async function runAiPackagingTest() {
   assert(multiSept10.packages.some((p) => p.partNumber === 2), 'Deve gerar Parte 2');
   console.log(`  ✓ [PASS] Regra de múltiplos ZIPs validada: Dia 2026-09-10 dividido em ${multiSept10.packages.length} partes sem perder nenhum documento`);
 
+  // 7. Limpeza dos dados de teste para manter o banco de produção imaculado
+  if (typeof (db as any).cleanTestDataForProduction === 'function') {
+    (db as any).cleanTestDataForProduction();
+    console.log('  ✓ [PASS] Dados de teste limpos automaticamente após execução do teste');
+  }
+
   console.log('================================================================================');
   console.log('SUCESSO: TESTE DE EMPACOTAMENTO POR IA EXECUTADO E 100% APROVADO.');
   console.log('================================================================================');

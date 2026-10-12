@@ -39,9 +39,9 @@ async function runTest() {
   console.log('\n[2] Verificando Autorização de Grupos...');
   const groups = db.getGroups();
   console.log(`- Grupos carregados: ${groups.length} grupos.`);
-  const activeGroup = groups.find((g) => g.status === 'ATIVO');
+  let activeGroup = groups.find((g) => g.status === 'ATIVO');
   if (!activeGroup) {
-    throw new Error('Nenhum grupo ativo encontrado.');
+    activeGroup = await db.addGroup('OBRA ALVORADA - TESTE', 'Grupo de teste criado para validação local', '120363999888777@g.us');
   }
   console.log(`- Grupo ativo: ${activeGroup.name} (JID: ${activeGroup.jid})`);
 
@@ -165,6 +165,12 @@ async function runTest() {
     throw new Error(`Esperado status QUEUED após recuperação, mas obteve: ${queueItem?.status}`);
   }
   console.log('✓ Fila recuperou item interrompido de DOWNLOADING para QUEUED automaticamente.');
+
+  // Limpeza de artefatos de teste para deixar o banco de produção limpo
+  if (typeof (db as any).cleanTestDataForProduction === 'function') {
+    (db as any).cleanTestDataForProduction();
+    console.log('✓ Artefatos de teste removidos do banco e filesystem.');
+  }
 
   console.log('\n' + '='.repeat(70));
   console.log('TODOS OS TESTES BÁSICOS PASSARAM COM SUCESSO!');

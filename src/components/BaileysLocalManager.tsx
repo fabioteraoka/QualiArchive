@@ -30,6 +30,7 @@ import {
   Clock,
   FileCode,
   FolderArchive,
+  Trash2,
 } from 'lucide-react';
 import { BaileysStatusInfo, DetectedGroup } from '../types';
 
@@ -411,6 +412,29 @@ pause
     }
   };
 
+  const [isCleaningTestData, setIsCleaningTestData] = useState(false);
+
+  const handleCleanTestData = async () => {
+    try {
+      setIsCleaningTestData(true);
+      const res = await fetch('/api/maintenance/clean-test-data', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setActionMessage(data.message || 'Ambiente limpo e preparado para produção com 0 grupos/arquivos de teste!');
+        setTimeout(() => setActionMessage(null), 4000);
+        await fetchStatus();
+        await fetchStoredFiles();
+        if (onGroupAuthorized) onGroupAuthorized();
+      } else {
+        setActionMessage(data.error || 'Erro ao limpar dados de teste.');
+      }
+    } catch {
+      setActionMessage('Falha ao conectar com o servidor.');
+    } finally {
+      setIsCleaningTestData(false);
+    }
+  };
+
   const [refreshingNameJid, setRefreshingNameJid] = useState<string | null>(null);
 
   const handleRefreshDetectedGroupName = async (jid: string) => {
@@ -624,7 +648,17 @@ pause
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={handleCleanTestData}
+            disabled={isCleaningTestData}
+            title="Limpar todos os grupos e documentos de teste para entrar em produção"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <Trash2 className={`w-3.5 h-3.5 ${isCleaningTestData ? 'animate-spin' : ''}`} />
+            <span>{isCleaningTestData ? 'Limpando...' : 'Limpar Testes (Produção)'}</span>
+          </button>
+
           {isConnected ? (
             <>
               <button

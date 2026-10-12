@@ -26,38 +26,7 @@ function resolveSqliteDbPath(): string {
 const DEFAULT_DB_FILE = resolveSqliteDbPath();
 const DATA_DIR = path.dirname(DEFAULT_DB_FILE);
 
-export const INITIAL_GROUPS: WhitelistGroup[] = [
-  {
-    id: 'grp_01',
-    jid: '120363024829384729@g.us',
-    name: 'IMPACTO - TESTE',
-    status: 'ATIVO',
-    description: 'Grupo principal de homologação e testes de campo',
-    capturedCount: 0,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'grp_02',
-    jid: '120363024829384730@g.us',
-    name: 'IMPACTO - MANUTENÇÃO',
-    status: 'INATIVO',
-    description: 'Grupo operacional das equipes técnicas de manutenção de campo',
-    capturedCount: 0,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'grp_03',
-    jid: '120363024829384731@g.us',
-    name: 'IMPACTO - QUALIDADE',
-    status: 'INATIVO',
-    description: 'Grupo de auditoria e registros do SGQ / QualiGest',
-    capturedCount: 0,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-];
+export const INITIAL_GROUPS: WhitelistGroup[] = [];
 
 export class SqliteDatabaseAdapter implements DatabaseAdapter {
   public readonly mode: 'local' | 'firebase' = 'local';
@@ -1302,10 +1271,205 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
   }
 
   public clearTestArtifacts(): void {
+    this.cleanTestDataForProduction();
+  }
+
+  public cleanTestDataForProduction(): {
+    deletedGroupsCount: number;
+    deletedDocsCount: number;
+    deletedExportsCount: number;
+  } {
+    // 1. Identificar grupos de teste (nome contendo TESTE/TEST, JID simulado 120363999... ou 120363000...)
+    const testGroups = this.db.prepare(`
+      SELECT id, name, jid FROM groups 
+      WHERE UPPER(name) LIKE '%TESTE%' 
+         OR UPPER(name) LIKE '%TEST%' 
+         OR jid LIKE '120363999%' 
+         OR jid LIKE '120363000%'
+         OR UPPER(description) LIKE '%TESTE%'
+    `).all() as any[];
+
+    const testGroupNames = testGroups.map((g: any) => g.name);
+
+    // 2. Identificar documentos associados a testes ou grupos de teste
+    const testDocs = this.db.prepare(`
+      SELECT id, group_name, group_id, stored_file_name, physical_path FROM documents
+      WHERE UPPER(group_name) LIKE '%TESTE%'
+         OR UPPER(group_name) LIKE '%TEST%'
+         OR group_id LIKE '120363999%'
+         OR group_id LIKE '120363000%'
+         OR UPPER(original_file_name) LIKE '%TESTE%'
+         OR original_file_name LIKE '%test%'
+         OR id LIKE 'DOC-TEST-%'
+    `).all() as any[];
+
+    // Deletar arquivos físicos dos documentos de teste
+    const archiveRoot = CONFIG.resolvedArchivePath;
+    for (const doc of testDocs) {
+      if (doc.physical_path && fs.existsSync(doc.physical_path)) {
+        try { fs.unlinkSync(doc.physical_path); } catch (_) {}
+      }
+    }
+
+    // Deletar diretórios físicos das pastas de teste dentro de data/arquivos
+    for (const groupName of testGroupNames) {
+      const groupDir = path.join(archiveRoot, groupName);
+      if (fs.existsSync(groupDir)) {
+        try { fs.rmSync(groupDir, { recursive: true, force: true }); } catch (_) {}
+      }
+    }
+
+    // Verificar e remover outras pastas contendo 'TESTE' em data/arquivos
+    if (fs.existsSync(archiveRoot)) {
+      try {
+        const subdirs = fs.readdirSync(archiveRoot);
+        for (const sub of subdirs) {
+          if (/TESTE/i.test(sub)) {
+            try { fs.rmSync(path.join(archiveRoot, sub), { recursive: true, force: true }); } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3. Deletar documentos de teste do banco
+    let deletedDocsCount = 0;
+    if (testDocs.length > 0) {
+      const resDocs = this.db.prepare(`
+        DELETE FROM documents
+        WHERE UPPER(group_name) LIKE '%TESTE%'
+           OR UPPER(group_name) LIKE '%TEST%'
+           OR group_id LIKE '120363999%'
+           OR group_id LIKE '120363000%'
+           OR UPPER(original_file_name) LIKE '%TESTE%'
+           OR original_file_name LIKE '%test%'
+           OR id LIKE 'DOC-TEST-%'
+      `).run();
+      deletedDocsCount = Number(resDocs.changes);
+    }
+
+    // 4. Deletar grupos de teste do banco
+    let deletedGroupsCount = 0;
+    if (testGroups.length > 0) {
+      const resGroups = this.db.prepare(`
+        DELETE FROM groups 
+        WHERE UPPER(name) LIKE '%TESTE%' 
+           OR UPPER(name) LIKE '%TEST%' 
+           OR jid LIKE '120363999%' 
+           OR jid LIKE '120363000%'
+           OR UPPER(description) LIKE '%TESTE%'
+      `).run();
+      deletedGroupsCount = Number(resGroups.changes);
+    }
+
+    // 5. Limpar filas de preservação e mensagens pendentes de teste
     this.db.exec(`
-      DELETE FROM documents WHERE id LIKE 'DOC-TEST-%' OR original_file_name LIKE '%test%';
-      DELETE FROM preservation_queue WHERE whatsapp_message_id LIKE '%test%';
+      DELETE FROM preservation_queue WHERE whatsapp_message_id LIKE '%test%' OR group_id LIKE '120363999%';
+      DELETE FROM pending_group_messages WHERE whatsapp_message_id LIKE '%test%' OR group_id LIKE '120363999%';
+      DELETE FROM messages WHERE whatsapp_message_id LIKE '%test%' OR group_id LIKE '120363999%';
     `);
+
+    // 6. Deletar pacotes ZIP de teste de exports/
+    let deletedExportsCount = 0;
+    const testExports = this.db.prepare(`
+      SELECT id, zip_file_name FROM exports
+      WHERE UPPER(id) LIKE '%TEST%'
+         OR UPPER(zip_file_name) LIKE '%TEST%'
+         OR id LIKE 'EXP-2026-%'
+         OR summary_json LIKE '%Financeiro%'
+    `).all() as any[];
+
+    const exportsDir = path.resolve(process.cwd(), 'exports');
+    if (fs.existsSync(exportsDir)) {
+      try {
+        const files = fs.readdirSync(exportsDir);
+        for (const file of files) {
+          const isTestFile = testExports.some((exp: any) => file.includes(exp.id) || file.includes(exp.zip_file_name)) ||
+                             /EXP-2026-|TEST|Financeiro/i.test(file);
+          if (isTestFile) {
+            try { fs.unlinkSync(path.join(exportsDir, file)); } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+    if (testExports.length > 0) {
+      const resExp = this.db.prepare(`
+        DELETE FROM exports
+        WHERE UPPER(id) LIKE '%TEST%'
+           OR UPPER(zip_file_name) LIKE '%TEST%'
+           OR id LIKE 'EXP-2026-%'
+           OR summary_json LIKE '%Financeiro%'
+      `).run();
+      deletedExportsCount = Number(resExp.changes);
+    }
+
+    this.addLog({
+      step: 'LIMPEZA_PRODUCAO',
+      message: `Ambiente limpo para produção: ${deletedGroupsCount} grupos, ${deletedDocsCount} documentos e ${deletedExportsCount} exports de teste removidos.`,
+      level: 'INFO',
+    });
+
+    return {
+      deletedGroupsCount,
+      deletedDocsCount,
+      deletedExportsCount,
+    };
+  }
+
+  public resetDatabaseForProduction(): {
+    documentsCleared: number;
+    groupsCleared: number;
+    exportsCleared: number;
+  } {
+    const docCount = (this.db.prepare('SELECT count(*) as count FROM documents').get() as any)?.count || 0;
+    const grpCount = (this.db.prepare('SELECT count(*) as count FROM groups').get() as any)?.count || 0;
+    const expCount = (this.db.prepare('SELECT count(*) as count FROM exports').get() as any)?.count || 0;
+
+    // Remove arquivos físicos de documentos
+    const archiveRoot = CONFIG.resolvedArchivePath;
+    if (fs.existsSync(archiveRoot)) {
+      try {
+        const subdirs = fs.readdirSync(archiveRoot);
+        for (const sub of subdirs) {
+          try { fs.rmSync(path.join(archiveRoot, sub), { recursive: true, force: true }); } catch (_) {}
+        }
+      } catch (_) {}
+    }
+
+    // Remove pacotes exports
+    const exportsDir = path.resolve(process.cwd(), 'exports');
+    if (fs.existsSync(exportsDir)) {
+      try {
+        const zips = fs.readdirSync(exportsDir);
+        for (const z of zips) {
+          if (z.endsWith('.zip')) {
+            try { fs.unlinkSync(path.join(exportsDir, z)); } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    this.db.exec(`
+      DELETE FROM documents;
+      DELETE FROM groups;
+      DELETE FROM exports;
+      DELETE FROM preservation_queue;
+      DELETE FROM pending_group_messages;
+      DELETE FROM messages;
+      DELETE FROM capture_logs;
+      DELETE FROM detected_groups;
+    `);
+
+    this.addLog({
+      step: 'RESET_PRODUCAO_TOTAL',
+      message: `Banco e diretórios resetados com sucesso para início de produção com 0 resíduos.`,
+      level: 'SUCCESS',
+    });
+
+    return {
+      documentsCleared: docCount,
+      groupsCleared: grpCount,
+      exportsCleared: expCount,
+    };
   }
 
   public close(): void {

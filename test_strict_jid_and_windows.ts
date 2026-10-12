@@ -767,6 +767,11 @@ async function runAllTests() {
   await baileysConnector.disconnect().catch(() => {});
   assert(true, 'baileysConnector.disconnect() encerrou sem erros');
 
+  // Limpeza de resíduos de teste
+  if (typeof (db as any).cleanTestDataForProduction === 'function') {
+    (db as any).cleanTestDataForProduction();
+  }
+
   console.log('\n' + '='.repeat(80));
   console.log(`SUCESSO: ${passedTests} de ${totalTests} TESTES EXECUTADOS E APROVADOS COM ÊXITO.`);
   console.log('='.repeat(80));

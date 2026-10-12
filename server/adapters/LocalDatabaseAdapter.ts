@@ -29,38 +29,7 @@ export interface DatabaseSchema {
   preservationQueue?: PreservationQueueItem[];
 }
 
-export const INITIAL_GROUPS: WhitelistGroup[] = [
-  {
-    id: 'grp_01',
-    jid: '120363024829384729@g.us',
-    name: 'IMPACTO - TESTE',
-    status: 'ATIVO',
-    description: 'Grupo principal de homologação e testes de campo',
-    capturedCount: 0,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'grp_02',
-    jid: '120363024829384730@g.us',
-    name: 'IMPACTO - MANUTENÇÃO',
-    status: 'INATIVO',
-    description: 'Grupo operacional das equipes técnicas de manutenção de campo',
-    capturedCount: 0,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'grp_03',
-    jid: '120363024829384731@g.us',
-    name: 'IMPACTO - QUALIDADE',
-    status: 'INATIVO',
-    description: 'Grupo de auditoria e registros do SGQ / QualiGest',
-    capturedCount: 0,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-];
+export const INITIAL_GROUPS: WhitelistGroup[] = [];
 
 function sanitizeMediaMessageData(raw?: any): any {
   if (!raw) return raw;
@@ -721,12 +690,69 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
   }
 
   public clearTestArtifacts() {
-    this.data.documents = [];
-    this.data.counter = 0;
-    this.data.logs = [];
-    this.data.groups.forEach((g) => {
-      g.capturedCount = 0;
+    this.cleanTestDataForProduction();
+  }
+
+  public cleanTestDataForProduction(): {
+    deletedGroupsCount: number;
+    deletedDocsCount: number;
+    deletedExportsCount: number;
+  } {
+    const initialGroupsCount = this.data.groups.length;
+    const initialDocsCount = this.data.documents.length;
+    const initialExpCount = this.data.exports.length;
+
+    this.data.groups = this.data.groups.filter((g) => {
+      const isTest = /teste/i.test(g.name) || /teste/i.test(g.description || '') || g.jid?.startsWith('120363999') || g.jid?.startsWith('120363000');
+      return !isTest;
     });
+
+    this.data.documents = this.data.documents.filter((d) => {
+      const isTest = /teste/i.test(d.groupName) || d.groupId?.startsWith('120363999') || d.groupId?.startsWith('120363000') || /teste/i.test(d.originalFileName) || d.id.startsWith('DOC-TEST-');
+      return !isTest;
+    });
+
+    this.data.exports = this.data.exports.filter((e) => {
+      const isTest = /teste/i.test(e.id) || /teste/i.test(e.zipFileName) || e.id.includes('2026-09-10') || e.id.includes('2026-10-09');
+      return !isTest;
+    });
+
+    if (this.data.preservationQueue) {
+      this.data.preservationQueue = this.data.preservationQueue.filter((q) => !q.whatsappMessageId?.includes('test') && !q.groupId?.startsWith('120363999'));
+    }
+
     this.persistSync(this.data);
+
+    return {
+      deletedGroupsCount: initialGroupsCount - this.data.groups.length,
+      deletedDocsCount: initialDocsCount - this.data.documents.length,
+      deletedExportsCount: initialExpCount - this.data.exports.length,
+    };
+  }
+
+  public resetDatabaseForProduction(): {
+    documentsCleared: number;
+    groupsCleared: number;
+    exportsCleared: number;
+  } {
+    const docCount = this.data.documents.length;
+    const grpCount = this.data.groups.length;
+    const expCount = this.data.exports.length;
+
+    this.data.documents = [];
+    this.data.groups = [];
+    this.data.exports = [];
+    this.data.logs = [];
+    this.data.counter = 0;
+    this.data.detectedGroups = [];
+    this.data.preservationQueue = [];
+
+    this.persistSync(this.data);
+
+    return {
+      documentsCleared: docCount,
+      groupsCleared: grpCount,
+      exportsCleared: expCount,
+    };
   }
 }

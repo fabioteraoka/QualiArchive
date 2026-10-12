@@ -120,6 +120,16 @@ export interface DatabaseAdapter {
   getMeta?(key: string): string | undefined;
   setMeta?(key: string, value: string): void;
   clearTestArtifacts?(): void;
+  cleanTestDataForProduction?(): {
+    deletedGroupsCount: number;
+    deletedDocsCount: number;
+    deletedExportsCount: number;
+  };
+  resetDatabaseForProduction?(): {
+    documentsCleared: number;
+    groupsCleared: number;
+    exportsCleared: number;
+  };
   savePendingGroupMessage?(msg: {
     whatsappMessageId: string;
     groupId: string;
