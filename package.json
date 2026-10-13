@@ -9,7 +9,7 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "test": "tsx test-local-restructure.ts && tsx test_strict_jid_and_windows.ts && tsx test_ai_packaging.ts",
+    "test": "tsx test-local-restructure.ts && tsx test_strict_jid_and_windows.ts && tsx test_ai_packaging.ts && tsx test_aviation_analysis.ts",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

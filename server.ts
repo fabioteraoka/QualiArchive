@@ -11,6 +11,7 @@ import { baileysConnector } from './server/baileysConnector';
 import { apiV1Router } from './server/apiV1';
 import { exportService, handleExportDownload } from './server/exportService';
 import { preservationQueue } from './server/preservationQueue';
+import { aviationAnalysisQueue } from './server/aviationAnalysisQueue';
 import { exec } from 'child_process';
 import crypto from 'crypto';
 import AdmZip from 'adm-zip';
@@ -303,8 +304,30 @@ async function startServer() {
   // GET /api/v1/logs
   // GET /api/v1/exports
   // POST /api/v1/exports
-  // ==========================================
   app.use('/api/v1', apiV1Router);
+
+  // Rotas de Análise e Nomenclatura Aeronáutica (Fase 1)
+  app.post('/api/documents/:id/reanalyze', async (req: Request, res: Response) => {
+    try {
+      const queueItem = await aviationAnalysisQueue.reanalyzeDocument(req.params.id);
+      res.json({
+        success: true,
+        message: `Análise do documento '${req.params.id}' reenfileirada com sucesso.`,
+        queueItem,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
+  app.get('/api/aviation/queue', (req: Request, res: Response) => {
+    const status = req.query.status as any;
+    const items = db.getAnalysisQueueItems ? db.getAnalysisQueueItems(status) : [];
+    res.json({
+      total: items.length,
+      data: items,
+    });
+  });
 
   // Operational internal dashboard routes for exports (reusing exportService safely)
   app.get('/api/exports', (req: Request, res: Response) => {
@@ -1467,6 +1490,11 @@ async function startServer() {
     // Retomada da fila de preservação no boot da aplicação (crash recovery)
     preservationQueue.resumePending().catch((err) => {
       console.warn('[Queue] Falha ao retomar itens pendentes no boot:', err?.message || err);
+    });
+
+    // Retomada da fila de análise aeronáutica no boot (crash recovery)
+    aviationAnalysisQueue.recoverAndProcessQueue().catch((err) => {
+      console.warn('[AviationAnalysis] Falha ao recuperar fila de análise no boot:', err?.message || err);
     });
 
     // Auto-reconexão Baileys no boot se existir sessão salva em BAILEYS_AUTH_PATH (Render / Local)

@@ -7,6 +7,8 @@ import {
   ExportPackageRecord,
   PreservationQueueItem,
   QueueItemStatus,
+  AnalysisQueueItem,
+  AviationAnalysisStatus,
 } from '../../src/types';
 
 export interface StorageSaveResult {
@@ -83,6 +85,21 @@ export interface DatabaseAdapter {
     extra?: Partial<PreservationQueueItem>
   ): Promise<void>;
   isMessageProcessedOrQueued(messageId: string): boolean;
+
+  // Fila de Análise Aeronáutica (Fase 1)
+  enqueueAnalysisItem?(item: {
+    documentId: string;
+    originalFileName: string;
+    status?: AviationAnalysisStatus;
+  }): Promise<AnalysisQueueItem | null>;
+  getAnalysisQueueItems?(status?: AviationAnalysisStatus): AnalysisQueueItem[];
+  getAnalysisQueueItem?(documentId: string): AnalysisQueueItem | undefined;
+  updateAnalysisQueueItem?(
+    documentId: string,
+    updates: Partial<AnalysisQueueItem>
+  ): Promise<void>;
+  resetRecoverableAnalysisItems?(): number;
+
   updateDocument(id: string, updates: Partial<DocumentRecord>): Promise<DocumentRecord | undefined>;
   deleteDocument(id: string): Promise<boolean>;
   deleteDocumentMetadata(id: string): Promise<{ deleted: boolean; document?: DocumentRecord }>;

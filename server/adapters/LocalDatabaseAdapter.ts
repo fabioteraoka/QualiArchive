@@ -11,6 +11,8 @@ import {
   FirebaseConnectionStatus,
   PreservationQueueItem,
   QueueItemStatus,
+  AnalysisQueueItem,
+  AviationAnalysisStatus,
 } from '../../src/types';
 import { resolveConfigPath } from '../pathUtils';
 import { DatabaseAdapter } from './interfaces';
@@ -27,6 +29,7 @@ export interface DatabaseSchema {
   agentStartedAt: string;
   detectedGroups?: DetectedGroup[];
   preservationQueue?: PreservationQueueItem[];
+  analysisQueue?: AnalysisQueueItem[];
 }
 
 export const INITIAL_GROUPS: WhitelistGroup[] = [];
@@ -66,6 +69,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
         if (!parsed.exports) parsed.exports = [];
         if (!parsed.detectedGroups) parsed.detectedGroups = [];
         if (!parsed.preservationQueue) parsed.preservationQueue = [];
+        if (!parsed.analysisQueue) parsed.analysisQueue = [];
         parsed.preservationQueue = parsed.preservationQueue.map((item: any) => ({
           ...item,
           rawMessageData: sanitizeMediaMessageData(item.rawMessageData),
@@ -96,6 +100,7 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
       agentStartedAt: new Date().toISOString(),
       detectedGroups: [],
       preservationQueue: [],
+      analysisQueue: [],
     };
     this.persistSync(defaultData);
     return defaultData;
@@ -276,6 +281,81 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
       return true;
     }
     return false;
+  }
+
+  // ==========================================
+  // FILA DE ANÁLISE AERONÁUTICA (FASE 1)
+  // ==========================================
+
+  public async enqueueAnalysisItem(item: {
+    documentId: string;
+    originalFileName: string;
+    status?: AviationAnalysisStatus;
+  }): Promise<AnalysisQueueItem | null> {
+    this.data.analysisQueue = this.data.analysisQueue || [];
+    const existing = this.data.analysisQueue.find((q) => q.documentId === item.documentId);
+    if (existing) {
+      return existing;
+    }
+
+    const now = new Date().toISOString();
+    const newItem: AnalysisQueueItem = {
+      id: `queue_analysis_${item.documentId}`,
+      documentId: item.documentId,
+      originalFileName: item.originalFileName,
+      status: item.status || 'PENDING',
+      attempts: 0,
+      lastError: null,
+      suggestedFileName: null,
+      aviationData: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.analysisQueue.push(newItem);
+    this.persistSync(this.data);
+    return newItem;
+  }
+
+  public getAnalysisQueueItems(status?: AviationAnalysisStatus): AnalysisQueueItem[] {
+    this.data.analysisQueue = this.data.analysisQueue || [];
+    if (status) {
+      return this.data.analysisQueue.filter((item) => item.status === status);
+    }
+    return [...this.data.analysisQueue];
+  }
+
+  public getAnalysisQueueItem(documentId: string): AnalysisQueueItem | undefined {
+    this.data.analysisQueue = this.data.analysisQueue || [];
+    return this.data.analysisQueue.find((item) => item.documentId === documentId);
+  }
+
+  public async updateAnalysisQueueItem(
+    documentId: string,
+    updates: Partial<AnalysisQueueItem>
+  ): Promise<void> {
+    this.data.analysisQueue = this.data.analysisQueue || [];
+    const item = this.data.analysisQueue.find((q) => q.documentId === documentId);
+    if (!item) return;
+    Object.assign(item, updates, { updatedAt: new Date().toISOString() });
+    this.persistSync(this.data);
+  }
+
+  public resetRecoverableAnalysisItems(): number {
+    this.data.analysisQueue = this.data.analysisQueue || [];
+    let count = 0;
+    const now = new Date().toISOString();
+    for (const item of this.data.analysisQueue) {
+      if (item.status === 'PROCESSING' && item.attempts < 3) {
+        item.status = 'PENDING';
+        item.lastError = 'Processo reiniciado. Reenfileirado para análise.';
+        item.updatedAt = now;
+        count++;
+      }
+    }
+    if (count > 0) {
+      this.persistSync(this.data);
+    }
+    return count;
   }
 
   public async updateDocument(id: string, updates: Partial<DocumentRecord>): Promise<DocumentRecord | undefined> {
@@ -719,6 +799,10 @@ export class LocalDatabaseAdapter implements DatabaseAdapter {
 
     if (this.data.preservationQueue) {
       this.data.preservationQueue = this.data.preservationQueue.filter((q) => !q.whatsappMessageId?.includes('test') && !q.groupId?.startsWith('120363999'));
+    }
+
+    if (this.data.analysisQueue) {
+      this.data.analysisQueue = this.data.analysisQueue.filter((q) => !q.documentId?.startsWith('DOC-TEST-') && !/test/i.test(q.originalFileName));
     }
 
     this.persistSync(this.data);

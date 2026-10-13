@@ -11,6 +11,9 @@ import {
   Filter,
   ArrowUpDown,
   FolderOpen,
+  Plane,
+  Sparkles,
+  Tag,
 } from 'lucide-react';
 import { DocumentRecord } from '../types';
 
@@ -53,9 +56,15 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
       const matchesSearch =
         doc.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
         doc.originalFileName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (doc.suggestedFileName && doc.suggestedFileName.toLowerCase().includes(searchTerm.toLowerCase())) ||
         doc.senderName.toLowerCase().includes(searchTerm.toLowerCase()) ||
         doc.groupName.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (doc.documentNumber && doc.documentNumber.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (doc.aviationData?.aircraftRegistration && doc.aviationData.aircraftRegistration.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (doc.aviationData?.aircraftModel && doc.aviationData.aircraftModel.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (doc.aviationData?.recordId && doc.aviationData.recordId.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (doc.aviationData?.systemOrComponent && doc.aviationData.systemOrComponent.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (doc.aviationData?.issueDescription && doc.aviationData.issueDescription.toLowerCase().includes(searchTerm.toLowerCase())) ||
         doc.sha256.toLowerCase().includes(searchTerm.toLowerCase());
 
       const matchesStatus = statusFilter === 'ALL' || doc.status === statusFilter;
@@ -235,7 +244,7 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
                 Remetente
               </th>
               <th scope="col" className="px-4 py-3">
-                Arquivo Original
+                Arquivo Preservado / Sugestão Aeronáutica
               </th>
               <th scope="col" className="px-4 py-3">
                 Tipo
@@ -296,23 +305,53 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
 
                   {/* File Name & Document Classification */}
                   <td className="px-4 py-3.5">
-                    <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 max-w-[260px] truncate" title={doc.originalFileName}>
-                      <span className="truncate">{doc.originalFileName}</span>
-                      {doc.pageCount && (
-                        <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-medium shrink-0">
-                          {doc.pageCount} págs
+                    {doc.suggestedFileName && doc.suggestedFileName !== doc.originalFileName ? (
+                      <div className="flex flex-col gap-0.5 max-w-[320px]">
+                        <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5 truncate" title={`Nome Sugerido pela Análise: ${doc.suggestedFileName}`}>
+                          <span className="p-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">
+                            <Plane className="w-3 h-3" />
+                          </span>
+                          <span className="truncate font-semibold">{doc.suggestedFileName}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate" title={`Arquivo Original Preservado: ${doc.originalFileName}`}>
+                          <span className="text-slate-400">Orig:</span> {doc.originalFileName}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 max-w-[280px] truncate" title={doc.originalFileName}>
+                        <span className="truncate">{doc.originalFileName}</span>
+                        {doc.pageCount && (
+                          <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-medium shrink-0">
+                            {doc.pageCount} págs
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                      {doc.aviationData?.aircraftRegistration && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded font-mono font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                          ✈️ {doc.aviationData.aircraftRegistration}
                         </span>
                       )}
-                    </div>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-[10px] font-mono text-slate-400 truncate max-w-[160px]" title={doc.sha256}>
-                        SHA: {doc.sha256 ? `${doc.sha256.substring(0, 12)}...` : 'N/A'}
+                      {doc.aviationData?.recordId && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                          #{doc.aviationData.recordId}
+                        </span>
+                      )}
+                      {doc.aviationData?.systemOrComponent && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded font-medium bg-slate-100 text-slate-700">
+                          {doc.aviationData.systemOrComponent}
+                        </span>
+                      )}
+                      {doc.analysisStatus === 'PROCESSING' && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 animate-pulse font-medium">
+                          Analisando...
+                        </span>
+                      )}
+                      <span className="text-[9px] font-mono text-slate-400 truncate max-w-[120px]" title={doc.sha256}>
+                        SHA: {doc.sha256 ? `${doc.sha256.substring(0, 8)}...` : 'N/A'}
                       </span>
-                      {doc.documentType && (
-                        <span className="text-[9px] px-1 py-0.2 rounded bg-slate-100 font-semibold text-slate-600 uppercase border border-slate-200">
-                          {doc.documentType} {doc.documentNumber ? `(#${doc.documentNumber})` : ''}
-                        </span>
-                      )}
                     </div>
                   </td>
 

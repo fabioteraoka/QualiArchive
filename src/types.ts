@@ -58,6 +58,50 @@ export interface DocumentRecord {
   syncedToFirebase?: boolean;
   exportPackageId?: string | null;
   partNumber?: number | null;
+
+  // Análise e Nomenclatura Aeronáutica (Fase 1)
+  analysisStatus?: AviationAnalysisStatus;
+  suggestedFileName?: string | null;
+  aviationData?: AviationData | null;
+}
+
+export type AviationAnalysisStatus =
+  | 'PENDING'
+  | 'PROCESSING'
+  | 'COMPLETED'
+  | 'INCONCLUSIVE'
+  | 'FAILED';
+
+export interface AviationData {
+  aircraftRegistration?: string | null; // e.g. "PR-GUO", "PT-MRA", "N12345"
+  aircraftManufacturer?: string | null; // e.g. "Embraer", "Boeing", "Cessna"
+  aircraftModel?: string | null; // e.g. "E195", "B737", "Phenom 300", "King Air"
+  aircraftSerialNumber?: string | null; // MSN ou S/N da aeronave
+  documentType?: string; // 'ORDEM_SERVICO', 'LOGBOOK', 'RELATORIO_MANUTENCAO', etc.
+  documentTypeLabel?: string; // e.g. "Ordem de Serviço (OS)", "Livro de Bordo"
+  recordId?: string | null; // Número da OS/WO ou do livro/registro
+  documentDate?: string | null; // Data extraída (YYYY-MM-DD ou original)
+  systemOrComponent?: string | null; // Sistema ou componente afetado
+  issueDescription?: string | null; // Descrição resumida da falha/serviço
+  operatorOrBase?: string | null; // Operador, base ou hangar
+  partNumber?: string | null; // P/N de componente
+  componentSerialNumber?: string | null; // S/N de componente
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW'; // Nível de confiança
+  evidence: string[]; // Trechos textuais comprovando a extração
+  rawExtractedSnippet?: string; // Snippet do texto extraído para auditoria
+}
+
+export interface AnalysisQueueItem {
+  id: string; // queue_analysis_<documentId>
+  documentId: string;
+  originalFileName: string;
+  status: AviationAnalysisStatus;
+  attempts: number;
+  lastError?: string | null;
+  suggestedFileName?: string | null;
+  aviationData?: AviationData | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface WhitelistGroup {

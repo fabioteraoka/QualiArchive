@@ -2,6 +2,7 @@ import fs from 'fs';
 import { db } from './db';
 import { storage } from './storage';
 import { exportService } from './exportService';
+import { aviationAnalysisQueue } from './aviationAnalysisQueue';
 import { DocumentRecord, DocumentStatus, IdentificationStatus, IdentificationMethod } from '../src/types';
 
 export interface IncomingWhatsAppPayload {
@@ -328,6 +329,16 @@ export class WhatsAppCaptureAgent {
       };
 
       await db.insertDocument(docRecord);
+
+      // Fila de Análise Aeronáutica (Fase 1) - Estritamente assíncrona e não-bloqueante
+      // A captura do WhatsApp NUNCA aguarda a análise e falhas não afetam a custódia
+      try {
+        aviationAnalysisQueue.enqueue(docId, payload.fileName).catch((err) => {
+          console.warn(`[Agent] Falha não-crítica ao enfileirar análise para doc ${docId}:`, err?.message || err);
+        });
+      } catch (err) {
+        console.warn(`[Agent] Falha não-crítica ao disparar análise para doc ${docId}:`, err);
+      }
 
       // Trigger automático do Modelo 2: gera pacotes em lote assim que arquivos somarem 5MB
       const docDate = docRecord.receivedAt

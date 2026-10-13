@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { db } from './db';
 import { storage } from './storage';
 import { exportService, handleExportDownload } from './exportService';
+import { aviationAnalysisQueue } from './aviationAnalysisQueue';
 
 export const apiV1Router = Router();
 
@@ -254,3 +255,32 @@ apiV1Router.delete('/documents/:id/physical-file', async (req: Request, res: Res
     res.status(500).json({ error: err?.message || String(err) });
   }
 });
+
+/**
+ * GET /api/v1/aviation/queue
+ */
+apiV1Router.get('/aviation/queue', (req: Request, res: Response) => {
+  const status = req.query.status as any;
+  const items = db.getAnalysisQueueItems ? db.getAnalysisQueueItems(status) : [];
+  res.json({
+    total: items.length,
+    data: items,
+  });
+});
+
+/**
+ * POST /api/v1/aviation/reanalyze/:id
+ */
+apiV1Router.post('/aviation/reanalyze/:id', async (req: Request, res: Response) => {
+  try {
+    const queueItem = await aviationAnalysisQueue.reanalyzeDocument(req.params.id);
+    res.json({
+      success: true,
+      message: `Análise do documento '${req.params.id}' reenfileirada com sucesso.`,
+      queueItem,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || String(err) });
+  }
+});
+

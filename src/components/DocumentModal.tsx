@@ -16,6 +16,9 @@ import {
   Tag,
   Cloud,
   CheckCircle2,
+  Plane,
+  Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import { DocumentRecord } from '../types';
 
@@ -31,6 +34,9 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
   onSelectAnotherDoc,
 }) => {
   const [copiedHash, setCopiedHash] = useState(false);
+  const [copiedSuggestedName, setCopiedSuggestedName] = useState(false);
+  const [isReanalyzing, setIsReanalyzing] = useState(false);
+  const [reanalyzeMsg, setReanalyzeMsg] = useState<string | null>(null);
 
   if (!document) return null;
 
@@ -38,6 +44,33 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
     navigator.clipboard.writeText(document.sha256);
     setCopiedHash(true);
     setTimeout(() => setCopiedHash(false), 2000);
+  };
+
+  const handleCopySuggestedName = () => {
+    if (document.suggestedFileName) {
+      navigator.clipboard.writeText(document.suggestedFileName);
+      setCopiedSuggestedName(true);
+      setTimeout(() => setCopiedSuggestedName(false), 2000);
+    }
+  };
+
+  const handleReanalyze = async () => {
+    if (!document) return;
+    setIsReanalyzing(true);
+    setReanalyzeMsg(null);
+    try {
+      const res = await fetch(`/api/documents/${document.id}/reanalyze`, { method: 'POST' });
+      if (res.ok) {
+        setReanalyzeMsg('Reanálise reenfileirada com sucesso!');
+        setTimeout(() => setReanalyzeMsg(null), 3000);
+      } else {
+        setReanalyzeMsg('Falha ao reenfileirar reanálise.');
+      }
+    } catch {
+      setReanalyzeMsg('Erro de conexão ao solicitar reanálise.');
+    } finally {
+      setIsReanalyzing(false);
+    }
   };
 
   const formatFileSize = (bytes: number): string => {
@@ -208,6 +241,150 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
                 Arquivo físico original mantido separado no Cloud Storage (nunca no Firestore).
               </p>
             </div>
+          </div>
+
+          {/* Análise e Nomenclatura Aeronáutica Automática (Fase 1) */}
+          <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 pb-2 border-b border-emerald-200/60">
+              <div className="flex items-center gap-2">
+                <span className="p-1 rounded-md bg-emerald-600 text-white">
+                  <Plane className="w-4 h-4" />
+                </span>
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    Análise e Nomenclatura Aeronáutica
+                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.2 rounded border border-emerald-300">
+                      Fase 1 (Determinística)
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    Extração direta de texto e heurísticas estritas sem alterar bytes originais
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleReanalyze}
+                  disabled={isReanalyzing}
+                  className="text-xs font-semibold px-2.5 py-1 bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-lg flex items-center gap-1 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                  title="Reexecutar a extração determinística para este documento"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isReanalyzing ? 'animate-spin' : ''}`} />
+                  <span>Reanalisar</span>
+                </button>
+              </div>
+            </div>
+
+            {reanalyzeMsg && (
+              <div className="mb-3 p-2 bg-emerald-100 text-emerald-900 text-xs rounded-lg font-medium">
+                {reanalyzeMsg}
+              </div>
+            )}
+
+            {/* Nome Sugerido */}
+            <div className="bg-white border border-emerald-200 rounded-lg p-3 mb-3 shadow-2xs">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                  Nome Sugerido para Organização (suggestedFileName)
+                </span>
+                {document.suggestedFileName && (
+                  <button
+                    onClick={handleCopySuggestedName}
+                    className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedSuggestedName ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                    {copiedSuggestedName ? 'Copiado!' : 'Copiar'}
+                  </button>
+                )}
+              </div>
+              <p className="font-mono text-xs font-bold text-slate-900 break-all select-all">
+                {document.suggestedFileName || document.originalFileName}
+              </p>
+              <p className="text-[10px] text-slate-500 mt-1">
+                * O arquivo físico em disco permanece com seu caminho e bytes originais 100% intactos. O nome sugerido é um identificador lógico rastreável.
+              </p>
+            </div>
+
+            {/* Metadados Aeronáuticos Identificados */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 text-xs">
+              <div className="bg-white/80 border border-slate-200 rounded-lg p-2.5">
+                <span className="text-[10px] text-slate-500 block font-medium">Matrícula / Aeronave</span>
+                <span className="font-bold text-slate-900 font-mono text-xs">
+                  {document.aviationData?.aircraftRegistration || 'Não identificada'}
+                </span>
+                {document.aviationData?.aircraftModel && (
+                  <span className="text-[10px] text-slate-600 block mt-0.5">
+                    {document.aviationData.aircraftManufacturer ? `${document.aviationData.aircraftManufacturer} ` : ''}
+                    {document.aviationData.aircraftModel}
+                  </span>
+                )}
+              </div>
+
+              <div className="bg-white/80 border border-slate-200 rounded-lg p-2.5">
+                <span className="text-[10px] text-slate-500 block font-medium">Tipo Documental & Registro</span>
+                <span className="font-bold text-slate-900 text-xs">
+                  {document.aviationData?.documentTypeLabel || document.documentType || 'Geral'}
+                </span>
+                {document.aviationData?.recordId && (
+                  <span className="text-[10px] text-amber-800 font-semibold block mt-0.5">
+                    Nº Registro: #{document.aviationData.recordId}
+                  </span>
+                )}
+              </div>
+
+              <div className="bg-white/80 border border-slate-200 rounded-lg p-2.5">
+                <span className="text-[10px] text-slate-500 block font-medium">Sistema / Componente</span>
+                <span className="font-bold text-slate-900 text-xs">
+                  {document.aviationData?.systemOrComponent || 'Não especificado'}
+                </span>
+                {document.aviationData?.partNumber && (
+                  <span className="text-[10px] text-slate-600 block mt-0.5 font-mono">
+                    P/N: {document.aviationData.partNumber}
+                  </span>
+                )}
+              </div>
+
+              <div className="bg-white/80 border border-slate-200 rounded-lg p-2.5 sm:col-span-2">
+                <span className="text-[10px] text-slate-500 block font-medium">Problema / Discrepância Relatada</span>
+                <p className="font-medium text-slate-800 text-xs mt-0.5">
+                  {document.aviationData?.issueDescription || 'Sem discrepância explicitamente relatada no texto'}
+                </p>
+              </div>
+
+              <div className="bg-white/80 border border-slate-200 rounded-lg p-2.5">
+                <span className="text-[10px] text-slate-500 block font-medium">Status & Nível de Confiança</span>
+                <div className="flex items-center gap-1.5 mt-1">
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase border ${
+                    document.aviationData?.confidence === 'HIGH'
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : document.aviationData?.confidence === 'MEDIUM'
+                      ? 'bg-amber-100 text-amber-800 border-amber-300'
+                      : 'bg-slate-100 text-slate-700 border-slate-300'
+                  }`}>
+                    {document.aviationData?.confidence === 'HIGH' ? 'Alta Confiança' : document.aviationData?.confidence === 'MEDIUM' ? 'Média Confiança' : 'Baixa Confiança'}
+                  </span>
+                  <span className="text-[10px] text-slate-500 uppercase font-mono">
+                    [{document.analysisStatus || 'PENDENTE'}]
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Evidências Encontradas */}
+            {document.aviationData?.evidence && document.aviationData.evidence.length > 0 && (
+              <div className="mt-3 bg-white/70 border border-emerald-100 rounded-lg p-2.5 text-xs">
+                <span className="text-[11px] font-semibold text-slate-700 block mb-1">
+                  Evidências Textuais Identificadas no Arquivo:
+                </span>
+                <ul className="list-disc list-inside space-y-0.5 text-[11px] text-slate-600">
+                  {document.aviationData.evidence.map((ev: string, i: number) => (
+                    <li key={i}>{ev}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
 
           {/* SHA-256 Box */}

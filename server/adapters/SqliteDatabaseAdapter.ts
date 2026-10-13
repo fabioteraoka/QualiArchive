@@ -14,6 +14,8 @@ import {
   DocumentStatus,
   IdentificationStatus,
   IdentificationMethod,
+  AnalysisQueueItem,
+  AviationAnalysisStatus,
 } from '../../src/types';
 import { resolveConfigPath } from '../pathUtils';
 import { CONFIG } from '../config';
@@ -142,6 +144,21 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       );
       CREATE INDEX IF NOT EXISTS idx_queue_status ON preservation_queue(status);
       CREATE INDEX IF NOT EXISTS idx_queue_wamid ON preservation_queue(whatsapp_message_id);
+
+      CREATE TABLE IF NOT EXISTS analysis_queue (
+        id TEXT PRIMARY KEY,
+        document_id TEXT UNIQUE NOT NULL,
+        original_file_name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        suggested_file_name TEXT,
+        aviation_data_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_analysis_queue_status ON analysis_queue(status);
+      CREATE INDEX IF NOT EXISTS idx_analysis_queue_docid ON analysis_queue(document_id);
 
       CREATE TABLE IF NOT EXISTS logs (
         id TEXT PRIMARY KEY,
@@ -430,6 +447,9 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
   }
 
   public async deleteDocument(id: string): Promise<boolean> {
+    try {
+      this.db.prepare('DELETE FROM analysis_queue WHERE document_id = ?').run(id);
+    } catch (_) {}
     const res = this.db.prepare('DELETE FROM documents WHERE id = ?').run(id);
     return res.changes > 0;
   }
@@ -579,6 +599,141 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
           last_error = 'Processo reiniciado. Reenfileirado para nova tentativa.',
           updated_at = ?
       WHERE status = 'DOWNLOADING' AND attempts < 5
+    `).run(now);
+    return Number(result.changes || 0);
+  }
+
+  // ==========================================
+  // FILA DE ANÁLISE AERONÁUTICA (FASE 1)
+  // ==========================================
+
+  private mapAnalysisQueueRow(row: any): AnalysisQueueItem {
+    let aviationData: any = null;
+    if (row.aviation_data_json) {
+      try {
+        aviationData = JSON.parse(row.aviation_data_json);
+      } catch {}
+    }
+
+    return {
+      id: row.id,
+      documentId: row.document_id,
+      originalFileName: row.original_file_name,
+      status: row.status as AviationAnalysisStatus,
+      attempts: Number(row.attempts || 0),
+      lastError: row.last_error,
+      suggestedFileName: row.suggested_file_name,
+      aviationData,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public async enqueueAnalysisItem(item: {
+    documentId: string;
+    originalFileName: string;
+    status?: AviationAnalysisStatus;
+  }): Promise<AnalysisQueueItem | null> {
+    const existing = this.getAnalysisQueueItem(item.documentId);
+    if (existing) {
+      if (existing.status === 'PENDING' || existing.status === 'PROCESSING') {
+        return existing;
+      }
+      // Se já estava concluído ou com falha, re-enfileira resetando status para PENDING
+      await this.updateAnalysisQueueItem(item.documentId, {
+        status: item.status || 'PENDING',
+        originalFileName: item.originalFileName,
+        attempts: 0,
+        lastError: null,
+        suggestedFileName: null,
+      });
+      return this.getAnalysisQueueItem(item.documentId) || null;
+    }
+
+    const id = `queue_analysis_${item.documentId}`;
+    const now = new Date().toISOString();
+
+    const stmt = this.db.prepare(`
+      INSERT INTO analysis_queue (
+        id, document_id, original_file_name, status, attempts, last_error,
+        suggested_file_name, aviation_data_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    stmt.run(
+      id,
+      item.documentId,
+      item.originalFileName,
+      item.status || 'PENDING',
+      0,
+      null,
+      null,
+      null,
+      now,
+      now
+    );
+
+    return this.getAnalysisQueueItem(item.documentId) || null;
+  }
+
+  public getAnalysisQueueItems(status?: AviationAnalysisStatus): AnalysisQueueItem[] {
+    let sql = 'SELECT * FROM analysis_queue';
+    const params: any[] = [];
+    if (status) {
+      sql += ' WHERE status = ?';
+      params.push(status);
+    }
+    sql += ' ORDER BY created_at ASC';
+    const rows = this.db.prepare(sql).all(...params) as any[];
+    return rows.map((r) => this.mapAnalysisQueueRow(r));
+  }
+
+  public getAnalysisQueueItem(documentId: string): AnalysisQueueItem | undefined {
+    const row = this.db.prepare('SELECT * FROM analysis_queue WHERE document_id = ?').get(documentId) as any;
+    return row ? this.mapAnalysisQueueRow(row) : undefined;
+  }
+
+  public async updateAnalysisQueueItem(
+    documentId: string,
+    updates: Partial<AnalysisQueueItem>
+  ): Promise<void> {
+    const item = this.getAnalysisQueueItem(documentId);
+    if (!item) return;
+
+    const now = new Date().toISOString();
+    const status = updates.status !== undefined ? updates.status : item.status;
+    const attempts = updates.attempts !== undefined ? updates.attempts : item.attempts;
+    const lastError = updates.lastError !== undefined ? updates.lastError : item.lastError;
+    const suggestedFileName =
+      updates.suggestedFileName !== undefined ? updates.suggestedFileName : item.suggestedFileName;
+    const aviationDataJson =
+      updates.aviationData !== undefined
+        ? (updates.aviationData ? JSON.stringify(updates.aviationData) : null)
+        : (item.aviationData ? JSON.stringify(item.aviationData) : null);
+
+    this.db.prepare(`
+      UPDATE analysis_queue
+      SET status = ?, attempts = ?, last_error = ?, suggested_file_name = ?, aviation_data_json = ?, updated_at = ?
+      WHERE document_id = ?
+    `).run(
+      status,
+      attempts,
+      lastError || null,
+      suggestedFileName || null,
+      aviationDataJson,
+      now,
+      documentId
+    );
+  }
+
+  public resetRecoverableAnalysisItems(): number {
+    const now = new Date().toISOString();
+    const result = this.db.prepare(`
+      UPDATE analysis_queue
+      SET status = 'PENDING',
+          last_error = 'Processo reiniciado. Reenfileirado para análise.',
+          updated_at = ?
+      WHERE status = 'PROCESSING' AND attempts < 3
     `).run(now);
     return Number(result.changes || 0);
   }
@@ -1361,9 +1516,10 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       deletedGroupsCount = Number(resGroups.changes);
     }
 
-    // 5. Limpar filas de preservação e mensagens pendentes de teste
+    // 5. Limpar filas de preservação, análise e mensagens pendentes de teste
     this.db.exec(`
       DELETE FROM preservation_queue WHERE whatsapp_message_id LIKE '%test%' OR group_id LIKE '120363999%';
+      DELETE FROM analysis_queue WHERE document_id LIKE 'DOC-TEST-%' OR original_file_name LIKE '%test%' OR document_id NOT IN (SELECT id FROM documents);
       DELETE FROM pending_group_messages WHERE whatsapp_message_id LIKE '%test%' OR group_id LIKE '120363999%';
       DELETE FROM messages WHERE whatsapp_message_id LIKE '%test%' OR group_id LIKE '120363999%';
     `);
