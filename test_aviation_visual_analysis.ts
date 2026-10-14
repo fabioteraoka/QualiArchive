@@ -373,6 +373,20 @@ async function runAviationVisualAnalysisTests() {
   const recovery = await aviationAnalysisQueue.recoverAndProcessQueue();
   assert(typeof recovery.recoveredCount === 'number', 'Recuperação de fila de análise funcional');
 
+  // --------------------------------------------------------------------------------
+  // TESTE 11: VALIDAÇÃO DE CONTEÚDO REAL (MAGIC BYTES) E REJEIÇÃO DE EXTENSÕES FORJADAS
+  // --------------------------------------------------------------------------------
+  console.log('\n--- [TESTE 11] MAGIC BYTES E DEFESA CONTRA EXTENSÕES FORJADAS ---');
+  setVisualAnalysisMock(null); // Sem mock, testa o validador real
+
+  // Buffer de arquivo executável / texto simulando fake .jpg
+  const fakeImageBuffer = Buffer.from('MZ\x90\x00\x03\x00\x00\x00Este não é um arquivo JPEG real!');
+  const forgedResult = await analyzeAviationImage(fakeImageBuffer, 'payload_malicioso.jpg', 'image/jpeg');
+  assert(forgedResult.status === 'INCONCLUSIVE', 'Arquivo com magic bytes inválidos marcado como INCONCLUSIVE');
+  assert(forgedResult.confidence === 'LOW', 'Confiança LOW para arquivo com assinatura binária forjada');
+  assert(forgedResult.suggestedFileName === 'payload_malicioso.jpg', 'Nome original preservado');
+  assert(Boolean(forgedResult.lastError?.includes('magic bytes') || forgedResult.lastError?.includes('assinatura binária')), `lastError relata assinatura binária inválida: ${forgedResult.lastError}`);
+
   // Limpeza de teste
   setVisualAnalysisMock(null);
   if (db.cleanTestDataForProduction) {
@@ -380,7 +394,7 @@ async function runAviationVisualAnalysisTests() {
   }
 
   console.log('================================================================================');
-  console.log('SUCESSO TOTAL: TODOS OS 10 TESTES DE ANÁLISE VISUAL AERONÁUTICA APROVADOS COM ÊXITO!');
+  console.log('SUCESSO TOTAL: TODOS OS 11 TESTES DE ANÁLISE VISUAL AERONÁUTICA APROVADOS COM ÊXITO!');
   console.log('================================================================================');
 }
 

@@ -46,9 +46,51 @@ export function isSupportedAviationImage(fileName: string, mimeType?: string): b
 }
 
 /**
- * Resolve o MIME type oficial para imagem suportada
+ * Detecta o formato real da imagem através da inspeção dos Magic Bytes (assinatura binária)
  */
-function resolveImageMime(fileName: string, mimeType?: string): string {
+export function detectImageFormatFromBuffer(buffer: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  if (!buffer || buffer.length < 4) return null;
+
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+
+  // WEBP: RIFF....WEBP
+  if (
+    buffer.length >= 12 &&
+    buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+    buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+
+  return null;
+}
+
+/**
+ * Resolve o MIME type oficial para imagem suportada, priorizando assinatura binária real
+ */
+function resolveImageMime(fileName: string, mimeType?: string, buffer?: Buffer): string {
+  if (buffer) {
+    const detected = detectImageFormatFromBuffer(buffer);
+    if (detected) return detected;
+  }
   if (mimeType && mimeType.startsWith('image/')) {
     return mimeType.toLowerCase();
   }
@@ -57,6 +99,7 @@ function resolveImageMime(fileName: string, mimeType?: string): string {
   if (ext === 'webp') return 'image/webp';
   return 'image/jpeg';
 }
+
 
 /**
  * Prompt de sistema rigoroso para visão computacional aeronáutica:
@@ -258,6 +301,26 @@ export async function analyzeAviationImage(
     };
   }
 
+  // 3.1 Verificação de assinatura binária real (Magic Bytes) para rejeitar extensões forjadas ou corrompidas
+  const detectedFormat = detectImageFormatFromBuffer(fileBuffer);
+  if (!detectedFormat) {
+    return {
+      status: 'INCONCLUSIVE',
+      suggestedFileName: safeOriginalName,
+      confidence: 'LOW',
+      evidence: ['Arquivo não possui assinatura binária válida de imagem (magic bytes não correspondem a JPEG, PNG ou WEBP). Extensão forjada ou arquivo corrompido.'],
+      lastError: 'Arquivo com assinatura binária inválida (magic bytes não reconhecidos como imagem).',
+      aviationData: {
+        documentType: 'DOCUMENTO_GERAL',
+        documentTypeLabel: 'Documento Geral',
+        confidence: 'LOW',
+        evidence: ['Magic bytes não correspondem a formato de imagem suportado.'],
+        analysisMode: 'VISUAL_MULTIMODAL',
+        isPreliminaryVisualObservation: true,
+      },
+    };
+  }
+
   // 4. Verificação de Mock ativo (usado em testes automatizados controlados)
   if (activeMockFn) {
     return activeMockFn(fileBuffer, originalFileName, mimeType);
@@ -302,7 +365,7 @@ export async function analyzeAviationImage(
   }
 
   // 7. Chamada ao Google GenAI TypeScript SDK com timeout estrito
-  const resolvedMime = resolveImageMime(originalFileName, mimeType);
+  const resolvedMime = resolveImageMime(originalFileName, mimeType, fileBuffer);
   const base64Data = fileBuffer.toString('base64');
 
   try {
