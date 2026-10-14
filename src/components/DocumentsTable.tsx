@@ -14,6 +14,7 @@ import {
   Plane,
   Sparkles,
   Tag,
+  Camera,
 } from 'lucide-react';
 import { DocumentRecord } from '../types';
 
@@ -65,6 +66,9 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
         (doc.aviationData?.recordId && doc.aviationData.recordId.toLowerCase().includes(searchTerm.toLowerCase())) ||
         (doc.aviationData?.systemOrComponent && doc.aviationData.systemOrComponent.toLowerCase().includes(searchTerm.toLowerCase())) ||
         (doc.aviationData?.issueDescription && doc.aviationData.issueDescription.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (doc.aviationData?.partNumber && doc.aviationData.partNumber.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (doc.aviationData?.apparentDiscrepancy && doc.aviationData.apparentDiscrepancy.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (doc.aviationData?.visualObservation && doc.aviationData.visualObservation.toLowerCase().includes(searchTerm.toLowerCase())) ||
         doc.sha256.toLowerCase().includes(searchTerm.toLowerCase());
 
       const matchesStatus = statusFilter === 'ALL' || doc.status === statusFilter;
@@ -308,8 +312,12 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
                     {doc.suggestedFileName && doc.suggestedFileName !== doc.originalFileName ? (
                       <div className="flex flex-col gap-0.5 max-w-[320px]">
                         <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5 truncate" title={`Nome Sugerido pela Análise: ${doc.suggestedFileName}`}>
-                          <span className="p-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">
-                            <Plane className="w-3 h-3" />
+                          <span className={`p-0.5 rounded shrink-0 ${doc.aviationData?.analysisMode === 'VISUAL_MULTIMODAL' ? 'bg-purple-100 text-purple-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                            {doc.aviationData?.analysisMode === 'VISUAL_MULTIMODAL' ? (
+                              <Camera className="w-3 h-3" />
+                            ) : (
+                              <Plane className="w-3 h-3" />
+                            )}
                           </span>
                           <span className="truncate font-semibold">{doc.suggestedFileName}</span>
                         </div>
@@ -339,9 +347,24 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
                           #{doc.aviationData.recordId}
                         </span>
                       )}
+                      {doc.aviationData?.partNumber && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded font-mono font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                          P/N: {doc.aviationData.partNumber}
+                        </span>
+                      )}
                       {doc.aviationData?.systemOrComponent && (
                         <span className="text-[9px] px-1.5 py-0.2 rounded font-medium bg-slate-100 text-slate-700">
                           {doc.aviationData.systemOrComponent}
+                        </span>
+                      )}
+                      {doc.aviationData?.apparentDiscrepancy && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded font-medium bg-rose-100 text-rose-800 border border-rose-200 truncate max-w-[140px]" title={doc.aviationData.apparentDiscrepancy}>
+                          ⚠️ {doc.aviationData.apparentDiscrepancy}
+                        </span>
+                      )}
+                      {doc.aviationData?.analysisMode === 'VISUAL_MULTIMODAL' && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-purple-100 text-purple-700 border border-purple-200">
+                          Foto IA
                         </span>
                       )}
                       {doc.analysisStatus === 'PROCESSING' && (

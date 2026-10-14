@@ -87,8 +87,16 @@ export interface AviationData {
   partNumber?: string | null; // P/N de componente
   componentSerialNumber?: string | null; // S/N de componente
   confidence: 'HIGH' | 'MEDIUM' | 'LOW'; // Nível de confiança
-  evidence: string[]; // Trechos textuais comprovando a extração
+  evidence: string[]; // Trechos textuais ou evidências visuais comprovando a extração
   rawExtractedSnippet?: string; // Snippet do texto extraído para auditoria
+
+  // Fase 2: Análise Visual Aeronáutica (Multimodal)
+  analysisMode?: 'TEXT_DETERMINISTIC' | 'VISUAL_MULTIMODAL'; // Modo de análise empregado
+  imageCategory?: string | null; // e.g. "FOTOGRAFIA_TECNICA", "PLACA_COMPONENTE", "DISCREPANCIA_VISUAL", "PAINEL_INSTRUMENTO"
+  visualObservation?: string | null; // Descrição visual factual observada na fotografia
+  apparentDiscrepancy?: string | null; // Discrepância visual evidente (e.g. "Vazamento de fluido", "Corrosão", "Trinca")
+  visiblePlatesOrLabels?: string[] | null; // Inscrições legíveis em placas de identificação ou etiquetas
+  isPreliminaryVisualObservation?: boolean; // Diferencia observação fotográfica preliminar de laudo/conclusão de aeronavegabilidade
 }
 
 export interface AnalysisQueueItem {

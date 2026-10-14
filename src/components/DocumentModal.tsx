@@ -7,6 +7,7 @@ import {
   FileText,
   ShieldCheck,
   AlertTriangle,
+  AlertCircle,
   FolderOpen,
   Calendar,
   Layers,
@@ -19,6 +20,8 @@ import {
   Plane,
   Sparkles,
   RefreshCw,
+  Camera,
+  Eye,
 } from 'lucide-react';
 import { DocumentRecord } from '../types';
 
@@ -247,18 +250,30 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
           <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 pb-2 border-b border-emerald-200/60">
               <div className="flex items-center gap-2">
-                <span className="p-1 rounded-md bg-emerald-600 text-white">
-                  <Plane className="w-4 h-4" />
+                <span className={`p-1 rounded-md text-white ${document.aviationData?.analysisMode === 'VISUAL_MULTIMODAL' ? 'bg-purple-600' : 'bg-emerald-600'}`}>
+                  {document.aviationData?.analysisMode === 'VISUAL_MULTIMODAL' ? (
+                    <Camera className="w-4 h-4" />
+                  ) : (
+                    <Plane className="w-4 h-4" />
+                  )}
                 </span>
                 <div>
                   <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                     Análise e Nomenclatura Aeronáutica
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.2 rounded border border-emerald-300">
-                      Fase 1 (Determinística)
+                    <span className={`text-[10px] font-semibold px-1.5 py-0.2 rounded border ${
+                      document.aviationData?.analysisMode === 'VISUAL_MULTIMODAL'
+                        ? 'text-purple-700 bg-purple-100 border-purple-300'
+                        : 'text-emerald-700 bg-emerald-100 border-emerald-300'
+                    }`}>
+                      {document.aviationData?.analysisMode === 'VISUAL_MULTIMODAL'
+                        ? 'Fase 2 (Visual Multimodal)'
+                        : 'Fase 1 (Determinística)'}
                     </span>
                   </h4>
                   <p className="text-[11px] text-slate-500">
-                    Extração direta de texto e heurísticas estritas sem alterar bytes originais
+                    {document.aviationData?.analysisMode === 'VISUAL_MULTIMODAL'
+                      ? 'Interpretação factual de fotografia técnica via IA sem alterar bytes originais'
+                      : 'Extração direta de texto e heurísticas estritas sem alterar bytes originais'}
                   </p>
                 </div>
               </div>
@@ -347,10 +362,26 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               </div>
 
               <div className="bg-white/80 border border-slate-200 rounded-lg p-2.5 sm:col-span-2">
-                <span className="text-[10px] text-slate-500 block font-medium">Problema / Discrepância Relatada</span>
+                <span className="text-[10px] text-slate-500 block font-medium">
+                  {document.aviationData?.analysisMode === 'VISUAL_MULTIMODAL'
+                    ? 'Observação Visual / Discrepância Aparente'
+                    : 'Problema / Discrepância Relatada'}
+                </span>
                 <p className="font-medium text-slate-800 text-xs mt-0.5">
-                  {document.aviationData?.issueDescription || 'Sem discrepância explicitamente relatada no texto'}
+                  {document.aviationData?.apparentDiscrepancy ||
+                    document.aviationData?.visualObservation ||
+                    document.aviationData?.issueDescription ||
+                    'Sem discrepância explicitamente observada ou relatada'}
                 </p>
+                {document.aviationData?.visiblePlatesOrLabels && document.aviationData.visiblePlatesOrLabels.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {document.aviationData.visiblePlatesOrLabels.map((lbl, idx) => (
+                      <span key={idx} className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-mono border border-slate-200">
+                        🏷️ {lbl}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="bg-white/80 border border-slate-200 rounded-lg p-2.5">
@@ -372,11 +403,33 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               </div>
             </div>
 
+            {/* Diagnóstico Operacional de Erro/Inconclusão (quando aplicável) */}
+            {(document.analysisStatus === 'FAILED' || (document.analysisStatus === 'INCONCLUSIVE' && document.lastError)) && (
+              <div className="mt-3 p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-[11px] text-rose-900 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <strong>Causa Operacional:</strong> {document.lastError || 'Análise visual concluída sem identificação suficiente ou interrompida.'}
+                </div>
+              </div>
+            )}
+
+            {/* Aviso Operacional de Observação Visual (Seção 5 & 6) */}
+            {document.aviationData?.isPreliminaryVisualObservation && (
+              <div className="mt-3 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <strong>Aviso Operacional:</strong> Os dados desta análise são <em>observações visuais preliminares</em> extraídas da fotografia. Não constituem laudo de manutenção, diagnóstico conclusivo ou atestado de aeronavegabilidade.
+                </div>
+              </div>
+            )}
+
             {/* Evidências Encontradas */}
             {document.aviationData?.evidence && document.aviationData.evidence.length > 0 && (
               <div className="mt-3 bg-white/70 border border-emerald-100 rounded-lg p-2.5 text-xs">
                 <span className="text-[11px] font-semibold text-slate-700 block mb-1">
-                  Evidências Textuais Identificadas no Arquivo:
+                  {document.aviationData?.analysisMode === 'VISUAL_MULTIMODAL'
+                    ? 'Evidências Visuais Identificadas na Imagem:'
+                    : 'Evidências Textuais Identificadas no Arquivo:'}
                 </span>
                 <ul className="list-disc list-inside space-y-0.5 text-[11px] text-slate-600">
                   {document.aviationData.evidence.map((ev: string, i: number) => (

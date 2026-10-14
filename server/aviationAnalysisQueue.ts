@@ -3,6 +3,7 @@ import { db } from './db';
 import { storage } from './storage';
 import { extractAviationText } from './aviationTextExtractor';
 import { classifyAviationDocument } from './aviationClassifier';
+import { isSupportedAviationImage, analyzeAviationImage } from './aviationVisualAnalyzer';
 import {
   AnalysisQueueItem,
   AviationAnalysisStatus,
@@ -11,7 +12,7 @@ import {
 
 export const MAX_CONCURRENT_ANALYSIS = 2;
 export const MAX_ANALYSIS_ATTEMPTS = 2;
-export const ANALYSIS_TIMEOUT_MS = 6000;
+export const ANALYSIS_TIMEOUT_MS = 10000;
 
 export class AviationAnalysisQueueService {
   private activeJobs: Set<string> = new Set();
@@ -160,7 +161,7 @@ export class AviationAnalysisQueueService {
         status: result.status,
         suggestedFileName: result.suggestedFileName,
         aviationData: result.aviationData,
-        lastError: null,
+        lastError: result.lastError || null,
       });
 
       // Atualiza o documento no banco com os metadados aeronáuticos e nome sugerido
@@ -169,6 +170,7 @@ export class AviationAnalysisQueueService {
         analysisStatus: result.status,
         suggestedFileName: result.suggestedFileName,
         aviationData: result.aviationData,
+        lastError: result.lastError || null,
       });
 
       db.addLog({
@@ -211,6 +213,7 @@ export class AviationAnalysisQueueService {
         await db.updateDocument(documentId, {
           analysisStatus: 'FAILED',
           suggestedFileName: originalFileName,
+          lastError: errorMsg,
         });
 
         db.addLog({
@@ -230,6 +233,7 @@ export class AviationAnalysisQueueService {
     status: AviationAnalysisStatus;
     suggestedFileName: string;
     aviationData: any;
+    lastError?: string | null;
   }> {
     const filePath = doc.physicalPath || doc.storagePath;
 
@@ -246,10 +250,26 @@ export class AviationAnalysisQueueService {
       throw new Error(`Divergência de hash SHA-256 ao abrir arquivo para análise! Esperado: ${doc.sha256}, Real: ${currentSha256}`);
     }
 
-    // 1. Extração determinística de texto (máx 5MB)
+    // Fase 2: Se for imagem suportada (JPG, PNG, WEBP), direciona para análise visual
+    if (isSupportedAviationImage(doc.originalFileName, doc.mimeType)) {
+      const visualResult = await analyzeAviationImage(
+        fileBuffer,
+        doc.originalFileName,
+        doc.mimeType,
+        doc.receivedAt
+      );
+      return {
+        status: visualResult.status,
+        suggestedFileName: visualResult.suggestedFileName,
+        aviationData: visualResult.aviationData,
+        lastError: visualResult.lastError || null,
+      };
+    }
+
+    // Fase 1: Extração determinística de texto para documentos, planilhas e PDFs (máx 5MB)
     const extraction = extractAviationText(fileBuffer, doc.originalFileName, doc.mimeType);
 
-    // 2. Classificação de regras aeronáuticas e geração de nome sugerido sanitizado
+    // Classificação de regras aeronáuticas e geração de nome sugerido sanitizado
     const classification = classifyAviationDocument(
       extraction.text,
       doc.originalFileName,
@@ -261,6 +281,7 @@ export class AviationAnalysisQueueService {
       status: classification.status,
       suggestedFileName: classification.suggestedFileName,
       aviationData: classification.aviationData,
+      lastError: null,
     };
   }
 

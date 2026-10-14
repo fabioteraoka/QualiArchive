@@ -103,6 +103,35 @@ export const CONFIG = {
     if (process.platform === 'win32') return process.env.EXPORTS_PATH || DEFAULT_WINDOWS_EXPORTS_PATH;
     return this.resolvedExportsPath;
   },
+
+  // 5. Configuração da Fase 2: Análise Visual Aeronáutica (@google/genai)
+  get enableVisualAnalysis(): boolean {
+    return process.env.ENABLE_VISUAL_ANALYSIS === 'true';
+  },
+
+  get visualAnalysisModel(): string {
+    return (process.env.GEMINI_VISION_MODEL || 'gemini-2.5-flash').trim();
+  },
+
+  get visualMaxSizeBytes(): number {
+    const raw = process.env.VISUAL_MAX_SIZE_BYTES;
+    if (raw && !isNaN(Number(raw))) {
+      return Number(raw);
+    }
+    return 6 * 1024 * 1024; // 6 MB padrão defensivo
+  },
+
+  get visualTimeoutMs(): number {
+    const raw = process.env.VISUAL_TIMEOUT_MS;
+    if (raw && !isNaN(Number(raw))) {
+      return Number(raw);
+    }
+    return 8000; // 8 segundos de timeout estrito
+  },
+
+  get hasGeminiApiKey(): boolean {
+    return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
+  },
 };
 
 /**
