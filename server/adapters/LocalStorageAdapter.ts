@@ -22,12 +22,50 @@ export class LocalStorageAdapter implements StorageAdapter {
 
   constructor() {
     this.baseDir = CONFIG.resolvedArchivePath;
-    if (!fs.existsSync(this.baseDir)) {
+    this.configuredPath = this.baseDir;
+    // Falha alto na inicialização: sem destino gravável não há captura confiável.
+    fs.mkdirSync(this.baseDir, { recursive: true });
+    const probe = path.join(this.baseDir, `.qualiarchive-write-probe-${process.pid}-${crypto.randomUUID()}`);
+    try {
+      const fd = fs.openSync(probe, 'wx');
+      try { fs.writeSync(fd, 'ok'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.unlinkSync(probe);
+    } catch (err: any) {
+      try { fs.unlinkSync(probe); } catch (_) {}
+      const wrapped: any = new Error(`[ERRO FATAL DE CONFIGURAÇÃO] Pasta de arquivos não gravável: ${this.baseDir} (${err?.code || err?.message || err})`);
+      wrapped.code = err?.code;
+      throw wrapped;
+    }
+  }
+
+  /** Grava em temporário no mesmo diretório, fsync, confere tamanho/SHA-256 e só então renomeia. */
+  private writeAtomicVerified(absoluteFilePath: string, fileBuffer: Buffer, expectedSha256: string): void {
+    const dir = path.dirname(absoluteFilePath);
+    const tempPath = path.join(dir, `.tmp-${process.pid}-${crypto.randomUUID()}-${path.basename(absoluteFilePath)}`);
+    try {
+      const fd = fs.openSync(tempPath, 'wx');
       try {
-        fs.mkdirSync(this.baseDir, { recursive: true });
-      } catch (err) {
-        console.warn('[LocalStorage] Falha ao criar diretório base:', err);
+        fs.writeFileSync(fd, fileBuffer);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
       }
+      const stat = fs.statSync(tempPath);
+      if (stat.size !== fileBuffer.length) {
+        throw new Error(`[FALHA_INTEGRIDADE] Tamanho gravado (${stat.size}) difere do recebido (${fileBuffer.length}).`);
+      }
+      const writtenSha = this.computeSha256(fs.readFileSync(tempPath));
+      if (writtenSha.toLowerCase() !== expectedSha256.toLowerCase()) {
+        throw new Error('[FALHA_INTEGRIDADE] SHA-256 do temporário difere do buffer recebido; arquivo não registrado.');
+      }
+      fs.renameSync(tempPath, absoluteFilePath);
+      try {
+        const dirFd = fs.openSync(dir, 'r');
+        try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+      } catch (_) { /* fsync de diretório nem sempre é suportado (Windows) */ }
+    } catch (err) {
+      try { fs.unlinkSync(tempPath); } catch (_) {}
+      throw err;
     }
   }
 
@@ -105,13 +143,7 @@ export class LocalStorageAdapter implements StorageAdapter {
 
     // 2. Resolver raiz oficial e destino físico
     const resolvedBase = path.resolve(this.baseDir);
-    if (!fs.existsSync(resolvedBase)) {
-      try {
-        fs.mkdirSync(resolvedBase, { recursive: true });
-      } catch (err) {
-        console.warn('[LocalStorage] Falha ao criar diretório base:', err);
-      }
-    }
+    fs.mkdirSync(resolvedBase, { recursive: true });
     const realBase = fs.existsSync(resolvedBase) ? fs.realpathSync(resolvedBase) : resolvedBase;
 
     // Resolver diretório físico de destino: <baseDir>/<NomeAmigavelGrupo>/YYYY/MM/DD/
@@ -217,8 +249,8 @@ export class LocalStorageAdapter implements StorageAdapter {
       }
     }
 
-    // 4. Salvar binário original com preservação estrita (bytes 100% originais)
-    fs.writeFileSync(absoluteFilePath, fileBuffer);
+    // 4. Salvar binário original: temporário + fsync + tamanho/SHA-256 + rename atômico
+    this.writeAtomicVerified(absoluteFilePath, fileBuffer, sha256);
 
     // Validação estrita pós-gravação: garantir que o arquivo gravado permaneceu dentro da raiz oficial
     const realWritten = fs.realpathSync(absoluteFilePath);
@@ -271,7 +303,8 @@ export class LocalStorageAdapter implements StorageAdapter {
         physicalPath: absoluteFilePath,
         persistedAt: new Date().toISOString(),
       };
-      fs.writeFileSync(metaPath, JSON.stringify(fullMeta, null, 2), 'utf-8');
+      const metaBuffer = Buffer.from(JSON.stringify(fullMeta, null, 2), 'utf-8');
+      this.writeAtomicVerified(metaPath, metaBuffer, this.computeSha256(metaBuffer));
     } catch (metaErr) {
       console.warn('[LocalStorage] Aviso ao gravar arquivo auxiliar de metadados:', metaErr);
     }

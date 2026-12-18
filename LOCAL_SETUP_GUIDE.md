@@ -6,7 +6,7 @@ Este guia orienta como executar o **QualiArchive POC** diretamente no seu comput
 
 ## 1. Pré-Requisitos
 
-1. **Node.js** versão 18, 20 ou superior instalado:
+1. **Node.js** versão 22 ou superior instalado (o SQLite embutido exige Node 22+):
    - Baixe em: [https://nodejs.org](https://nodejs.org) (recomendada versão LTS).
    - No terminal ou Prompt de Comando (CMD / PowerShell no Windows), verifique com:
      ```bash
@@ -70,7 +70,7 @@ Server running on http://localhost:3001
    - Selecione **Aparelhos Conectados** > **Conectar um aparelho**.
    - Aponte a câmera para o QR Code.
 6. Em poucos segundos, o status mudará para **CONECTADO** (com o número do telefone exibido).
-7. As credenciais serão salvas na pasta local `./data/baileys_auth`. Na próxima vez que iniciar o servidor, ele reconectará automaticamente sem precisar ler o QR Code de novo!
+7. As credenciais serão salvas em `QUALIARCHIVE_HOME/data/baileys_auth` (Windows: `C:\QualiArchive\data\baileys_auth`). Na próxima vez que iniciar o servidor, ele reconectará automaticamente sem precisar ler o QR Code de novo!
 
 ---
 
@@ -112,3 +112,29 @@ Server running on http://localhost:3001
 | **Dependência do WhatsApp Web** | O protocolo Baileys emula uma sessão web; se a internet do smartphone cair por longos períodos, a sessão pode ser invalidada pela Meta. |
 | **Risco de Bloqueio/Banimento** | A Meta monitora clientes não oficiais. Use **sempre** um chip de teste descartável/dedicado, nunca a linha pessoal de colaboradores ou diretores. |
 | **Escopo de POC / Validação** | Esta arquitetura é concebida para validação técnica sem custos. Para operação de missão crítica corporativa em larga escala, deve-se avaliar a API Oficial (WhatsApp Cloud API) ou hospedar o gateway em contêiner dedicado com monitoramento 24/7. |
+
+
+---
+
+## 7. Raiz única de dados e prova de aceitação
+
+`QUALIARCHIVE_HOME` é a raiz única e absoluta de banco, sessão, arquivos,
+exports e backups. Windows padrão: `C:\QualiArchive`. POSIX padrão:
+`~/.qualiarchive`. No Render/servidor, aponte para o disco persistente
+montado; sem disco persistente, deploy/reinício apaga tudo. Caminhos
+relativos nas variáveis individuais são resolvidos a partir dessa raiz,
+nunca da pasta de onde o processo foi iniciado. Se a raiz não for
+gravável, o sistema não inicia e diz o motivo.
+
+Na inicialização são criados backup do banco e exportação da whitelist em
+`QUALIARCHIVE_HOME/backups/` (incluindo `whitelist-latest.json`); alterar
+grupo autorizado atualiza a exportação. Backup manual:
+`POST /api/maintenance/backup`.
+
+Prova:
+1. Autorize um grupo, envie um arquivo e confira grupo, remetente, tamanho
+   e SHA-256 no registro e o arquivo em `arquivos/<grupo>/AAAA/MM/DD/`.
+2. Pare o processo e reinicie a partir de outra pasta: os grupos continuam
+   marcados, sem pedir QR de novo, e o arquivo continua íntegro.
+3. Derrube a rede/conexão: o log avisa a queda e a próxima tentativa
+   (backoff sem desistir); ao voltar, avisa a reconexão e retoma a fila.

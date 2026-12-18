@@ -10,6 +10,26 @@ import {
 export const MAX_CONCURRENT_DOWNLOADS = 2;
 export const MAX_ATTEMPTS = 3;
 export const BACKOFF_DELAYS_MS = [2000, 5000, 10000]; // 2s, 5s, 10s
+export const DISK_RETRY_DELAYS_MS = [5000, 15000, 30000, 60000, 120000, 300000];
+
+const DISK_ERROR_CODES = new Set([
+  'EACCES', 'EPERM', 'ENOSPC', 'EROFS', 'EIO', 'ENOTDIR', 'EFBIG', 'EDQUOT',
+  'SQLITE_FULL', 'SQLITE_CANTOPEN', 'SQLITE_IOERR', 'SQLITE_READONLY',
+]);
+
+/** Erro de disco/permissão nunca vira FAILED: fica QUEUED e retoma sozinho. */
+export function isDiskOrPermissionError(err: any): boolean {
+  const code = String(err?.code || err?.errorCode || '').toUpperCase();
+  if (DISK_ERROR_CODES.has(code)) return true;
+  const msg = String(err?.message || err || '');
+  return /\b(EACCES|EPERM|ENOSPC|EROFS|EIO|ENOTDIR|EFBIG|EDQUOT|SQLITE_FULL|SQLITE_CANTOPEN|SQLITE_IOERR|SQLITE_READONLY)\b/.test(msg)
+    || /permission denied|operation not permitted|no space left|read-only file system|disk quota|database or disk is full/i.test(msg)
+    || /não gravável|nao gravavel|sem espaço|sem permiss/i.test(msg);
+}
+
+export function diskRetryDelayMs(attempt: number): number {
+  return DISK_RETRY_DELAYS_MS[Math.min(Math.max(attempt - 1, 0), DISK_RETRY_DELAYS_MS.length - 1)];
+}
 
 function restoreBuffers(obj: any): any {
   if (!obj || typeof obj !== 'object') return obj;
@@ -138,17 +158,11 @@ export class PreservationQueueService {
     const items = db.getQueueItems();
     for (const item of items) {
       if (item.status === 'DOWNLOADING') {
-        if (item.attempts < MAX_ATTEMPTS) {
-          console.log(`[Queue] recuperando item interrompido messageId=${item.whatsappMessageId} de DOWNLOADING para QUEUED`);
-          await db.updateQueueItemStatus(item.whatsappMessageId, 'QUEUED', {
-            lastError: 'Download interrompido por encerramento do processo. Reenfileirado para nova tentativa.',
-          });
-        } else {
-          console.warn(`[Queue] item excedeu tentativas antes do reinício messageId=${item.whatsappMessageId}`);
-          await db.updateQueueItemStatus(item.whatsappMessageId, 'FAILED', {
-            lastError: 'Excedeu limite de tentativas após recuperação de reinício.',
-          });
-        }
+        // Nunca descartar na retomada: a causa pode ter sido disco/permissão.
+        console.log(`[Queue] recuperando item interrompido messageId=${item.whatsappMessageId} de DOWNLOADING para QUEUED`);
+        await db.updateQueueItemStatus(item.whatsappMessageId, 'QUEUED', {
+          lastError: 'Download interrompido por encerramento do processo. Reenfileirado para nova tentativa.',
+        });
       }
     }
 
@@ -199,7 +213,8 @@ export class PreservationQueueService {
     const messageId = item.whatsappMessageId;
 
     // Antes de baixar, verificar whatsappMessageId para evitar duplicação
-    const existingDoc = db.findDocumentByWhatsAppMessageId(messageId);
+    const foundDoc = db.findDocumentByWhatsAppMessageId(messageId);
+    const existingDoc = foundDoc && foundDoc.status !== 'ERRO' ? foundDoc : undefined;
     if (existingDoc) {
       console.log(`[Queue] Mensagem ${messageId} já preservada anteriormente (${existingDoc.id}). Marcando como PRESERVED.`);
       await db.updateQueueItemStatus(messageId, 'PRESERVED', {
@@ -215,7 +230,7 @@ export class PreservationQueueService {
     console.log(`[Queue] downloading messageId=${messageId}`);
     db.addLog({
       step: 'FILA_DOWNLOAD_INICIADO',
-      message: `[Queue] downloading messageId=${messageId} (tentativa ${currentAttempt}/${MAX_ATTEMPTS})`,
+      message: `[Queue] downloading messageId=${messageId} (tentativa ${currentAttempt})`,
       level: 'INFO',
       groupId: item.groupId,
       groupName: item.groupName,
@@ -267,7 +282,9 @@ export class PreservationQueueService {
       });
 
       if (!captureResult.success) {
-        throw new Error(captureResult.error || captureResult.reason || 'Falha na preservação do arquivo.');
+        const captureErr: any = new Error(captureResult.error || captureResult.reason || 'Falha na preservação do arquivo.');
+        captureErr.code = (captureResult as any).errorCode;
+        throw captureErr;
       }
 
       const documentId = captureResult.document?.id || null;
@@ -294,7 +311,29 @@ export class PreservationQueueService {
         errMsg.includes('not found') ||
         errMsg.includes('Media re-upload failed');
 
-      if (isCdnExpired) {
+      if (isDiskOrPermissionError(err)) {
+        const delayMs = diskRetryDelayMs(currentAttempt);
+        const pendingError = `Aguardando disco/permissão para arquivar (tentativa ${currentAttempt}, nova em ${Math.round(delayMs / 1000)}s): ${errMsg}`;
+        console.warn(`[Queue] disco/permissão indisponível; item permanece QUEUED messageId=${messageId}: ${errMsg}`);
+        db.addLog({
+          step: 'FILA_AGUARDANDO_DISCO',
+          message: `Arquivo '${item.fileName}' aguardando disco/permissão; não foi descartado e retomará sozinho. ${errMsg}`,
+          level: 'WARN',
+          groupId: item.groupId,
+          groupName: item.groupName,
+          details: { messageId, fileName: item.fileName, attempt: currentAttempt, retryInMs: delayMs },
+        });
+        await db.updateQueueItemStatus(messageId, 'QUEUED', {
+          attempts: currentAttempt,
+          lastError: pendingError,
+        });
+        this.retryDelays.add(messageId);
+        const timer = setTimeout(() => {
+          this.retryDelays.delete(messageId);
+          this.processQueue().catch(() => {});
+        }, delayMs);
+        timer.unref?.();
+      } else if (isCdnExpired) {
         const friendlyError = 'Mídia expirada nos servidores do WhatsApp (CDN 404). Reenvio necessário pelo remetente.';
         console.warn(`[Queue] media expired on WhatsApp CDN for messageId=${messageId} (${item.fileName})`);
         db.addLog({

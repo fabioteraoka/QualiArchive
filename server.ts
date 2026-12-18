@@ -1,8 +1,8 @@
+import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 import multer from 'multer';
-import dotenv from 'dotenv';
 import { db } from './server/db';
 import { storage } from './server/storage';
 import { agent } from './server/agent';
@@ -16,9 +16,8 @@ import { exec } from 'child_process';
 import crypto from 'crypto';
 import AdmZip from 'adm-zip';
 import { resolveConfigPath } from './server/pathUtils';
-import { CONFIG, printStartupPaths } from './server/config';
+import { CONFIG, printStartupPaths, validateWritableDataPaths } from './server/config';
 
-dotenv.config();
 
 // Prevenção de quebra do processo por eventos não tratados de sockets/streams (ex: TypeError: terminated)
 process.on('uncaughtException', (err: any) => {
@@ -54,15 +53,8 @@ async function startServer() {
   // Diretório raiz físico centralizado (CONFIG.resolvedArchivePath / LOCAL_ARCHIVE_PATH - Seção 17)
   const activePath = CONFIG.resolvedArchivePath;
 
-  // Criação preventiva dos diretórios oficiais no sistema de arquivos local
-  try {
-    fs.mkdirSync(activePath, { recursive: true });
-    fs.mkdirSync(path.dirname(CONFIG.resolvedDatabasePath), { recursive: true });
-    fs.mkdirSync(CONFIG.resolvedBaileysAuthPath, { recursive: true });
-    fs.mkdirSync(CONFIG.resolvedExportsPath, { recursive: true });
-  } catch (dirErr) {
-    console.warn('[Server] Aviso na criação preventiva de diretórios:', dirErr);
-  }
+  // Sem raiz absoluta e gravável, não inicia: é assim que grupos/arquivos somem em silêncio.
+  validateWritableDataPaths();
 
   // Log claro e padronizado na inicialização informando os caminhos efetivamente utilizados (Seção 34)
   printStartupPaths();
@@ -451,7 +443,20 @@ async function startServer() {
   app.get('/exports/:id/download', handleExportDownload);
   app.head('/exports/:id/download', handleExportDownload);
 
-  // Limpar dados e grupos de teste para preparação de produção
+  app.post('/api/maintenance/backup', async (_req: Request, res: Response) => {
+    try {
+      if (typeof (db as any).createBackupAndWhitelistExport !== 'function') {
+        res.status(501).json({ error: 'Backup não disponível neste modo de armazenamento.' });
+        return;
+      }
+      const result = (db as any).createBackupAndWhitelistExport('manual');
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
+  // Limpar dados e grupos de teste para preparação de produção (somente manual)
   const handleCleanTestData = async (req: Request, res: Response) => {
     try {
       let adapterCleanup = { deletedGroupsCount: 0, deletedDocsCount: 0, deletedExportsCount: 0 };

@@ -37,7 +37,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
   private agentStartedAt: string;
 
   constructor(dbPath: string = DEFAULT_DB_FILE) {
-    this.dbFilePath = dbPath;
+    this.dbFilePath = path.isAbsolute(dbPath) ? dbPath : path.resolve(CONFIG.resolvedDataRoot, dbPath);
     const dir = path.dirname(this.dbFilePath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -47,6 +47,95 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     this.initSchema();
     this.agentStartedAt = this.getOrInitAgentStartedAt();
     this.migrateFromJsonIfNeeded();
+    try {
+      const backup = this.createBackupAndWhitelistExport('startup');
+      console.log(`[QualiArchive] Backup do banco: ${backup.databaseBackupPath}`);
+      console.log(`[QualiArchive] Whitelist exportada (${backup.authorizedGroups} grupo(s) autorizado(s)): ${backup.whitelistExportPath}`);
+    } catch (err: any) {
+      console.error('[QualiArchive] FALHA ao criar backup/exportar whitelist na inicialização:', err?.message || err);
+    }
+  }
+
+  private writeAtomicFile(finalPath: string, content: Buffer | string): void {
+    const dir = path.dirname(finalPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tempPath = path.join(dir, `.tmp-${process.pid}-${crypto.randomUUID()}-${path.basename(finalPath)}`);
+    try {
+      const fd = fs.openSync(tempPath, 'wx');
+      try {
+        fs.writeFileSync(fd, content);
+        fs.fsyncSync(fd);
+      } finally { fs.closeSync(fd); }
+      fs.renameSync(tempPath, finalPath);
+    } catch (err) {
+      try { fs.unlinkSync(tempPath); } catch (_) {}
+      throw err;
+    }
+  }
+
+  private pruneBackups(prefix: string, keep = 14): void {
+    try {
+      const dir = CONFIG.resolvedBackupsPath;
+      const files = fs.readdirSync(dir)
+        .filter((f) => f.startsWith(prefix))
+        .map((f) => ({ f, mtime: fs.statSync(path.join(dir, f)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime);
+      for (const old of files.slice(keep)) {
+        try { fs.unlinkSync(path.join(dir, old.f)); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  public exportWhitelist(): { whitelistExportPath: string; authorizedGroups: number; totalGroups: number } {
+    const groups = this.getGroups();
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      databasePath: this.dbFilePath,
+      totalGroups: groups.length,
+      authorizedGroups: groups.filter((g) => g.authorized && g.status === 'ATIVO').length,
+      groups,
+    };
+    const stamp = payload.exportedAt.replace(/[:.]/g, '-');
+    const whitelistExportPath = path.join(CONFIG.resolvedBackupsPath, `whitelist-${stamp}.json`);
+    this.writeAtomicFile(whitelistExportPath, JSON.stringify(payload, null, 2));
+    // Cópia estável para restauração rápida.
+    this.writeAtomicFile(path.join(CONFIG.resolvedBackupsPath, 'whitelist-latest.json'), JSON.stringify(payload, null, 2));
+    this.pruneBackups('whitelist-20');
+    return { whitelistExportPath, authorizedGroups: payload.authorizedGroups, totalGroups: payload.totalGroups };
+  }
+
+  public createDatabaseBackup(reason = 'manual'): { databaseBackupPath: string; sizeBytes: number; sha256: string } {
+    const dir = CONFIG.resolvedBackupsPath;
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const databaseBackupPath = path.join(dir, `qualiarchive-${stamp}-${reason}.db`);
+    const tempPath = path.join(dir, `.tmp-${process.pid}-${crypto.randomUUID()}.db`);
+    try {
+      this.db.prepare('VACUUM INTO ?').run(tempPath);
+      const buffer = fs.readFileSync(tempPath);
+      if (buffer.length === 0) throw new Error('Backup do banco gerado vazio.');
+      const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+      fs.renameSync(tempPath, databaseBackupPath);
+      this.pruneBackups('qualiarchive-20');
+      return { databaseBackupPath, sizeBytes: buffer.length, sha256 };
+    } catch (err) {
+      try { fs.unlinkSync(tempPath); } catch (_) {}
+      throw err;
+    }
+  }
+
+  public createBackupAndWhitelistExport(reason = 'manual'): {
+    databaseBackupPath: string; whitelistExportPath: string; authorizedGroups: number; totalGroups: number; sizeBytes: number; sha256: string;
+  } {
+    const backup = this.createDatabaseBackup(reason);
+    const whitelist = this.exportWhitelist();
+    return { ...backup, ...whitelist };
+  }
+
+  private exportWhitelistQuietly(): void {
+    try { this.exportWhitelist(); } catch (err: any) {
+      console.error('[QualiArchive] Falha ao exportar whitelist após alteração de grupo:', err?.message || err);
+    }
   }
 
   public getDbFilePath(): string {
@@ -881,7 +970,9 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
 
       this.recordDetectedGroup(cleanJid, name || existing.name);
 
-      return (this.getGroupByJid(cleanJid) || this.getGroupById(existing.id))!;
+      const updated = (this.getGroupByJid(cleanJid) || this.getGroupById(existing.id))!;
+      this.exportWhitelistQuietly();
+      return updated;
     }
 
     // 2. Novo grupo com este JID: gera novo registro único
@@ -895,8 +986,9 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
     `).run(id, cleanJid, name, 'ATIVO', description || '', 1, knownJids, 0, now, now);
 
     this.recordDetectedGroup(cleanJid, name);
-
-    return (this.getGroupByJid(cleanJid) || this.getGroupById(id))!;
+    const created = (this.getGroupByJid(cleanJid) || this.getGroupById(id))!;
+    this.exportWhitelistQuietly();
+    return created;
   }
 
   public async toggleGroup(idOrJid: string): Promise<WhitelistGroup | undefined> {
@@ -917,7 +1009,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       now,
       group.id
     );
-
+    this.exportWhitelistQuietly();
     return this.getGroupById(group.id);
   }
 
@@ -927,6 +1019,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       return { deleted: false };
     }
     this.db.prepare('DELETE FROM groups WHERE id = ?').run(group.id);
+    this.exportWhitelistQuietly();
     return { deleted: true, group };
   }
 
@@ -948,7 +1041,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       SET name = ?, description = ?, status = ?, authorized = ?, updated_at = ?
       WHERE id = ?
     `).run(name, description || '', status, authorized, now, group.id);
-
+    this.exportWhitelistQuietly();
     return this.getGroupById(group.id);
   }
 
@@ -1114,7 +1207,7 @@ export class SqliteDatabaseAdapter implements DatabaseAdapter {
       now,
       group.id
     );
-
+    this.exportWhitelistQuietly();
     return this.getGroupById(group.id);
   }
 

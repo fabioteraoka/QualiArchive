@@ -41,8 +41,18 @@ function resolveMakeWASocket(): typeof rawMakeWASocket {
 
 const makeWASocket = resolveMakeWASocket();
 
-// Fonte única da verdade para diretório de credenciais da sessão Baileys (Seção 5)
-const AUTH_DIR = CONFIG.resolvedBaileysAuthPath;
+// Fonte única da verdade para diretório de credenciais da sessão Baileys.
+// Lido a cada uso para respeitar QUALIARCHIVE_HOME/.env já carregado.
+function authDir(): string {
+  return CONFIG.resolvedBaileysAuthPath;
+}
+
+/** Backoff exponencial com jitter: 3s, 6s, 12s... teto de 5 min, sem desistir. */
+export function computeReconnectDelayMs(attempt: number, random: () => number = Math.random): number {
+  const base = Math.min(300_000, 3_000 * 2 ** Math.max(0, attempt - 1));
+  const jitter = 0.75 + random() * 0.5;
+  return Math.round(base * jitter);
+}
 
 class BaileysConnector {
   private sock: WASocket | null = null;
@@ -54,20 +64,65 @@ class BaileysConnector {
   private lastDisconnectReason: string | null = null;
   private isInitializing = false;
   private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
+  private desiredConnection = false;
+  private watchdog: NodeJS.Timeout | null = null;
+  private lastConnectionEventAt = Date.now();
   private isManualDisconnect = false;
   private reconnectTimeout: NodeJS.Timeout | null = null;
   private groupMetadataCache = new Map<string, { subject: string; cachedAt: number }>();
   private groupMetadataLastQuery = new Map<string, number>();
 
   constructor() {
-    if (!fs.existsSync(AUTH_DIR)) {
-      fs.mkdirSync(AUTH_DIR, { recursive: true });
-    }
+    fs.mkdirSync(authDir(), { recursive: true });
+    this.startWatchdog();
+  }
+
+  private startWatchdog(): void {
+    if (this.watchdog) return;
+    this.watchdog = setInterval(() => {
+      try {
+        if (!this.desiredConnection || this.isManualDisconnect || this.isInitializing) return;
+        const readyState = (this.sock as any)?.ws?.readyState;
+        const socketDead = this.status === 'CONECTADO' && (readyState === 2 || readyState === 3);
+        const stranded = this.status === 'DESCONECTADO' && !this.reconnectTimeout;
+        if (socketDead || stranded) {
+          console.warn('[Baileys] Watchdog detectou conexão morta/parada; agendando reconexão.');
+          db.addLog({ step: 'WATCHDOG_RECONEXAO', message: 'Watchdog detectou conexão WhatsApp morta ou parada; reconexão agendada. Grupos autorizados preservados.', level: 'WARN' });
+          this.status = 'DESCONECTADO';
+          preservationQueue.setSocket(null);
+          this.scheduleReconnect('watchdog');
+        }
+      } catch (err) {
+        console.warn('[Baileys] Watchdog:', err);
+      }
+    }, 30_000);
+    this.watchdog.unref?.();
+  }
+
+  private scheduleReconnect(reason: string, immediate = false): void {
+    if (!this.desiredConnection || this.isManualDisconnect || this.reconnectTimeout) return;
+    this.reconnectAttempts += 1;
+    const delayMs = immediate ? 1_000 : computeReconnectDelayMs(this.reconnectAttempts);
+    const seconds = Math.max(1, Math.round(delayMs / 1000));
+    this.lastDisconnectReason = `${reason}; nova tentativa ${this.reconnectAttempts} em ${seconds}s`;
+    console.warn(`⚠️ [Baileys] Conexão caiu (${reason}). Reconectando em ${seconds}s (tentativa ${this.reconnectAttempts}, sem limite). Grupos autorizados preservados.`);
+    db.addLog({
+      step: 'RECONEXAO_AGENDADA',
+      message: `Conexão WhatsApp caiu (${reason}). Nova tentativa ${this.reconnectAttempts} em ${seconds}s. Grupos autorizados e fila preservados.`,
+      level: 'WARN',
+    });
+    this.reconnectTimeout = setTimeout(() => {
+      this.reconnectTimeout = null;
+      this.connect().catch((err) => {
+        console.error('[Baileys] Erro na reconexão:', err);
+        this.scheduleReconnect(err?.message || 'erro na reconexão');
+      });
+    }, delayMs);
+    this.reconnectTimeout.unref?.();
   }
 
   public getAuthDir(): string {
-    return AUTH_DIR;
+    return authDir();
   }
 
   public isManualDisconnectIntent(): boolean {
@@ -84,7 +139,7 @@ class BaileysConnector {
 
   public hasExistingAuth(): boolean {
     try {
-      const credsPath = path.join(AUTH_DIR, 'creds.json');
+      const credsPath = path.join(authDir(), 'creds.json');
       if (!fs.existsSync(credsPath)) return false;
       const content = fs.readFileSync(credsPath, 'utf8');
       const data = JSON.parse(content);
@@ -119,7 +174,7 @@ class BaileysConnector {
       return;
     }
 
-    // Reset da intenção de desconexão manual ao iniciar uma nova tentativa explícita
+    this.desiredConnection = true;
     this.isManualDisconnect = false;
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout);
@@ -131,7 +186,7 @@ class BaileysConnector {
     this.lastDisconnectReason = null;
 
     try {
-      const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+      const { state, saveCreds } = await useMultiFileAuthState(authDir());
 
       this.sock = makeWASocket({
         auth: state,
@@ -140,7 +195,7 @@ class BaileysConnector {
         browser: ['QualiArchive POC', 'Desktop', '1.0.0'],
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 60000,
-        syncFullHistory: true,
+        syncFullHistory: false,
       });
 
       // Captura erros do WebSocket interno para evitar "Unhandled error event: TypeError: terminated"
@@ -238,8 +293,9 @@ class BaileysConnector {
       });
     } catch (err: any) {
       console.error('Erro ao inicializar socket Baileys:', err);
-      this.status = 'ERRO';
+      this.status = 'DESCONECTADO';
       this.lastDisconnectReason = err?.message || 'Falha na inicialização do Baileys';
+      this.scheduleReconnect(this.lastDisconnectReason || 'falha na inicialização');
     } finally {
       this.isInitializing = false;
     }
@@ -704,7 +760,7 @@ class BaileysConnector {
       this.connectedAt = new Date().toISOString();
       this.qrCodeDataUrl = null;
       this.qrCodeRaw = null;
-      this.reconnectAttempts = 0;
+      this.desiredConnection = true;
       this.isManualDisconnect = false;
       if (this.reconnectTimeout) {
         clearTimeout(this.reconnectTimeout);
@@ -714,21 +770,18 @@ class BaileysConnector {
       const userJid = this.sock?.user?.id || '';
       this.phoneNumber = userJid.split(':')[0] || userJid;
 
-      console.log(`\n✅ [QUALIARCHIVE] WhatsApp Conectado com Sucesso! Telefone: ${this.phoneNumber}`);
-
+      const returnedAfterDrop = this.reconnectAttempts > 0;
+      this.reconnectAttempts = 0;
+      this.lastConnectionEventAt = Date.now();
+      console.log(`\n✅ [QUALIARCHIVE] WhatsApp ${returnedAfterDrop ? 'RECONECTADO' : 'Conectado'} com Sucesso! Telefone: ${this.phoneNumber}`);
       db.addLog({
-        step: 'CONEXAO_WHATSAPP_ESTABELECIDA',
-        message: `WhatsApp conectado com sucesso via Baileys local. Número: ${this.phoneNumber}`,
+        step: returnedAfterDrop ? 'CONEXAO_WHATSAPP_REESTABELECIDA' : 'CONEXAO_WHATSAPP_ESTABELECIDA',
+        message: returnedAfterDrop
+          ? `Conexão WhatsApp voltou. Número: ${this.phoneNumber}. Grupos autorizados e fila retomados.`
+          : `WhatsApp conectado com sucesso via Baileys local. Número: ${this.phoneNumber}`,
         level: 'SUCCESS',
       });
-
-      // Limpeza automática de grupos e arquivos de teste para entrada limpa em produção
-      if (typeof (db as any).cleanTestDataForProduction === 'function') {
-        const cleanup = (db as any).cleanTestDataForProduction();
-        if (cleanup.deletedGroupsCount > 0 || cleanup.deletedDocsCount > 0) {
-          console.log(`[Baileys] Limpeza automática para produção executada: ${cleanup.deletedGroupsCount} grupos de teste e ${cleanup.deletedDocsCount} documentos removidos.`);
-        }
-      }
+      // Nunca limpar grupos/arquivos automaticamente na (re)conexão.
 
       // Passa socket ativo para a fila de preservação
       preservationQueue.setSocket(this.sock);
@@ -776,22 +829,15 @@ class BaileysConnector {
         return;
       }
 
-      // 3. Queda inesperada do WhatsApp/rede: tenta reconectar respeitando o limite
-      if (this.reconnectAttempts < this.maxReconnectAttempts) {
-        this.reconnectAttempts += 1;
-        console.log(`Tentando reconectar (${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
-        if (this.reconnectTimeout) {
-          clearTimeout(this.reconnectTimeout);
-        }
-        this.reconnectTimeout = setTimeout(() => {
-          this.reconnectTimeout = null;
-          this.connect();
-        }, 3000);
-      }
+      // 3. Queda inesperada: backoff com jitter, sem limite prático.
+      // restartRequired (515) volta quase imediato, como o WhatsApp espera.
+      const restartRequired = statusCode === (DisconnectReason as any).restartRequired || statusCode === 515;
+      this.scheduleReconnect(this.lastDisconnectReason || 'queda inesperada', restartRequired);
     }
   }
 
   public async disconnect(): Promise<void> {
+    this.desiredConnection = false;
     this.isManualDisconnect = true;
     this.reconnectAttempts = 0;
     if (this.reconnectTimeout) {
@@ -814,6 +860,7 @@ class BaileysConnector {
   }
 
   public async logout(): Promise<void> {
+    this.desiredConnection = false;
     this.isManualDisconnect = true;
     this.reconnectAttempts = 0;
     if (this.reconnectTimeout) {
@@ -822,12 +869,12 @@ class BaileysConnector {
     }
     await this.disconnect();
     try {
-      if (fs.existsSync(AUTH_DIR)) {
-        const files = fs.readdirSync(AUTH_DIR);
+      if (fs.existsSync(authDir())) {
+        const files = fs.readdirSync(authDir());
         for (const file of files) {
           if (!file.endsWith('.db') && !file.endsWith('.db-wal') && !file.endsWith('.db-shm')) {
             try {
-              fs.rmSync(path.join(AUTH_DIR, file), { recursive: true, force: true });
+              fs.rmSync(path.join(authDir(), file), { recursive: true, force: true });
             } catch (_) {}
           }
         }

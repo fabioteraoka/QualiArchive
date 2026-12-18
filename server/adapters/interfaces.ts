@@ -134,6 +134,10 @@ export interface DatabaseAdapter {
   getAgentStatus(): AgentStatusInfo;
   restartAgent(): { previousStartedAt: string; newStartedAt: string };
   getDbFilePath(): string;
+  createBackupAndWhitelistExport?(reason?: string): {
+    databaseBackupPath: string; whitelistExportPath: string; authorizedGroups: number; totalGroups: number; sizeBytes: number; sha256: string;
+  };
+  exportWhitelist?(): { whitelistExportPath: string; authorizedGroups: number; totalGroups: number };
   getMeta?(key: string): string | undefined;
   setMeta?(key: string, value: string): void;
   clearTestArtifacts?(): void;

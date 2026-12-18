@@ -14,10 +14,10 @@ import {
   AnalysisQueueItem,
   AviationAnalysisStatus,
 } from '../../src/types';
-import { resolveConfigPath } from '../pathUtils';
+import { CONFIG } from '../config';
 import { DatabaseAdapter } from './interfaces';
 
-const DB_FILE = resolveConfigPath(process.env.DATABASE_PATH, 'data/qualiarchive_db.json');
+const DB_FILE = CONFIG.resolvedDatabasePath.replace(/\.db$/i, '_db.json');
 const DATA_DIR = path.dirname(DB_FILE);
 
 export interface DatabaseSchema {

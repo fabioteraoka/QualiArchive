@@ -5,20 +5,20 @@ import path from 'path';
  * Handles Windows drive letters (e.g. C:/...) gracefully when running in Linux containers,
  * creating a safe physical directory on the host filesystem without discarding the user's intent.
  */
-export function resolveConfigPath(rawPath: string | undefined, defaultRelative: string): string {
+export function resolveConfigPath(rawPath: string | undefined, defaultRelative: string, baseDir: string = process.cwd()): string {
   if (!rawPath || !rawPath.trim()) {
-    return path.join(process.cwd(), defaultRelative);
+    return path.resolve(baseDir, defaultRelative);
   }
 
   // Remove aspas simples ou duplas que usuários copiam do Windows Explorer
   const cleaned = rawPath.trim().replace(/^["']|["']$/g, '').trim();
   if (!cleaned) {
-    return path.join(process.cwd(), defaultRelative);
+    return path.resolve(baseDir, defaultRelative);
   }
 
   // Se estiver em Windows, utiliza resolução de caminho nativa sem qualquer emulação
   if (process.platform === 'win32') {
-    return path.isAbsolute(cleaned) ? cleaned : path.resolve(process.cwd(), cleaned);
+    return path.isAbsolute(cleaned) ? cleaned : path.resolve(baseDir, cleaned);
   }
 
   // Se estiver fora do Windows e receber um caminho Windows real (ex: C:\QualiArchive\...)
@@ -27,10 +27,10 @@ export function resolveConfigPath(rawPath: string | undefined, defaultRelative: 
     if (storageMode === 'local') {
       throw new Error(`[ERRO FATAL DE CONFIGURAÇÃO] QualiArchive em modo local requer execução nativa no Windows para o caminho "${cleaned}". Não é permitido fallback silencioso ou emulação no Linux.`);
     }
-    return path.resolve(process.cwd(), defaultRelative);
+    return path.resolve(baseDir, defaultRelative);
   }
 
-  return path.isAbsolute(cleaned) ? cleaned : path.resolve(process.cwd(), cleaned);
+  return path.isAbsolute(cleaned) ? cleaned : path.resolve(baseDir, cleaned);
 }
 
 /**

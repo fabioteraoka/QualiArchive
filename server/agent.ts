@@ -22,6 +22,7 @@ export interface CaptureResult {
   success: boolean;
   document?: DocumentRecord;
   error?: string;
+  errorCode?: string;
   reason?: 'GRUPO_NAO_AUTORIZADO' | 'ANEXO_INVALIDO' | 'FALHA_PROCESSAMENTO' | 'FALHA_INTEGRIDADE';
 }
 
@@ -368,6 +369,21 @@ export class WhatsAppCaptureAgent {
       };
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
+      const errorCode = (err as any)?.code ? String((err as any).code) : undefined;
+      const isDiskError = /^(EACCES|EPERM|ENOSPC|EROFS|EIO|ENOTDIR|EFBIG|EDQUOT|SQLITE_FULL|SQLITE_CANTOPEN|SQLITE_IOERR|SQLITE_READONLY)$/.test(errorCode || '')
+        || /\b(EACCES|EPERM|ENOSPC|EROFS|EIO|ENOTDIR|EFBIG|EDQUOT)\b|permission denied|no space left|read-only file system/i.test(errorMsg);
+      if (isDiskError) {
+        // Não registrar documento ERRO: a fila mantém o item pendente e retoma
+        // quando o disco voltar, sem bloquear a nova tentativa como duplicado.
+        db.addLog({
+          step: 'ERRO_DISCO_CAPTURA',
+          message: `Disco/permissão indisponível ao arquivar '${payload.fileName}': ${errorMsg}. Item permanece pendente na fila.`,
+          level: 'ERROR',
+          groupId: effectiveGroupJid,
+          groupName: authorizedGroup.name,
+        });
+        return { success: false, reason: 'FALHA_PROCESSAMENTO', error: errorMsg, errorCode };
+      }
 
       const errDocId = db.getNextDocumentId();
       const errRecord: DocumentRecord = {
@@ -416,6 +432,7 @@ export class WhatsAppCaptureAgent {
         success: false,
         reason: 'FALHA_PROCESSAMENTO',
         error: errorMsg,
+        errorCode,
         document: errRecord,
       };
     }

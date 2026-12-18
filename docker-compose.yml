@@ -15,6 +15,11 @@ services:
       - EVOLUTION_INSTANCE_NAME=${EVOLUTION_INSTANCE_NAME:-impacto-qualiarchive}
       - WHATSAPP_WEBHOOK_SECRET=${WHATSAPP_WEBHOOK_SECRET}
       - APP_URL=${APP_URL:-http://localhost:3000}
+      - QUALIARCHIVE_HOME=/app/data
+      - LOCAL_ARCHIVE_PATH=/app/data/arquivos
+      - DATABASE_PATH=/app/data/qualiarchive.db
+      - BAILEYS_AUTH_PATH=/app/data/baileys_auth
+      - EXPORTS_PATH=/app/data/exports
+      - BACKUPS_PATH=/app/data/backups
     volumes:
-      - ./storage:/app/storage
       - ./data:/app/data

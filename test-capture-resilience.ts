@@ -345,7 +345,7 @@ async function runTests() {
       },
     });
 
-    // Item 2: já atingiu MAX_ATTEMPTS (3), crash -> deve marcar FAILED
+    // Item 2: já atingiu MAX_ATTEMPTS (3), crash -> continua QUEUED (nunca descartar na retomada; causa pode ser disco)
     await db.enqueuePreservationItem({
       whatsappMessageId: crashMessageId2,
       groupId: TEST_GROUP_JID,
@@ -371,9 +371,9 @@ async function runTests() {
     assert.strictEqual(recoveredItem1?.status, 'QUEUED', 'Item interrompido deve voltar para QUEUED');
 
     const recoveredItem2 = db.getQueueItemByMessageId(crashMessageId2);
-    assert.strictEqual(recoveredItem2?.status, 'FAILED', 'Item que excedeu tentativas deve ser marcado como FAILED');
+    assert.strictEqual(recoveredItem2?.status, 'QUEUED', 'Item interrompido não pode ser descartado na retomada');
 
-    pass('Crash recovery: DOWNLOADING recuperado para QUEUED e limites máximos respeitados');
+    pass('Crash recovery: DOWNLOADING recuperado para QUEUED sem descartar item');
   } catch (err) {
     fail('Crash recovery', err);
   }
