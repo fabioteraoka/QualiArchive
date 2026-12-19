@@ -1,0 +1,309 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import {
+  PassageFileStore,
+  PassageGroup,
+  PassageQueueItem,
+  PassageResult,
+  PassageStateStore,
+} from './types';
+
+export const SESSION_SNAPSHOT_META_KEY = 'baileys-session-snapshot-v1';
+
+export function sha256Hex(buffer: Buffer): string {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+export function md5Hex(buffer: Buffer): string {
+  return crypto.createHash('md5').update(buffer).digest('hex');
+}
+
+/** Nome seguro para pasta/arquivo no destino (sem separadores nem controle). */
+export function sanitizeSegment(raw: string, fallback = 'sem-nome'): string {
+  const clean = (raw || '')
+    .normalize('NFKD')
+    .replace(/[\\/:*?\"<>|\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return clean || fallback;
+}
+
+/** grupo/AAAA/MM/DD/arquivo — data da mensagem, fuso America/Sao_Paulo. */
+export function buildRemotePath(groupName: string, receivedAtIso: string, fileName: string): string {
+  const date = new Date(receivedAtIso);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+  return [
+    sanitizeSegment(groupName, 'grupo'),
+    get('year'),
+    get('month'),
+    get('day'),
+    sanitizeSegment(fileName, 'arquivo'),
+  ].join('/');
+}
+
+export interface IncomingMedia {
+  messageId: string;
+  groupJid: string;
+  groupName: string;
+  senderId: string;
+  senderName: string;
+  fileName: string;
+  mimeType: string;
+  receivedAt: string;
+  rawMessageData?: unknown;
+}
+
+/**
+ * Núcleo do fluxo de passagem.
+ *
+ * Regras que não podem quebrar:
+ * 1. O evento é registrado no banco externo ANTES do download.
+ * 2. O temporário do Render só é apagado depois do upload confirmado
+ *    (tamanho e MD5 conferidos; SHA-256 fica gravado no banco).
+ * 3. Reenvio/retry da mesma mensagem não duplica arquivo nem registro.
+ * 4. Falha de upload deixa o item PENDENTE com erro visível — nunca some
+ *    em silêncio e nunca apaga a única cópia antes da confirmação.
+ */
+export class PassageService {
+  constructor(
+    private state: PassageStateStore,
+    private files: PassageFileStore,
+    private tempDir: string
+  ) {}
+
+  async init(): Promise<void> {
+    fs.mkdirSync(this.tempDir, { recursive: true });
+    await this.state.init();
+  }
+
+  async markGroup(group: PassageGroup): Promise<void> {
+    await this.state.upsertGroup(group);
+  }
+
+  /** Whitelist lida do banco externo: sobrevive a restart/hibernação. */
+  async authorizedGroups(): Promise<PassageGroup[]> {
+    return (await this.state.listGroups()).filter((g) => g.status === 'ATIVO');
+  }
+
+  async processMedia(
+    media: IncomingMedia,
+    download: () => Promise<Buffer>
+  ): Promise<PassageResult> {
+    const now = new Date().toISOString();
+    const registered = await this.state.registerReceived({
+      messageId: media.messageId,
+      groupJid: media.groupJid,
+      groupName: media.groupName,
+      senderId: media.senderId,
+      senderName: media.senderName,
+      fileName: media.fileName,
+      mimeType: media.mimeType,
+      receivedAt: media.receivedAt,
+      status: 'RECEBIDO',
+      attempts: 0,
+      rawMessageData: media.rawMessageData,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    if (registered.status === 'ARQUIVADO') {
+      return {
+        messageId: media.messageId,
+        status: 'ARQUIVADO',
+        sha256: registered.sha256 || undefined,
+        sizeBytes: registered.sizeBytes || undefined,
+        remotePath: registered.remotePath || undefined,
+        remoteId: registered.remoteId || undefined,
+        deduplicated: true,
+      };
+    }
+
+    const attempt = (registered.attempts || 0) + 1;
+    await this.state.updateQueueItem(media.messageId, {
+      status: 'BAIXANDO',
+      attempts: attempt,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const tempPath = path.join(
+      this.tempDir,
+      `${sanitizeSegment(media.messageId, 'msg')}-${sanitizeSegment(media.fileName, 'arquivo')}`
+    );
+
+    try {
+      const buffer = await download();
+      if (!buffer || buffer.length === 0) {
+        throw new Error('Download retornou buffer vazio.');
+      }
+      const sha256 = sha256Hex(buffer);
+      const remotePath = buildRemotePath(media.groupName, media.receivedAt, media.fileName);
+      const idempotencyKey = `${media.messageId}:${sha256}`;
+
+      // Temporário local (passagem) com escrita atômica simples.
+      fs.mkdirSync(this.tempDir, { recursive: true });
+      fs.writeFileSync(tempPath, buffer);
+
+      await this.state.updateQueueItem(media.messageId, {
+        sha256,
+        sizeBytes: buffer.length,
+        remotePath,
+        updatedAt: new Date().toISOString(),
+      });
+
+      const stored = await this.files.putIfAbsent({
+        idempotencyKey,
+        remotePath,
+        buffer,
+        mimeType: media.mimeType || 'application/octet-stream',
+      });
+
+      // Confirmação antes de apagar: tamanho sempre; MD5 quando o destino expõe.
+      if (stored.sizeBytes !== buffer.length) {
+        throw new Error(
+          `Tamanho divergente no destino: esperado ${buffer.length}, recebido ${stored.sizeBytes}.`
+        );
+      }
+      if (stored.md5 && stored.md5.toLowerCase() !== md5Hex(buffer)) {
+        throw new Error('MD5 divergente no destino; temporário preservado para nova tentativa.');
+      }
+
+      await this.state.updateQueueItem(media.messageId, {
+        status: 'ARQUIVADO',
+        remoteId: stored.remoteId,
+        remotePath: stored.remotePath,
+        lastError: null,
+        updatedAt: new Date().toISOString(),
+      });
+
+      // Só agora o temporário do Render pode sair.
+      try { fs.unlinkSync(tempPath); } catch { /* já removido */ }
+
+      return {
+        messageId: media.messageId,
+        status: 'ARQUIVADO',
+        sha256,
+        sizeBytes: buffer.length,
+        remotePath: stored.remotePath,
+        remoteId: stored.remoteId,
+        deduplicated: stored.alreadyExisted,
+      };
+    } catch (err: any) {
+      const message = err?.message || String(err);
+      // PENDENTE visível e retomável; temporário NÃO é apagado aqui.
+      await this.state.updateQueueItem(media.messageId, {
+        status: 'PENDENTE',
+        lastError: message,
+        updatedAt: new Date().toISOString(),
+      }).catch(() => {});
+      return {
+        messageId: media.messageId,
+        status: 'PENDENTE',
+        deduplicated: false,
+        error: message,
+      };
+    }
+  }
+
+  async pendingItems(): Promise<PassageQueueItem[]> {
+    const pending = await this.state.listQueueItems('PENDENTE');
+    const received = await this.state.listQueueItems('RECEBIDO');
+    const downloading = await this.state.listQueueItems('BAIXANDO');
+    return [...pending, ...received, ...downloading];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot criptografado da sessão do WhatsApp (pasta de auth do Baileys)
+// ---------------------------------------------------------------------------
+
+function sessionKeyFromEnv(raw: string | undefined): Buffer {
+  if (!raw) {
+    throw new Error(
+      'QUALIARCHIVE_SESSION_KEY ausente. Gere 32 bytes aleatórios em base64 e ' +
+      'guarde só em variável de ambiente do Render (nunca no Git/Drive/log).'
+    );
+  }
+  const key = Buffer.from(raw.trim(), 'base64');
+  if (key.length !== 32) {
+    throw new Error('QUALIARCHIVE_SESSION_KEY deve ser base64 de exatamente 32 bytes (AES-256).');
+  }
+  return key;
+}
+
+export function encryptSessionSnapshot(authDir: string, keyBase64: string | undefined): string {
+  const key = sessionKeyFromEnv(keyBase64);
+  const files: Record<string, string> = {};
+  for (const name of fs.readdirSync(authDir)) {
+    const full = path.join(authDir, name);
+    if (fs.statSync(full).isFile()) {
+      files[name] = fs.readFileSync(full).toString('base64');
+    }
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify({ v: 1, files }), 'utf8'),
+    cipher.final(),
+  ]);
+  return JSON.stringify({
+    v: 1,
+    alg: 'aes-256-gcm',
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: ciphertext.toString('base64'),
+  });
+}
+
+export function decryptSessionSnapshot(
+  snapshot: string,
+  authDir: string,
+  keyBase64: string | undefined
+): number {
+  const key = sessionKeyFromEnv(keyBase64);
+  const parsed = JSON.parse(snapshot);
+  if (parsed?.alg !== 'aes-256-gcm') throw new Error('Snapshot de sessão em formato desconhecido.');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(parsed.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(parsed.tag, 'base64'));
+  const plain = Buffer.concat([
+    decipher.update(Buffer.from(parsed.data, 'base64')),
+    decipher.final(),
+  ]).toString('utf8');
+  const { files } = JSON.parse(plain) as { files: Record<string, string> };
+  fs.mkdirSync(authDir, { recursive: true });
+  let restored = 0;
+  for (const [name, base64] of Object.entries(files)) {
+    // Só nome de arquivo simples: snapshot nunca escreve fora da pasta de auth.
+    const safeName = path.basename(name);
+    fs.writeFileSync(path.join(authDir, safeName), Buffer.from(base64, 'base64'));
+    restored++;
+  }
+  return restored;
+}
+
+export async function saveSessionSnapshot(
+  state: PassageStateStore,
+  authDir: string,
+  keyBase64: string | undefined
+): Promise<void> {
+  await state.setMeta(SESSION_SNAPSHOT_META_KEY, encryptSessionSnapshot(authDir, keyBase64));
+}
+
+/** true se havia snapshot e ele foi restaurado; QR continua sendo o fallback. */
+export async function restoreSessionSnapshot(
+  state: PassageStateStore,
+  authDir: string,
+  keyBase64: string | undefined
+): Promise<boolean> {
+  const snapshot = await state.getMeta(SESSION_SNAPSHOT_META_KEY);
+  if (!snapshot) return false;
+  decryptSessionSnapshot(snapshot, authDir, keyBase64);
+  return true;
+}

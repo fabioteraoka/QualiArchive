@@ -1,0 +1,214 @@
+import {
+  PassageGroup,
+  PassageQueueItem,
+  PassageStateStore,
+  PassageStatus,
+} from './types';
+
+type FetchFn = typeof fetch;
+
+/**
+ * Estado externo no Neon Postgres (plano gratuito) via SQL-over-HTTP,
+ * sem dependência nova: POST https://<host>/sql com a connection string
+ * no header. A connection string vive só em DATABASE_URL (env do Render).
+ *
+ * NÃO testado contra um Neon real: exige a conta/projeto do Fabio.
+ * A lógica de SQL é coberta por teste com fetch simulado.
+ */
+export class NeonStateStore implements PassageStateStore {
+  private endpoint: string;
+
+  constructor(
+    private connectionString: string,
+    private fetchFn: FetchFn = fetch
+  ) {
+    if (!connectionString) {
+      throw new Error('DATABASE_URL (Neon) ausente: whitelist/fila não têm onde sobreviver ao restart.');
+    }
+    const host = new URL(connectionString).host;
+    this.endpoint = `https://${host}/sql`;
+  }
+
+  static fromEnv(fetchFn?: FetchFn): NeonStateStore {
+    return new NeonStateStore(process.env.DATABASE_URL || '', fetchFn);
+  }
+
+  private async query<T = any>(sql: string, params: unknown[] = []): Promise<T[]> {
+    const res = await this.fetchFn(this.endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Neon-Connection-String': this.connectionString,
+      },
+      body: JSON.stringify({ query: sql, params }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Neon SQL falhou (${res.status}): ${text.slice(0, 300)}`);
+    }
+    const body: any = await res.json();
+    return (body.rows || []) as T[];
+  }
+
+  async init(): Promise<void> {
+    await this.query(`
+      CREATE TABLE IF NOT EXISTS qualiarchive_groups (
+        jid TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+    await this.query(`
+      CREATE TABLE IF NOT EXISTS qualiarchive_queue (
+        message_id TEXT PRIMARY KEY,
+        group_jid TEXT NOT NULL,
+        group_name TEXT NOT NULL,
+        sender_id TEXT NOT NULL DEFAULT '',
+        sender_name TEXT NOT NULL DEFAULT '',
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL DEFAULT '',
+        received_at TIMESTAMPTZ NOT NULL,
+        status TEXT NOT NULL,
+        attempts INT NOT NULL DEFAULT 0,
+        sha256 TEXT,
+        size_bytes BIGINT,
+        remote_path TEXT,
+        remote_id TEXT,
+        last_error TEXT,
+        raw_message_data JSONB,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+    await this.query(`
+      CREATE TABLE IF NOT EXISTS qualiarchive_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+  }
+
+  async upsertGroup(group: PassageGroup): Promise<void> {
+    await this.query(
+      `INSERT INTO qualiarchive_groups (jid, name, status, updated_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (jid) DO UPDATE
+         SET name = EXCLUDED.name, status = EXCLUDED.status, updated_at = EXCLUDED.updated_at`,
+      [group.jid, group.name, group.status, group.updatedAt]
+    );
+  }
+
+  async listGroups(): Promise<PassageGroup[]> {
+    const rows = await this.query<any>(
+      'SELECT jid, name, status, updated_at FROM qualiarchive_groups ORDER BY name'
+    );
+    return rows.map((r) => ({
+      jid: r.jid,
+      name: r.name,
+      status: r.status,
+      updatedAt: new Date(r.updated_at).toISOString(),
+    }));
+  }
+
+  async registerReceived(item: PassageQueueItem): Promise<PassageQueueItem> {
+    const rows = await this.query<any>(
+      `INSERT INTO qualiarchive_queue
+         (message_id, group_jid, group_name, sender_id, sender_name, file_name,
+          mime_type, received_at, status, attempts, raw_message_data)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       ON CONFLICT (message_id) DO NOTHING
+       RETURNING *`,
+      [
+        item.messageId, item.groupJid, item.groupName, item.senderId, item.senderName,
+        item.fileName, item.mimeType, item.receivedAt, item.status, item.attempts,
+        item.rawMessageData ? JSON.stringify(item.rawMessageData) : null,
+      ]
+    );
+    if (rows.length > 0) return rowToItem(rows[0]);
+    const existing = await this.getQueueItem(item.messageId);
+    if (!existing) throw new Error(`Fila: item ${item.messageId} sumiu após registro.`);
+    return existing;
+  }
+
+  async getQueueItem(messageId: string): Promise<PassageQueueItem | undefined> {
+    const rows = await this.query<any>(
+      'SELECT * FROM qualiarchive_queue WHERE message_id = $1',
+      [messageId]
+    );
+    return rows.length ? rowToItem(rows[0]) : undefined;
+  }
+
+  async updateQueueItem(messageId: string, updates: Partial<PassageQueueItem>): Promise<void> {
+    const columns: Record<string, unknown> = {
+      status: updates.status,
+      attempts: updates.attempts,
+      sha256: updates.sha256,
+      size_bytes: updates.sizeBytes,
+      remote_path: updates.remotePath,
+      remote_id: updates.remoteId,
+      last_error: updates.lastError,
+    };
+    const sets: string[] = [];
+    const params: unknown[] = [messageId];
+    for (const [column, value] of Object.entries(columns)) {
+      if (value !== undefined) {
+        params.push(value);
+        sets.push(`${column} = $${params.length}`);
+      }
+    }
+    if (sets.length === 0) return;
+    sets.push('updated_at = now()');
+    await this.query(
+      `UPDATE qualiarchive_queue SET ${sets.join(', ')} WHERE message_id = $1`,
+      params
+    );
+  }
+
+  async listQueueItems(status?: PassageStatus): Promise<PassageQueueItem[]> {
+    const rows = status
+      ? await this.query<any>(
+          'SELECT * FROM qualiarchive_queue WHERE status = $1 ORDER BY received_at',
+          [status]
+        )
+      : await this.query<any>('SELECT * FROM qualiarchive_queue ORDER BY received_at');
+    return rows.map(rowToItem);
+  }
+
+  async getMeta(key: string): Promise<string | undefined> {
+    const rows = await this.query<any>(
+      'SELECT value FROM qualiarchive_meta WHERE key = $1',
+      [key]
+    );
+    return rows.length ? String(rows[0].value) : undefined;
+  }
+
+  async setMeta(key: string, value: string): Promise<void> {
+    await this.query(
+      `INSERT INTO qualiarchive_meta (key, value) VALUES ($1, $2)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [key, value]
+    );
+  }
+}
+
+function rowToItem(r: any): PassageQueueItem {
+  return {
+    messageId: r.message_id,
+    groupJid: r.group_jid,
+    groupName: r.group_name,
+    senderId: r.sender_id || '',
+    senderName: r.sender_name || '',
+    fileName: r.file_name,
+    mimeType: r.mime_type || '',
+    receivedAt: new Date(r.received_at).toISOString(),
+    status: r.status,
+    attempts: Number(r.attempts || 0),
+    sha256: r.sha256 ?? null,
+    sizeBytes: r.size_bytes == null ? null : Number(r.size_bytes),
+    remotePath: r.remote_path ?? null,
+    remoteId: r.remote_id ?? null,
+    lastError: r.last_error ?? null,
+    rawMessageData: r.raw_message_data ?? undefined,
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
+  };
+}

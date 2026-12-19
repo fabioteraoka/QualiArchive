@@ -1,0 +1,190 @@
+import { PassageFileStore, StoredFileInfo } from './types';
+
+type FetchFn = typeof fetch;
+
+export interface DriveConfig {
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+  /** Pasta raiz privada no Drive do Fabio (ex.: "QualiArchive"). */
+  rootFolderName?: string;
+}
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+const IDEMPOTENCY_PROPERTY = 'qualiarchiveKey';
+
+/**
+ * Arquivo definitivo no Google Drive do Fabio, via OAuth (refresh token
+ * guardado só em variável de ambiente do Render). Conta de serviço não
+ * serve: não tem cota para gravar no Meu Drive comum.
+ *
+ * Idempotência: a chave (messageId:sha256) vai em appProperties; antes de
+ * subir, procura pela chave — retry/reenvio encontra o arquivo existente
+ * e não duplica. O Drive expõe tamanho e MD5 (não SHA-256): a conferência
+ * usa os dois, e o SHA-256 fica gravado no banco externo.
+ *
+ * NÃO testado contra um Drive real: exige o consentimento OAuth do Fabio.
+ * A lógica é coberta por teste com fetch simulado.
+ */
+export class DriveFileStore implements PassageFileStore {
+  private accessToken: string | null = null;
+  private accessTokenExpiresAt = 0;
+  private folderCache = new Map<string, string>();
+
+  constructor(
+    private config: DriveConfig,
+    private fetchFn: FetchFn = fetch
+  ) {
+    if (!config.clientId || !config.clientSecret || !config.refreshToken) {
+      throw new Error(
+        'Credenciais do Drive ausentes (GOOGLE_DRIVE_CLIENT_ID/SECRET/REFRESH_TOKEN).'
+      );
+    }
+  }
+
+  static fromEnv(fetchFn?: FetchFn): DriveFileStore {
+    return new DriveFileStore(
+      {
+        clientId: process.env.GOOGLE_DRIVE_CLIENT_ID || '',
+        clientSecret: process.env.GOOGLE_DRIVE_CLIENT_SECRET || '',
+        refreshToken: process.env.GOOGLE_DRIVE_REFRESH_TOKEN || '',
+        rootFolderName: process.env.GOOGLE_DRIVE_ROOT_FOLDER || 'QualiArchive',
+      },
+      fetchFn
+    );
+  }
+
+  private async token(): Promise<string> {
+    if (this.accessToken && Date.now() < this.accessTokenExpiresAt - 60_000) {
+      return this.accessToken;
+    }
+    const res = await this.fetchFn('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: this.config.clientId,
+        client_secret: this.config.clientSecret,
+        refresh_token: this.config.refreshToken,
+        grant_type: 'refresh_token',
+      }).toString(),
+    });
+    if (!res.ok) {
+      throw new Error(`OAuth do Drive falhou (${res.status}): token pode ter sido revogado.`);
+    }
+    const body: any = await res.json();
+    this.accessToken = body.access_token;
+    this.accessTokenExpiresAt = Date.now() + Number(body.expires_in || 3600) * 1000;
+    return this.accessToken as string;
+  }
+
+  private async api(pathAndQuery: string, init: RequestInit = {}): Promise<any> {
+    const res = await this.fetchFn(`https://www.googleapis.com/${pathAndQuery}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${await this.token()}`,
+        ...(init.headers || {}),
+      },
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Drive API falhou (${res.status}): ${text.slice(0, 300)}`);
+    }
+    return res.json();
+  }
+
+  private escapeQueryValue(value: string): string {
+    return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  }
+
+  async stat(idempotencyKey: string): Promise<StoredFileInfo | undefined> {
+    const q = `appProperties has { key='${IDEMPOTENCY_PROPERTY}' and value='${this.escapeQueryValue(idempotencyKey)}' } and trashed=false`;
+    const body = await this.api(
+      `drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,size,md5Checksum)&pageSize=1`
+    );
+    const file = body.files?.[0];
+    if (!file) return undefined;
+    return {
+      remoteId: file.id,
+      remotePath: file.name,
+      sizeBytes: Number(file.size || 0),
+      md5: file.md5Checksum,
+      alreadyExisted: true,
+    };
+  }
+
+  private async ensureFolder(name: string, parentId: string): Promise<string> {
+    const cacheKey = `${parentId}/${name}`;
+    const cached = this.folderCache.get(cacheKey);
+    if (cached) return cached;
+    const q =
+      `name='${this.escapeQueryValue(name)}' and mimeType='${FOLDER_MIME}' ` +
+      `and '${parentId}' in parents and trashed=false`;
+    const found = await this.api(
+      `drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`
+    );
+    let id = found.files?.[0]?.id as string | undefined;
+    if (!id) {
+      const created = await this.api('drive/v3/files?fields=id', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: [parentId] }),
+      });
+      id = created.id;
+    }
+    this.folderCache.set(cacheKey, id as string);
+    return id as string;
+  }
+
+  async putIfAbsent(args: {
+    idempotencyKey: string;
+    remotePath: string;
+    buffer: Buffer;
+    mimeType: string;
+  }): Promise<StoredFileInfo> {
+    const existing = await this.stat(args.idempotencyKey);
+    if (existing) {
+      return { ...existing, remotePath: args.remotePath };
+    }
+
+    const segments = args.remotePath.split('/').filter(Boolean);
+    const fileName = segments.pop() || 'arquivo';
+    let parentId = 'root';
+    parentId = await this.ensureFolder(this.config.rootFolderName || 'QualiArchive', parentId);
+    for (const segment of segments) {
+      parentId = await this.ensureFolder(segment, parentId);
+    }
+
+    const boundary = `qualiarchive-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const metadata = {
+      name: fileName,
+      parents: [parentId],
+      appProperties: { [IDEMPOTENCY_PROPERTY]: args.idempotencyKey },
+    };
+    const body = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+          `${JSON.stringify(metadata)}\r\n` +
+          `--${boundary}\r\nContent-Type: ${args.mimeType}\r\n\r\n`
+      ),
+      args.buffer,
+      Buffer.from(`\r\n--${boundary}--`),
+    ]);
+
+    const uploaded = await this.api(
+      'upload/drive/v3/files?uploadType=multipart&fields=id,name,size,md5Checksum',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body: body as any,
+      }
+    );
+
+    return {
+      remoteId: uploaded.id,
+      remotePath: args.remotePath,
+      sizeBytes: Number(uploaded.size || 0),
+      md5: uploaded.md5Checksum,
+      alreadyExisted: false,
+    };
+  }
+}

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "test": "tsx test-persistence-resilience.ts && tsx test-local-restructure.ts && tsx test_strict_jid_and_windows.ts && tsx test_ai_packaging.ts && tsx test_aviation_analysis.ts && tsx test_aviation_visual_analysis.ts",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:passage": "tsx test-passage-flow.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
