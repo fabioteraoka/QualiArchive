@@ -61,8 +61,29 @@ assert.ok(isDiskOrPermissionError(new Error('ENOSPC: no space left on device')))
 assert.ok(!isDiskOrPermissionError(new Error('media 404 not found')));
 assert.ok(diskRetryDelayMs(99) >= diskRetryDelayMs(1));
 
-const { computeReconnectDelayMs } = await import('./server/baileysConnector');
+const { computeReconnectDelayMs, pickLatestWaVersion, shouldResetAuthOn405 } = await import('./server/baileysConnector');
 assert.ok(computeReconnectDelayMs(1, () => 0.5) >= 2000);
 assert.ok(computeReconnectDelayMs(20, () => 0.5) <= 375000);
+
+// Versão do WhatsApp Web: só aceita isLatest; falha/stale cai para a próxima fonte ou null.
+assert.deepStrictEqual(
+  await pickLatestWaVersion([
+    async () => ({ version: [2, 3000, 1], isLatest: false }),
+    async () => ({ version: [2, 3000, 2], isLatest: true }),
+  ]),
+  [2, 3000, 2],
+);
+assert.strictEqual(
+  await pickLatestWaVersion([
+    async () => { throw new Error('rede'); },
+    async () => ({ version: [2, 3000, 1], isLatest: false }),
+  ]),
+  null,
+);
+// 405 limpa auth uma vez por ciclo; repetido sem QR/open não limpa em loop.
+assert.ok(shouldResetAuthOn405(405, false));
+assert.ok(!shouldResetAuthOn405(405, true));
+assert.ok(!shouldResetAuthOn405(503, false));
+assert.ok(!shouldResetAuthOn405(undefined, false));
 
 console.log('✓ persistência: raiz absoluta, grupo após reinício, backup/whitelist, escrita atômica, fila de disco e backoff');

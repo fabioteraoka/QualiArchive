@@ -315,6 +315,7 @@ export interface BaileysStatusInfo {
   phoneNumber: string | null;
   connectedAt: string | null;
   lastDisconnectReason: string | null;
+  connectionNotice?: string | null;
   detectedGroups: DetectedGroup[];
   hasSavedSession?: boolean;
   queueStats?: {

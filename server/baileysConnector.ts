@@ -3,6 +3,9 @@ import {
   makeWASocket as rawMakeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
+  Browsers,
   downloadMediaMessage,
   WASocket,
   proto,
@@ -54,6 +57,46 @@ export function computeReconnectDelayMs(attempt: number, random: () => number = 
   return Math.round(base * jitter);
 }
 
+export type WaWebVersion = [number, number, number];
+type WaVersionFetcher = () => Promise<{ version: WaWebVersion; isLatest: boolean }>;
+
+/**
+ * Busca a versão atual do WhatsApp Web a cada conexão.
+ * Os helpers do Baileys não lançam erro: em falha retornam a versão
+ * embutida na biblioteca com isLatest=false, que pode estar velha e
+ * fazer o WhatsApp fechar a conexão (405/428) antes do QR.
+ * Só aceitamos versão marcada como latest; sem ela, retorna null e
+ * quem chama usa a última versão boa conhecida ou o padrão da lib.
+ */
+export async function pickLatestWaVersion(
+  fetchers: WaVersionFetcher[] = [fetchLatestWaWebVersion, fetchLatestBaileysVersion],
+): Promise<WaWebVersion | null> {
+  for (const fetchVersion of fetchers) {
+    try {
+      const result = await fetchVersion();
+      const v = result?.version;
+      if (result?.isLatest && Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n) && n > 0)) {
+        return [v[0], v[1], v[2]];
+      }
+    } catch {
+      // tenta a próxima fonte
+    }
+  }
+  return null;
+}
+
+/**
+ * 405 = WhatsApp recusou a conexão antes do pareamento (sessão/estado
+ * de autenticação inválido ou versão recusada). Reconectar com o mesmo
+ * estado repete o 405 para sempre; o caminho é limpar só o auth e
+ * gerar QR novo. Uma vez por ciclo: se o 405 voltar logo após a
+ * limpeza, sem QR nem conexão aberta no meio, não limpar de novo em
+ * loop — cair para o backoff normal com aviso.
+ */
+export function shouldResetAuthOn405(statusCode: number | undefined, alreadyResetSinceQrOrOpen: boolean): boolean {
+  return statusCode === 405 && !alreadyResetSinceQrOrOpen;
+}
+
 class BaileysConnector {
   private sock: WASocket | null = null;
   private status: 'DESCONECTADO' | 'GERANDO_QR' | 'AGUARDANDO_SCAN' | 'CONECTADO' | 'ERRO' = 'DESCONECTADO';
@@ -68,6 +111,10 @@ class BaileysConnector {
   private watchdog: NodeJS.Timeout | null = null;
   private lastConnectionEventAt = Date.now();
   private isManualDisconnect = false;
+  private lastGoodWaVersion: WaWebVersion | null = null;
+  private authResetSinceQrOrOpen = false;
+  private isResettingAuth = false;
+  private connectionNotice: string | null = null;
   private reconnectTimeout: NodeJS.Timeout | null = null;
   private groupMetadataCache = new Map<string, { subject: string; cachedAt: number }>();
   private groupMetadataLastQuery = new Map<string, number>();
@@ -157,6 +204,7 @@ class BaileysConnector {
       phoneNumber: this.phoneNumber,
       connectedAt: this.connectedAt,
       lastDisconnectReason: this.lastDisconnectReason,
+      connectionNotice: this.connectionNotice,
       detectedGroups: db.getDetectedGroups(),
       hasSavedSession: this.hasExistingAuth(),
       queueStats: {
@@ -186,13 +234,23 @@ class BaileysConnector {
     this.lastDisconnectReason = null;
 
     try {
+      const pickedVersion = await pickLatestWaVersion();
+      if (pickedVersion) this.lastGoodWaVersion = pickedVersion;
+      const waVersion = pickedVersion ?? this.lastGoodWaVersion;
+      console.log(
+        waVersion
+          ? `[Baileys] Versão WhatsApp Web anunciada: ${waVersion.join('.')}${pickedVersion ? ' (atual)' : ' (última boa conhecida)'}`
+          : '[Baileys] Não foi possível buscar a versão atual do WhatsApp Web; usando o padrão da biblioteca.',
+      );
+
       const { state, saveCreds } = await useMultiFileAuthState(authDir());
 
       this.sock = makeWASocket({
         auth: state,
+        ...(waVersion ? { version: waVersion } : {}),
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
-        browser: ['QualiArchive POC', 'Desktop', '1.0.0'],
+        browser: Browsers.ubuntu('Chrome'),
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 60000,
         syncFullHistory: false,
@@ -734,6 +792,7 @@ class BaileysConnector {
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
+      this.authResetSinceQrOrOpen = false;
       this.status = 'AGUARDANDO_SCAN';
       this.qrCodeRaw = qr;
       try {
@@ -756,6 +815,8 @@ class BaileysConnector {
     }
 
     if (connection === 'open') {
+      this.authResetSinceQrOrOpen = false;
+      this.connectionNotice = null;
       this.status = 'CONECTADO';
       this.connectedAt = new Date().toISOString();
       this.qrCodeDataUrl = null;
@@ -829,11 +890,76 @@ class BaileysConnector {
         return;
       }
 
-      // 3. Queda inesperada: backoff com jitter, sem limite prático.
+      // 3. 405: WhatsApp recusou antes do pareamento. Limpar só o
+      // estado de autenticação e gerar QR novo, preservando whitelist
+      // (SQLite) e arquivos. Sem isso, reconectar repete o 405.
+      if (shouldResetAuthOn405(statusCode, this.authResetSinceQrOrOpen)) {
+        await this.resetAuthAndReconnect();
+        return;
+      }
+      if (statusCode === 405) {
+        this.connectionNotice =
+          'O WhatsApp recusou a conexão (405) mesmo após limpar a sessão. Nova tentativa automática em instantes; grupos autorizados e arquivos preservados.';
+        console.warn(`⚠️ [Baileys] ${this.connectionNotice}`);
+        db.addLog({ step: 'SESSAO_405_PERSISTENTE', message: this.connectionNotice, level: 'WARN' });
+      }
+
+      // 4. Queda inesperada: backoff com jitter, sem limite prático.
       // restartRequired (515) volta quase imediato, como o WhatsApp espera.
       const restartRequired = statusCode === (DisconnectReason as any).restartRequired || statusCode === 515;
       this.scheduleReconnect(this.lastDisconnectReason || 'queda inesperada', restartRequired);
     }
+  }
+
+  /** Limpa somente o estado de autenticação do Baileys. Nunca toca no
+   * banco SQLite (whitelist/grupos) nem nos arquivos arquivados. */
+  private clearAuthState(): void {
+    try {
+      if (fs.existsSync(authDir())) {
+        for (const file of fs.readdirSync(authDir())) {
+          if (!file.endsWith('.db') && !file.endsWith('.db-wal') && !file.endsWith('.db-shm')) {
+            try {
+              fs.rmSync(path.join(authDir(), file), { recursive: true, force: true });
+            } catch (_) {}
+          }
+        }
+      }
+      fs.mkdirSync(authDir(), { recursive: true });
+    } catch (err) {
+      console.error('Erro ao limpar diretório de autenticação do Baileys:', err);
+    }
+  }
+
+  private async resetAuthAndReconnect(): Promise<void> {
+    if (this.isResettingAuth) return;
+    this.isResettingAuth = true;
+    this.authResetSinceQrOrOpen = true;
+    this.desiredConnection = true;
+    this.isManualDisconnect = false;
+    this.reconnectAttempts = 0;
+    this.connectionNotice =
+      'O WhatsApp recusou a sessão anterior (405). Estado de autenticação limpo; gerando um novo QR Code para escanear. Grupos autorizados e arquivos preservados.';
+    this.lastDisconnectReason = 'Código: 405 (sessão recusada; auth limpo para novo QR)';
+    this.status = 'GERANDO_QR';
+    console.warn(`⚠️ [Baileys] ${this.connectionNotice}`);
+    db.addLog({ step: 'SESSAO_405_REINICIADA', message: this.connectionNotice, level: 'WARN' });
+    try {
+      try { this.sock?.end(new Error('Sessão recusada (405); reiniciando autenticação')); } catch (_) {}
+      this.sock = null;
+      preservationQueue.setSocket(null);
+      this.clearAuthState();
+    } finally {
+      this.isResettingAuth = false;
+    }
+    if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
+    this.reconnectTimeout = setTimeout(() => {
+      this.reconnectTimeout = null;
+      this.connect().catch((err) => {
+        console.error('[Baileys] Erro ao reconectar após limpeza do auth (405):', err);
+        this.scheduleReconnect(err?.message || 'erro após limpeza do auth (405)');
+      });
+    }, 2_000);
+    this.reconnectTimeout.unref?.();
   }
 
   public async disconnect(): Promise<void> {
@@ -868,20 +994,7 @@ class BaileysConnector {
       this.reconnectTimeout = null;
     }
     await this.disconnect();
-    try {
-      if (fs.existsSync(authDir())) {
-        const files = fs.readdirSync(authDir());
-        for (const file of files) {
-          if (!file.endsWith('.db') && !file.endsWith('.db-wal') && !file.endsWith('.db-shm')) {
-            try {
-              fs.rmSync(path.join(authDir(), file), { recursive: true, force: true });
-            } catch (_) {}
-          }
-        }
-      }
-    } catch (err) {
-      console.error('Erro ao limpar diretório de autenticação do Baileys:', err);
-    }
+    this.clearAuthState();
     db.addLog({
       step: 'LOGOUT_WHATSAPP',
       message: 'Sessão WhatsApp desconectada e credenciais locais limpas. Pronto para novo QR Code. Grupos autorizados e JIDs permanecem preservados no SQLite.',

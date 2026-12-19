@@ -891,6 +891,12 @@ pause
               )}
             </div>
 
+            {!isConnected && baileys?.connectionNotice && (
+              <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900">
+                {baileys.connectionNotice}
+              </div>
+            )}
+
             {/* Quick instructions */}
             <div className="text-xs text-slate-600 space-y-2 bg-slate-50/80 p-3.5 rounded-lg border border-slate-200">
               <h4 className="font-bold text-slate-800 flex items-center gap-1.5">
