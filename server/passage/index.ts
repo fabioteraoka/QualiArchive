@@ -3,11 +3,13 @@ import { CONFIG } from '../config';
 import { DriveFileStore } from './driveFileStore';
 import { NeonStateStore } from './neonStateStore';
 import { PassageService } from './passageService';
+import { passageMissingEnv } from './runtime';
 
 export * from './types';
 export * from './passageService';
 export { NeonStateStore } from './neonStateStore';
 export { DriveFileStore } from './driveFileStore';
+export * from './runtime';
 
 /**
  * Fluxo de passagem só liga com PASSAGE_MODE=on e as credenciais presentes.
@@ -23,6 +25,10 @@ export { DriveFileStore } from './driveFileStore';
 export function createPassageServiceFromEnv(): PassageService | null {
   if ((process.env.PASSAGE_MODE || '').trim().toLowerCase() !== 'on') {
     return null;
+  }
+  const missing = passageMissingEnv();
+  if (missing.length > 0) {
+    throw new Error(`PASSAGE_MODE=on mas faltam variáveis: ${missing.join(', ')}.`);
   }
   const state = NeonStateStore.fromEnv();
   const files = DriveFileStore.fromEnv();

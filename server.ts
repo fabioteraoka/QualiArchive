@@ -17,6 +17,7 @@ import crypto from 'crypto';
 import AdmZip from 'adm-zip';
 import { resolveConfigPath } from './server/pathUtils';
 import { CONFIG, printStartupPaths, validateWritableDataPaths } from './server/config';
+import { getPassageState } from './server/passage/runtime';
 
 
 // Prevenção de quebra do processo por eventos não tratados de sockets/streams (ex: TypeError: terminated)
@@ -59,6 +60,49 @@ async function startServer() {
   // Log claro e padronizado na inicialização informando os caminhos efetivamente utilizados (Seção 34)
   printStartupPaths();
 
+  // Fluxo de passagem (PASSAGE_MODE=on): restaura whitelist/sessão do estado
+  // externo antes de qualquer conexão. Desligado, nada muda. Credencial
+  // faltando ou falha de restauração: aviso claro uma vez, sem apagar
+  // whitelist/arquivos e sem loop de restart — segue no fluxo local.
+  const syncPassageWhitelist = () => {
+    const passage = getPassageState(db);
+    if (passage.mode === 'on') {
+      passage.runtime.syncLocalWhitelist().catch((err: any) =>
+        console.warn('[Passagem] Falha ao sincronizar whitelist:', err?.message || err)
+      );
+    }
+  };
+  const passageBoot = getPassageState(db);
+  if (passageBoot.mode === 'error') {
+    console.error(`[Passagem] ${passageBoot.message}`);
+    db.addLog({ step: 'PASSAGEM_CONFIG_ERRO', message: passageBoot.message, level: 'ERROR' });
+  } else if (passageBoot.mode === 'on') {
+    try {
+      const summary = await passageBoot.runtime.init(baileysConnector.getAuthDir());
+      // Pendentes do estado externo voltam para a fila local (dedup por
+      // messageId nos dois lados); o download espera o socket conectar.
+      for (const item of summary.pending) {
+        if (item.rawMessageData) {
+          await preservationQueue.enqueue({
+            whatsappMessageId: item.messageId,
+            groupId: item.groupJid,
+            groupName: item.groupName,
+            senderId: item.senderId,
+            senderName: item.senderName,
+            fileName: item.fileName,
+            mimeType: item.mimeType,
+            receivedAt: item.receivedAt,
+            rawMessageData: item.rawMessageData as any,
+          }).catch((err: any) => console.warn('[Passagem] Falha ao reenfileirar pendente:', err?.message || err));
+        }
+      }
+    } catch (err: any) {
+      const message = `Falha ao restaurar estado externo da passagem na subida (${err?.message || err}). Whitelist/arquivos locais preservados; seguindo no fluxo local.`;
+      console.error(`[Passagem] ${message}`);
+      db.addLog({ step: 'PASSAGEM_RESTAURACAO_ERRO', message, level: 'ERROR' });
+    }
+  }
+
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -85,6 +129,7 @@ async function startServer() {
       whatsappConnected: status.whatsappConnected,
       monitoredGroupsCount: status.monitoredGroupsCount,
       totalCaptured: status.totalCaptured,
+      passageMode: getPassageState(db).mode,
       timestamp: new Date().toISOString(),
     });
   };
@@ -114,6 +159,7 @@ async function startServer() {
     }
     try {
       const created = db.addGroup(name.trim(), description, cleanJid);
+      syncPassageWhitelist();
       res.status(201).json(created);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Falha ao cadastrar grupo.' });
@@ -129,6 +175,7 @@ async function startServer() {
       res.status(404).json({ error: 'Grupo não encontrado.' });
       return;
     }
+    syncPassageWhitelist();
     res.json(updated);
   };
   app.post('/groups/:id/toggle', handleToggleGroup);
@@ -142,6 +189,7 @@ async function startServer() {
       res.status(404).json({ error: 'Grupo não encontrado na lista autorizada.' });
       return;
     }
+    syncPassageWhitelist();
     res.json({
       success: true,
       message: 'Grupo excluído da whitelist com sucesso. Documentos e logs anteriores foram preservados.',
@@ -595,6 +643,7 @@ async function startServer() {
       return;
     }
     const group = await db.authorizeDetectedGroup(jid, name);
+    syncPassageWhitelist();
     if (typeof (db as any).processAllPendingMessagesForAuthorizedGroups === 'function') {
       (db as any).processAllPendingMessagesForAuthorizedGroups().then(() => {
         preservationQueue.processQueue().catch(() => {});
@@ -629,6 +678,7 @@ async function startServer() {
     const existing = db.getGroupByJidOrId(jid);
     if (existing) {
       const updated = await db.updateGroup(existing.id, { status: 'INATIVO' });
+      syncPassageWhitelist();
       res.json({
         success: true,
         message: `Grupo ${existing.name} desautorizado com sucesso.`,
@@ -643,6 +693,7 @@ async function startServer() {
   app.post('/api/baileys/authorize-all-groups', async (req: Request, res: Response) => {
     if (typeof db.authorizeAllDetectedGroups === 'function') {
       const result = await db.authorizeAllDetectedGroups();
+      syncPassageWhitelist();
       if (typeof (db as any).processAllPendingMessagesForAuthorizedGroups === 'function') {
         (db as any).processAllPendingMessagesForAuthorizedGroups().then(() => {
           preservationQueue.processQueue().catch(() => {});

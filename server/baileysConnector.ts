@@ -20,6 +20,7 @@ import { preservationQueue } from './preservationQueue';
 import { BaileysStatusInfo, DetectedGroup, MinimalMediaMessageData } from '../src/types';
 import { resolveConfigPath } from './pathUtils';
 import { CONFIG } from './config';
+import { getPassageState } from './passage/runtime';
 
 // Resolução de compatibilidade de makeWASocket para CJS (esbuild bundle em produção) e ESM (tsx em dev)
 function resolveMakeWASocket(): typeof rawMakeWASocket {
@@ -217,6 +218,38 @@ class BaileysConnector {
     };
   }
 
+  private passageErrorWarned = false;
+
+  /**
+   * Passagem ligada: restaura whitelist/sessão do estado externo antes de
+   * abrir o socket. Falha aqui não apaga nada nem entra em loop: avisa uma
+   * vez e a conexão segue no fluxo local (QR se preciso).
+   */
+  private async ensurePassageRestored(): Promise<void> {
+    const passage = getPassageState(db);
+    if (passage.mode === 'off') return;
+    if (passage.mode === 'error') {
+      if (!this.passageErrorWarned) {
+        this.passageErrorWarned = true;
+        console.error(`[Passagem] ${passage.message}`);
+        db.addLog({ step: 'PASSAGEM_CONFIG_ERRO', message: passage.message, level: 'ERROR' });
+        this.connectionNotice = passage.message;
+      }
+      return;
+    }
+    try {
+      await passage.runtime.init(authDir());
+    } catch (err: any) {
+      if (!this.passageErrorWarned) {
+        this.passageErrorWarned = true;
+        const message = `Falha ao restaurar estado externo da passagem (${err?.message || err}). Whitelist/arquivos locais preservados; seguindo no fluxo local, QR pode ser pedido.`;
+        console.error(`[Passagem] ${message}`);
+        db.addLog({ step: 'PASSAGEM_RESTAURACAO_ERRO', message, level: 'ERROR' });
+        this.connectionNotice = message;
+      }
+    }
+  }
+
   public async connect(): Promise<void> {
     if (this.isInitializing || this.status === 'CONECTADO') {
       return;
@@ -243,6 +276,8 @@ class BaileysConnector {
           : '[Baileys] Não foi possível buscar a versão atual do WhatsApp Web; usando o padrão da biblioteca.',
       );
 
+      await this.ensurePassageRestored();
+
       const { state, saveCreds } = await useMultiFileAuthState(authDir());
 
       this.sock = makeWASocket({
@@ -263,8 +298,12 @@ class BaileysConnector {
         });
       }
 
-      // Save credentials on update
-      this.sock.ev.on('creds.update', saveCreds);
+      // Save credentials on update (+ snapshot criptografado fora do Render)
+      this.sock.ev.on('creds.update', () => {
+        saveCreds();
+        const passage = getPassageState(db);
+        if (passage.mode === 'on') passage.runtime.scheduleSessionSnapshot(authDir());
+      });
 
       // Connection update handler
       this.sock.ev.on('connection.update', (update) => {
@@ -844,6 +883,15 @@ class BaileysConnector {
       });
       // Nunca limpar grupos/arquivos automaticamente na (re)conexão.
 
+      // Sessão válida: snapshot fora do Render + whitelist sincronizada
+      const passageOnOpen = getPassageState(db);
+      if (passageOnOpen.mode === 'on') {
+        passageOnOpen.runtime.saveSessionNow(authDir()).catch(() => {});
+        passageOnOpen.runtime.syncLocalWhitelist().catch((err: any) =>
+          console.warn('[Passagem] Falha ao sincronizar whitelist:', err?.message || err)
+        );
+      }
+
       // Passa socket ativo para a fila de preservação
       preservationQueue.setSocket(this.sock);
 
@@ -995,6 +1043,8 @@ class BaileysConnector {
     }
     await this.disconnect();
     this.clearAuthState();
+    const passageOnLogout = getPassageState(db);
+    if (passageOnLogout.mode === 'on') await passageOnLogout.runtime.clearSessionSnapshot();
     db.addLog({
       step: 'LOGOUT_WHATSAPP',
       message: 'Sessão WhatsApp desconectada e credenciais locais limpas. Pronto para novo QR Code. Grupos autorizados e JIDs permanecem preservados no SQLite.',

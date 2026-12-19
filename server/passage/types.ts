@@ -7,9 +7,8 @@
  * - Arquivo definitivo: Google Drive (pasta privada do Fabio).
  * - Sessão do WhatsApp: snapshot criptografado (AES-256-GCM) no banco externo.
  *
- * Este módulo é o núcleo testável. Ele NÃO está ligado ao server.ts ainda:
- * a ligação depende das credenciais (Neon + OAuth do Drive) e da aprovação
- * do Fabio para subir ao repositório.
+ * Ligação ao servidor/conector em runtime.ts (só com PASSAGE_MODE=on e
+ * credenciais presentes; desligado, o comportamento atual não muda).
  */
 
 export type PassageStatus = 'RECEBIDO' | 'BAIXANDO' | 'ARQUIVADO' | 'PENDENTE' | 'ERRO';

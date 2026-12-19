@@ -139,7 +139,12 @@ export class PassageService {
     );
 
     try {
-      const buffer = await download();
+      // Retry após falha de upload reusa o temporário preservado: a mídia
+      // pode ter expirado no WhatsApp, e a única cópia está aqui.
+      const buffer =
+        fs.existsSync(tempPath) && fs.statSync(tempPath).size > 0
+          ? fs.readFileSync(tempPath)
+          : await download();
       if (!buffer || buffer.length === 0) {
         throw new Error('Download retornou buffer vazio.');
       }
@@ -210,6 +215,26 @@ export class PassageService {
         error: message,
       };
     }
+  }
+
+  async listAllGroups(): Promise<PassageGroup[]> {
+    return this.state.listGroups();
+  }
+
+  async getQueueItem(messageId: string): Promise<PassageQueueItem | undefined> {
+    return this.state.getQueueItem(messageId);
+  }
+
+  async restoreSession(authDir: string, keyBase64: string | undefined): Promise<boolean> {
+    return restoreSessionSnapshot(this.state, authDir, keyBase64);
+  }
+
+  async saveSession(authDir: string, keyBase64: string | undefined): Promise<void> {
+    await saveSessionSnapshot(this.state, authDir, keyBase64);
+  }
+
+  async clearSession(): Promise<void> {
+    await this.state.setMeta(SESSION_SNAPSHOT_META_KEY, '');
   }
 
   async pendingItems(): Promise<PassageQueueItem[]> {

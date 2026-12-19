@@ -6,6 +6,7 @@ import {
   PreservationQueueItem,
   MinimalMediaMessageData,
 } from '../src/types';
+import { getPassageState } from './passage/runtime';
 
 export const MAX_CONCURRENT_DOWNLOADS = 2;
 export const MAX_ATTEMPTS = 3;
@@ -240,9 +241,8 @@ export class PreservationQueueService {
       attempts: currentAttempt,
     });
 
-    try {
+    const downloadBuffer = async (): Promise<Buffer> => {
       let buffer: Buffer;
-
       if (this.customDownloader) {
         buffer = await this.customDownloader(item);
       } else {
@@ -250,9 +250,7 @@ export class PreservationQueueService {
         if (!rawMsg || !rawMsg.message) {
           throw new Error('Metadados mínimos de mídia ausentes para download.');
         }
-
         const msgToDownload = prepareMessageForDownload(rawMsg);
-
         buffer = (await downloadMediaMessage(
           msgToDownload as any,
           'buffer',
@@ -263,10 +261,64 @@ export class PreservationQueueService {
           }
         )) as Buffer;
       }
-
       if (!buffer || buffer.length === 0) {
         throw new Error('Buffer de mídia retornado está vazio.');
       }
+      return buffer;
+    };
+
+    try {
+      // Fluxo de passagem (PASSAGE_MODE=on): arquivo definitivo fora do
+      // Render. Desligado, o caminho abaixo é exatamente o atual.
+      const passage = getPassageState(db);
+      if (passage.mode === 'on') {
+        // Reenvio do que já está arquivado fora: não rebaixa nem duplica.
+        const alreadyArchived = await passage.runtime.isArchived(messageId).catch(() => false);
+        if (alreadyArchived) {
+          await db.updateQueueItemStatus(messageId, 'PRESERVED', { lastError: null });
+          console.log(`[Passagem] messageId=${messageId} já arquivado no destino definitivo; duplicata ignorada.`);
+          return;
+        }
+        const result = await passage.runtime.archive(
+          {
+            messageId,
+            groupJid: item.groupId,
+            groupName: item.groupName,
+            senderId: item.senderId,
+            senderName: item.senderName,
+            fileName: item.fileName,
+            mimeType: item.mimeType,
+            receivedAt: item.receivedAt,
+            rawMessageData: item.rawMessageData,
+          },
+          downloadBuffer
+        ).catch((err: any) => ({
+          messageId,
+          status: 'PENDENTE' as const,
+          deduplicated: false,
+          error: err?.message || String(err),
+        }));
+        if (result.status !== 'ARQUIVADO') {
+          const pendingErr: any = new Error(
+            `Arquivo aguardando arquivamento definitivo (passagem): ${result.error || 'falha no upload'}`
+          );
+          pendingErr.code = 'PASSAGE_PENDING';
+          throw pendingErr;
+        }
+        await db.updateQueueItemStatus(messageId, 'PRESERVED', { lastError: null });
+        console.log(`[Passagem] arquivado messageId=${messageId} destino=${result.remotePath}`);
+        db.addLog({
+          step: 'PASSAGEM_ARQUIVADO',
+          message: `Arquivo '${item.fileName}' arquivado no destino definitivo (${result.remotePath}), tamanho/hash conferidos; temporário apagado.`,
+          level: 'SUCCESS',
+          groupId: item.groupId,
+          groupName: item.groupName,
+          details: { messageId, remotePath: result.remotePath, sha256: result.sha256, deduplicated: result.deduplicated },
+        });
+        return;
+      }
+
+      const buffer = await downloadBuffer();
 
       // Alimenta o pipeline existente de preservação (First preserve; understanding later)
       const captureResult = await agent.processIncomingAttachment({
@@ -311,10 +363,12 @@ export class PreservationQueueService {
         errMsg.includes('not found') ||
         errMsg.includes('Media re-upload failed');
 
-      if (isDiskOrPermissionError(err)) {
+      if (isDiskOrPermissionError(err) || err?.code === 'PASSAGE_PENDING') {
         const delayMs = diskRetryDelayMs(currentAttempt);
-        const pendingError = `Aguardando disco/permissão para arquivar (tentativa ${currentAttempt}, nova em ${Math.round(delayMs / 1000)}s): ${errMsg}`;
-        console.warn(`[Queue] disco/permissão indisponível; item permanece QUEUED messageId=${messageId}: ${errMsg}`);
+        const pendingError = err?.code === 'PASSAGE_PENDING'
+          ? `${errMsg} (tentativa ${currentAttempt}, nova em ${Math.round(delayMs / 1000)}s; item pendente visível, temporário preservado)`
+          : `Aguardando disco/permissão para arquivar (tentativa ${currentAttempt}, nova em ${Math.round(delayMs / 1000)}s): ${errMsg}`;
+        console.warn(`[Queue] ${err?.code === 'PASSAGE_PENDING' ? 'arquivamento definitivo pendente' : 'disco/permissão indisponível'}; item permanece QUEUED messageId=${messageId}: ${errMsg}`);
         db.addLog({
           step: 'FILA_AGUARDANDO_DISCO',
           message: `Arquivo '${item.fileName}' aguardando disco/permissão; não foi descartado e retomará sozinho. ${errMsg}`,
