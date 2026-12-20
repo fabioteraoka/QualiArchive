@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { ServiceReportRecord } from './types';
+import { parseServiceReport, baseFromText } from './serviceReportParser';
 
 /**
  * Pacote exportável QualiArchive -> Passagem de Serviço (sem integração
@@ -36,6 +37,7 @@ export interface ServiceReportPackageItem {
   motivosIncerteza: string[];
   /** Campos achatados nos nomes que a Passagem usa; null = não lido. */
   os: string | null;
+  base: string | null;
   empresa: string | null;
   matricula: string | null;
   data: string | null;
@@ -46,7 +48,12 @@ export interface ServiceReportPackageItem {
   posicao: string | null;
   combustivelKg: number | null;
   tipoCheck: string | null;
+  entradaReal: string | null;
+  saidaReal: string | null;
+  pouso: string | null;
+  decolagem: string | null;
   teamNames: string[];
+  teamOvertimeMinutes: number | null;
   /** Documentos da mesma OS/HILs já arquivados (caminho no Drive). */
   linkedDocuments: ServiceReportRecord['linkedDocuments'];
 }
@@ -73,7 +80,15 @@ function str(v: unknown): string | null {
 }
 
 function toItem(r: ServiceReportRecord): ServiceReportPackageItem {
-  const n = (r.payload ?? {}) as Record<string, unknown>;
+  // Reprocessa o texto bruto com o parser atual: registros capturados com
+  // parser antigo saem corrigidos no pacote, sem recapturar do grupo.
+  const reparsed = parseServiceReport(r.rawText);
+  const { rawText: _raw, issues: _iss, ...fresh } = reparsed;
+  const n = {
+    ...((r.payload ?? {}) as Record<string, unknown>),
+    ...(reparsed.isServiceReport ? fresh : {}),
+  } as Record<string, unknown>;
+  const issues = reparsed.isServiceReport ? reparsed.issues : r.issues;
   const technicians = Array.isArray(n.technicians) ? n.technicians : [];
   return {
     idempotencyKey: r.idempotencyKey,
@@ -81,14 +96,15 @@ function toItem(r: ServiceReportRecord): ServiceReportPackageItem {
     receivedAt: r.receivedAt,
     groupName: r.groupName,
     senderName: r.senderName,
-    normalized: r.payload,
-    issues: r.issues,
+    normalized: n,
+    issues,
     rawText: r.rawText,
     originalText: r.rawText,
-    uncertain: r.status === 'REVISAO' || r.issues.length > 0,
-    warnings: r.issues,
-    motivosIncerteza: r.issues,
+    uncertain: issues.length > 0,
+    warnings: issues,
+    motivosIncerteza: issues,
     os: str(n.serviceOrder) ?? r.serviceOrder,
+    base: str(n.base) ?? baseFromText(r.groupName),
     empresa: str(n.operator),
     matricula: str(n.registration) ?? r.registration,
     data: str(n.date) ?? r.reportDate,
@@ -99,9 +115,14 @@ function toItem(r: ServiceReportRecord): ServiceReportPackageItem {
     posicao: str(n.position),
     combustivelKg: typeof n.fuelKg === 'number' ? n.fuelKg : null,
     tipoCheck: str(n.checkType),
+    entradaReal: str(n.entryTime),
+    saidaReal: str(n.exitTime),
+    pouso: str(n.landingTime),
+    decolagem: str(n.takeoffTime),
     teamNames: technicians
       .map((t) => str((t as Record<string, unknown>)?.name))
       .filter((name): name is string => !!name),
+    teamOvertimeMinutes: typeof n.overtimeMinutes === 'number' ? n.overtimeMinutes : null,
     linkedDocuments: r.linkedDocuments,
   };
 }
@@ -112,7 +133,7 @@ export function buildServiceReportPackage(
 ): ServiceReportPackage {
   const packageId = crypto
     .createHash('sha256')
-    .update(records.map((rec) => `${rec.idempotencyKey}:${rec.status}`).sort().join('\n'))
+    .update('parser-v3\n' + records.map((rec) => `${rec.idempotencyKey}:${rec.status}`).sort().join('\n'))
     .digest('hex')
     .slice(0, 16);
   const items = records.map(toItem);

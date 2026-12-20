@@ -18,6 +18,11 @@
 export interface ServiceReportTechnician {
   name: string;
   role: string | null;
+  /** Horários grudados no nome ("PETRELLA 10:00 /15:00"), quando lidos. */
+  startTime?: string;
+  endTime?: string;
+  /** "HE 2:00" -> 120. */
+  overtimeMinutes?: number;
 }
 
 export interface ServiceReportOil {
@@ -31,6 +36,10 @@ export interface ParsedServiceReport {
   /** Pontos de evidência da detecção (OS, matrícula, voo, HIL...). */
   detectionScore: number;
   operator: string | null;
+  /** Prestadora após a barra ("AVION EXPRESS/IMPACTO AVIATION" -> IMPACTO AVIATION). */
+  provider: string | null;
+  /** Base operacional: rótulo BASE ou prefixo conhecido da OS (VCP9466 -> VCP). */
+  base: string | null;
   serviceOrder: string | null;
   /** AAAA-MM-DD */
   date: string | null;
@@ -45,6 +54,11 @@ export interface ParsedServiceReport {
   landingTime: string | null;
   /** HH:MM */
   takeoffTime: string | null;
+  /** Entrada/saída do turno: rótulo próprio ou menor/maior horário da equipe. */
+  entryTime: string | null;
+  exitTime: string | null;
+  /** Soma dos "HE" da equipe, em minutos. */
+  overtimeMinutes: number | null;
   checkType: string | null;
   report: string | null;
   action: string | null;
@@ -71,6 +85,48 @@ function ascii(s: string): string {
 function isNil(v: string): boolean {
   const n = ascii(v).replace(/[.\-_:;]/g, '').trim();
   return !n || ['NIL', 'NILL', 'NULL', 'NONE', 'NA', 'N/A', 'NADA', 'NENHUM', 'NENHUMA', '-'].includes(n);
+}
+
+
+/** Bases conhecidas: só derivamos base de prefixo de OS/grupo se estiver aqui. */
+export const KNOWN_BASES = new Set([
+  'GRU','VCP','GIG','SDU','CGH','BSB','REC','FOR','SSA','POA','CWB','MAO','BEL','VIX','CNF','FLN','GYN','SLZ','NAT','MCZ','JPA','AJU','THE','CGB','CGR','PVH','RBR','MCP','BVB','PMW','UDI','RAO','SJP','LDB','MGF','JOI','NVT','XAP','CXJ','PFB','IGU','FEN','STM','IMP','MAB','AQA','BAU','PPB','VDC','IOS','BPS','CFB','MEA','ARU','JTC','DOU','BYO','CMG','OPS','ROO','SJL','TBT','TFF','ERN','RVD','JPR','JTC',
+]);
+
+const OPERATOR_ALIASES: Record<string, string> = {
+  'AVION EXPRES': 'AVION EXPRESS',
+  'AVION EXPRESS': 'AVION EXPRESS',
+  'KOREAN AIR CARGO': 'KOREAN AIR CARGO',
+  'KOREAN CARGO': 'KOREAN AIR CARGO',
+};
+
+/**
+ * "AVION EXPRES/IMPACTO AVIATION" -> empresa cliente AVION EXPRESS,
+ * prestadora IMPACTO AVIATION. Sem barra, empresa como veio (maiúsculas,
+ * sem acento, alias conhecido corrigido). Nunca inventa empresa nova.
+ */
+export function normalizeOperator(raw: string): { operator: string | null; provider: string | null } {
+  const clean = ascii(raw).replace(/\s+/g, ' ').trim();
+  if (!clean || isNil(clean)) return { operator: null, provider: null };
+  const parts = clean.split('/').map((x) => x.trim()).filter(Boolean);
+  if (parts.length >= 2 && /IMPACTO/.test(parts[parts.length - 1])) {
+    const client = parts.slice(0, -1).join('/');
+    return { operator: OPERATOR_ALIASES[client] ?? client, provider: 'IMPACTO AVIATION' };
+  }
+  return { operator: OPERATOR_ALIASES[clean] ?? clean, provider: null };
+}
+
+/** Base a partir de texto livre (nome do grupo): só código conhecido isolado. */
+export function baseFromText(text: string): string | null {
+  for (const tok of ascii(text).split(/[^A-Z]+/)) {
+    if (KNOWN_BASES.has(tok)) return tok;
+  }
+  return null;
+}
+
+function fmtTime(h: number, min: number): string | null {
+  if (h > 23 || min > 59) return null;
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
 }
 
 /** "75T" -> 75000; "75.000 KG"/"75000KG" -> 75000; "75,5T" -> 75500. Sem unidade e <=200: incerto. */
@@ -156,7 +212,7 @@ function parseOil(raw: string): ServiceReportOil[] {
 type Field =
   | 'operator' | 'serviceOrder' | 'date' | 'registration' | 'aircraftType'
   | 'flight' | 'route' | 'origin' | 'destination' | 'fuel' | 'position'
-  | 'landing' | 'takeoff' | 'check' | 'report' | 'action' | 'tools'
+  | 'landing' | 'takeoff' | 'entry' | 'exit' | 'base' | 'check' | 'report' | 'action' | 'tools'
   | 'technician' | 'oil' | 'openHils' | 'closedHils';
 
 const LABELS: [RegExp, Field][] = [
@@ -173,6 +229,9 @@ const LABELS: [RegExp, Field][] = [
   [/^(POSICAO|POS|GATE|STAND|BOX|POSITION)$/, 'position'],
   [/^(POUSO|LANDING|ATA|ON BLOCK|CHEGADA)$/, 'landing'],
   [/^(DECOLOU|DECOLAGEM|TAKE ?OFF|ATD|ETD|SAIDA VOO)$/, 'takeoff'],
+  [/^(BASE|BASE OPERACIONAL|ESTACAO|STATION)$/, 'base'],
+  [/^(ENTRADA(?: REAL)?|INICIO(?: TURNO| SERVICO)?|ENTRADA TURNO)$/, 'entry'],
+  [/^(SAIDA(?: REAL)?|FIM(?: TURNO| SERVICO)?|SAIDA TURNO)$/, 'exit'],
   [/^(CHECK|CHK|TIPO CHECK|INSPECAO)$/, 'check'],
   [/^(REPORT|REPORTE|DISCREPANCIA|DEFEITO)$/, 'report'],
   [/^(ACTION|ACAO|CORRECAO)$/, 'action'],
@@ -209,9 +268,9 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
   const issues: string[] = [];
   const r: ParsedServiceReport = {
     isServiceReport: false, detectionScore: 0,
-    operator: null, serviceOrder: null, date: null, registration: null,
+    operator: null, provider: null, base: null, serviceOrder: null, date: null, registration: null,
     aircraftType: null, flight: null, origin: null, destination: null,
-    fuelKg: null, position: null, landingTime: null, takeoffTime: null,
+    fuelKg: null, position: null, landingTime: null, takeoffTime: null, entryTime: null, exitTime: null, overtimeMinutes: null,
     checkType: null, report: null, action: null, tools: null,
     technicians: [], oil: [], openHils: [], closedHils: [],
     issues, rawText,
@@ -233,14 +292,22 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
       }
       // Primeira linha sem rótulo com cara de operadora ("EUROATLANTIC/IMPACTO AVIATION").
       if (idx === 0 && !r.operator && /[A-Z]{3,}/.test(ascii(line)) && !/\d{2}:\d{2}/.test(line)) {
-        r.operator = line;
+        const op = normalizeOperator(line);
+        r.operator = op.operator; r.provider = op.provider;
       }
       return;
     }
     const { field, value } = pair;
     if (field !== 'technician') lastTechnician = null;
     switch (field) {
-      case 'operator': r.operator = isNil(value) ? null : value; break;
+      case 'operator': {
+        const op = normalizeOperator(value);
+        r.operator = op.operator; if (op.provider) r.provider = op.provider;
+        break;
+      }
+      case 'base': { const b = ascii(value).match(/\b([A-Z]{3})\b/)?.[1]; r.base = b && KNOWN_BASES.has(b) ? b : null; break; }
+      case 'entry': r.entryTime = isNil(value) ? null : parseTime(value, 'entrada', issues); break;
+      case 'exit': r.exitTime = isNil(value) ? null : parseTime(value, 'saída', issues); break;
       case 'serviceOrder': {
         const m = ascii(value).match(/([A-Z]{2,4}\s?\d{3,6}(?:\/\d{2,4})?|\d{3,6}\/\d{2,4})/);
         r.serviceOrder = m ? m[1].replace(/\s+/g, '') : (isNil(value) ? null : ascii(value));
@@ -248,14 +315,16 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
       }
       case 'date': r.date = isNil(value) ? null : parseDate(value, issues); break;
       case 'registration': {
-        const m = ascii(value).match(/\b([A-Z]{1,2}-[A-Z]{3,5}|[A-Z]{2}[A-Z]{3})\b/);
+        const m = ascii(value).replace(/\s+/g, '').match(/\b([A-Z0-9]{1,2}-[A-Z0-9]{3,5}|[A-Z]{2}\d{3,4}[A-Z]?|N\d{1,5}[A-Z]{0,2}|[A-Z]{2}[A-Z]{3})\b/);
         r.registration = m ? m[1] : null;
         if (!m && !isNil(value)) issues.push(`matrícula ilegível: "${value}"`);
         break;
       }
       case 'aircraftType': r.aircraftType = isNil(value) ? null : ascii(value).replace(/\s+/g, ''); break;
       case 'flight': {
-        const m = ascii(value).match(/\b([A-Z]{2}\s?\d{3,4}[A-Z]?)\b/);
+        const fv = ascii(value).replace(/^[:\-\s]+/, '');
+        if (fv === 'SOLO') { r.flight = 'SOLO'; break; } // voo solo, sem número: preserva, não é erro
+        const m = fv.match(/\b([A-Z]{2,3}\s?\d{1,4}[A-Z]?)\b/);
         r.flight = m ? m[1].replace(/\s+/g, '') : null;
         if (!m && !isNil(value)) issues.push(`voo ilegível: "${value}"`);
         break;
@@ -270,21 +339,41 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
       case 'destination': { const m = ascii(value).match(/\b([A-Z]{3})\b/); r.destination = m ? m[1] : null; break; }
       case 'fuel': r.fuelKg = isNil(value) ? null : parseFuel(value, issues); break;
       case 'position': r.position = isNil(value) ? null : ascii(value).split(/\s+/)[0]; break;
-      case 'landing': r.landingTime = isNil(value) ? null : parseTime(value, 'pouso', issues); break;
-      case 'takeoff': r.takeoffTime = isNil(value) ? null : parseTime(value, 'decolagem', issues); break;
+      case 'landing': r.landingTime = isNil(value) || ascii(value).replace(/^[:\-\s]+/, '') === 'SOLO' ? null : parseTime(value, 'pouso', issues); break;
+      case 'takeoff': r.takeoffTime = isNil(value) || ascii(value).replace(/^[:\-\s]+/, '') === 'SOLO' ? null : parseTime(value, 'decolagem', issues); break;
       case 'check': r.checkType = isNil(value) ? null : ascii(value).split(/\s+/)[0]; break;
       case 'report': r.report = isNil(value) ? null : value; break;
       case 'action': r.action = isNil(value) ? null : value; break;
       case 'tools': r.tools = isNil(value) ? null : value; break;
       case 'technician': {
         if (isNil(value)) break;
-        const [namePart, rolePart] = value.split(/\s+[-–]\s+/);
-        const tech: ServiceReportTechnician = {
-          name: namePart.trim(),
-          role: rolePart ? rolePart.trim() : null,
-        };
-        r.technicians.push(tech);
-        lastTechnician = tech.role ? null : tech;
+        // Equipe numa linha só: "A 07:00, B 07:00-17:00 HE 2:00"
+        const segments = value.split(/\s*,\s*/).filter(Boolean);
+        for (const seg of segments) {
+          let rest = ` ${seg} `;
+          let overtimeMinutes: number | undefined;
+          const he = rest.match(/\bH\.?E\.?\s*:?\s*(\d{1,2})[:hH](\d{2})?/i);
+          if (he) {
+            overtimeMinutes = Number(he[1]) * 60 + Number(he[2] ?? 0);
+            rest = rest.replace(he[0], ' ');
+          }
+          const times = [...rest.matchAll(/\b(\d{1,2})[:hH](\d{2})\b/g)]
+            .map((t) => fmtTime(Number(t[1]), Number(t[2])))
+            .filter((t): t is string => !!t);
+          rest = rest.replace(/\b\d{1,2}[:hH]\d{2}\b/g, ' ');
+          const [namePart, rolePart] = rest.split(/\s+[-–\/]\s*/);
+          const name = ascii(namePart).replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+          if (!name) continue;
+          const tech: ServiceReportTechnician = {
+            name,
+            role: rolePart && ascii(rolePart).trim() ? rolePart.trim() : null,
+          };
+          if (times[0]) tech.startTime = times[0];
+          if (times[1]) tech.endTime = times[1];
+          if (overtimeMinutes !== undefined) tech.overtimeMinutes = overtimeMinutes;
+          r.technicians.push(tech);
+          lastTechnician = tech.role ? null : tech;
+        }
         break;
       }
       case 'oil': r.oil = parseOil(value); break;
@@ -292,6 +381,19 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
       case 'closedHils': r.closedHils = parseHils(value); break;
     }
   });
+
+  // Base pelo prefixo da OS (VCP9466/26, GRU7630/26), só se conhecida.
+  if (!r.base && r.serviceOrder) {
+    const prefix = r.serviceOrder.match(/^([A-Z]{3})\d/)?.[1];
+    if (prefix && KNOWN_BASES.has(prefix)) r.base = prefix;
+  }
+  // Entrada/saída do turno pelos horários da equipe, quando sem rótulo próprio.
+  const starts = r.technicians.map((t) => t.startTime).filter(Boolean).sort() as string[];
+  const ends = r.technicians.map((t) => t.endTime).filter(Boolean).sort() as string[];
+  if (!r.entryTime && starts.length) r.entryTime = starts[0];
+  if (!r.exitTime && ends.length) r.exitTime = ends[ends.length - 1];
+  const heTotal = r.technicians.reduce((acc, t) => acc + (t.overtimeMinutes ?? 0), 0);
+  if (heTotal > 0) r.overtimeMinutes = heTotal;
 
   // Detecção: conversa comum não acumula OS + matrícula/voo/HIL/check.
   let score = 0;

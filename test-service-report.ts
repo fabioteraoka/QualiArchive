@@ -124,6 +124,46 @@ assert.ok(incerto.issues.some((i) => i.includes('sem unidade')));
 const conversa = parseServiceReport('bom dia pessoal, alguem viu a OS de ontem?\nvaleu!');
 assert.equal(conversa.isServiceReport, false);
 
+
+// Exemplos reais de incerteza relatados em 20/12/2026 (nomes como vieram).
+const INTUITIVO = `AVION EXPRES/IMPACTO AVIATION
+OS: VCP9467/26
+DATA: 20/DEC/2026
+MATRICULA: PR-ABC
+VOO: SOLO
+POUSO: : SOLO
+CHECK: TRANSIT
+TEC1: Petrella 10:00 /15:00
+TEC2: Jorge 10:00 / 15:00`;
+const it1 = parseServiceReport(INTUITIVO);
+assert.equal(it1.operator, 'AVION EXPRESS');
+assert.equal(it1.provider, 'IMPACTO AVIATION');
+assert.equal(it1.base, 'VCP');
+assert.equal(it1.flight, 'SOLO');
+assert.equal(it1.landingTime, null);
+assert.deepEqual(it1.technicians.map((t) => t.name), ['PETRELLA', 'JORGE']);
+assert.equal(it1.entryTime, '10:00');
+assert.equal(it1.exitTime, '15:00');
+assert.deepEqual(it1.issues, []);
+
+const INTUITIVO2 = `KOREAN AIR CARGO/IMPACTO AVIATION
+OS: GRU8001/26
+DATA: 20/DEC/2026
+MATRICULA: HL8005
+VOO: KAL 274
+CHECK: TRANSIT
+EQUIPE: FÁBIO 07:00, KESLEY 07:00, GARCEZ 07:00- 17:00 HE 2:00`;
+const it2 = parseServiceReport(INTUITIVO2);
+assert.equal(it2.operator, 'KOREAN AIR CARGO');
+assert.equal(it2.base, 'GRU');
+assert.equal(it2.registration, 'HL8005');
+assert.equal(it2.flight, 'KAL274');
+assert.deepEqual(it2.technicians.map((t) => t.name), ['FABIO', 'KESLEY', 'GARCEZ']);
+assert.equal(it2.entryTime, '07:00');
+assert.equal(it2.exitTime, '17:00');
+assert.equal(it2.overtimeMinutes, 120);
+assert.deepEqual(it2.issues, []);
+
 // Captura + idempotência + pacote, com store simulado.
 class FakeStore implements PassageStateStore, ServiceReportStore {
   reports = new Map<string, ServiceReportRecord>();
@@ -203,6 +243,8 @@ async function main() {
   assert.equal(pkg.items[0].matricula, 'CS-TSW');
   assert.equal(pkg.items[0].data, '2026-12-18');
   assert.equal(typeof pkg.items[0].uncertain, 'boolean');
+  assert.equal(pkg.items[0].base, 'VCP');
+  assert.equal(pkg.items[0].empresa, 'OPERADORA EXEMPLO');
 
   // Pacote salvo no Drive: conferido, idempotente, sem marcar ENVIADO.
   const saved = await service.saveServiceReportPackageToDrive();
