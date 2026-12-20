@@ -1,0 +1,192 @@
+/**
+ * Testes da leitura de textos de atendimento (parser + captura + pacote).
+ * Nomes fictícios. Rodar: npx tsx test-service-report.ts
+ */
+import assert from 'assert';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import {
+  parseServiceReport,
+  serviceReportIdempotencyKey,
+  serviceReportDocumentTerms,
+} from './server/passage/serviceReportParser';
+import { PassageService } from './server/passage/passageService';
+import {
+  PassageGroup,
+  PassageQueueItem,
+  PassageStateStore,
+  ServiceReportRecord,
+  ServiceReportStore,
+} from './server/passage/types';
+
+// Exemplo no formato real, com nomes fictícios.
+const EXEMPLO = `OPERADORA EXEMPLO/IMPACTO AVIATION
+OS:   VCP9466/26
+DATA..... 18/DEC/2026
+MATRÍCULA CS-TSW
+A/C...............: B777
+VOO............:- AD8752
+ORIG/DEST...  VCP/LIS
+COMB KG....:- 75T
+POSIÇÃO......:- A02
+POUSO.. 21:16
+DECOLOU...: 00:17
+CHECK........: T1
+REPORT: NULL
+ACTION: NULL
+TOOLS....: NULL
+
+TEC1: SILVA
+Atendimento
+TEC2: SOUZA
+Atendimento
+
+OLEO: ENG1: 3QT   ENG2: 4QT
+
+HILs ABERTAS: 234/26 - C187/26
+HILs ENCERRADAS: NILL`;
+
+const p = parseServiceReport(EXEMPLO);
+assert.equal(p.isServiceReport, true);
+assert.equal(p.serviceOrder, 'VCP9466/26');
+assert.equal(p.date, '2026-12-18');
+assert.equal(p.registration, 'CS-TSW');
+assert.equal(p.aircraftType, 'B777');
+assert.equal(p.flight, 'AD8752');
+assert.equal(p.origin, 'VCP');
+assert.equal(p.destination, 'LIS');
+assert.equal(p.fuelKg, 75000);
+assert.equal(p.position, 'A02');
+assert.equal(p.landingTime, '21:16');
+assert.equal(p.takeoffTime, '00:17');
+assert.equal(p.checkType, 'T1');
+assert.equal(p.report, null);
+assert.equal(p.action, null);
+assert.equal(p.tools, null);
+assert.deepEqual(p.technicians, [
+  { name: 'SILVA', role: 'Atendimento' },
+  { name: 'SOUZA', role: 'Atendimento' },
+]);
+assert.deepEqual(p.oil, [
+  { engine: 1, quarts: 3 },
+  { engine: 2, quarts: 4 },
+]);
+assert.deepEqual(p.openHils, ['234/26', 'C187/26']);
+assert.deepEqual(p.closedHils, []);
+assert.deepEqual(p.issues, []);
+assert.equal(
+  serviceReportIdempotencyKey(p, 'msg1'),
+  'os:VCP9466/26|2026-12-18|CS-TSW'
+);
+assert.deepEqual(serviceReportDocumentTerms(p).sort(), ['187', '234', '9466']);
+
+// Variante: ordem trocada, abreviações, DEZ, kg com milhar, NIL, técnico com papel inline.
+const VARIANTE = `matricula: pr-xyz; voo: la1234; data: 02/dez/26
+os vcp1234/26
+combustivel: 12.500 kg
+pouso 0930
+decolagem: 11h05
+check: daily
+report: luz de taxi inoperante
+action: lampada substituida
+tools: nil
+tec1: COSTA - Atendimento
+oleo eng2 5qt eng1 4qt
+hils abertas: nil
+hils fechadas: 100/26, C 101 26`;
+const v = parseServiceReport(VARIANTE);
+assert.equal(v.isServiceReport, true);
+assert.equal(v.registration, 'PR-XYZ');
+assert.equal(v.flight, 'LA1234');
+assert.equal(v.date, '2026-12-02');
+assert.equal(v.serviceOrder, 'VCP1234/26');
+assert.equal(v.fuelKg, 12500);
+assert.equal(v.landingTime, '09:30');
+assert.equal(v.takeoffTime, '11:05');
+assert.equal(v.checkType, 'DAILY');
+assert.equal(v.report, 'luz de taxi inoperante');
+assert.equal(v.tools, null);
+assert.deepEqual(v.technicians, [{ name: 'COSTA', role: 'Atendimento' }]);
+assert.deepEqual(v.oil, [
+  { engine: 1, quarts: 4 },
+  { engine: 2, quarts: 5 },
+]);
+assert.deepEqual(v.openHils, []);
+assert.deepEqual(v.closedHils, ['100/26', 'C101/26']);
+
+// Combustível sem unidade e pequeno: incerto, marcado, nunca chutado.
+const incerto = parseServiceReport(EXEMPLO.replace('75T', '75'));
+assert.equal(incerto.fuelKg, null);
+assert.ok(incerto.issues.some((i) => i.includes('sem unidade')));
+
+// Conversa comum não é relatório.
+const conversa = parseServiceReport('bom dia pessoal, alguem viu a OS de ontem?\nvaleu!');
+assert.equal(conversa.isServiceReport, false);
+
+// Captura + idempotência + pacote, com store simulado.
+class FakeStore implements PassageStateStore, ServiceReportStore {
+  reports = new Map<string, ServiceReportRecord>();
+  async init() {}
+  async upsertGroup(_g: PassageGroup) {}
+  async listGroups() { return []; }
+  async registerReceived(item: PassageQueueItem) { return item; }
+  async getQueueItem() { return undefined; }
+  async updateQueueItem() {}
+  async listQueueItems() { return []; }
+  async getMeta() { return undefined; }
+  async setMeta() {}
+  async upsertServiceReport(record: ServiceReportRecord) {
+    const existing = this.reports.get(record.idempotencyKey);
+    if (existing) return { record: existing, deduplicated: true };
+    this.reports.set(record.idempotencyKey, record);
+    return { record, deduplicated: false };
+  }
+  async listServiceReports(status?: ServiceReportRecord['status']) {
+    return [...this.reports.values()].filter((r) => !status || r.status === status);
+  }
+  async findArchivedDocuments(_groupJid: string, terms: string[]) {
+    assert.ok(terms.includes('9466'));
+    return [{ messageId: 'doc1', fileName: 'OS 9466 TSW.pdf', remotePath: 'grupo/2026/12/19/OS 9466 TSW.pdf' }];
+  }
+}
+
+async function main() {
+  const store = new FakeStore();
+  const service = new PassageService(
+    store,
+    { async putIfAbsent() { throw new Error('não usado'); }, async stat() { return undefined; } },
+    fs.mkdtempSync(path.join(os.tmpdir(), 'qualiarchive-sr-'))
+  );
+  const input = {
+    messageId: 'msg-1', groupJid: '123@g.us', groupName: 'Grupo Teste',
+    senderId: '5511', senderName: 'Mecânico Teste',
+    receivedAt: '2026-12-19T01:00:00.000Z', text: EXEMPLO,
+  };
+  const first = await service.captureTextMessage(input);
+  assert.ok(first && !first.deduplicated);
+  assert.equal(first.record.status, 'PENDENTE_ENVIO');
+  assert.equal(first.record.linkedDocuments.length, 1);
+
+  // Reenvio com outra mensagem e formatação: mesma chave, não duplica.
+  const again = await service.captureTextMessage({ ...input, messageId: 'msg-2' });
+  assert.ok(again && again.deduplicated);
+  assert.equal(store.reports.size, 1);
+
+  // Conversa comum: nada gravado.
+  const chat = await service.captureTextMessage({ ...input, messageId: 'msg-3', text: 'valeu pessoal' });
+  assert.equal(chat, null);
+  assert.equal(store.reports.size, 1);
+
+  const pkg = await service.exportServiceReportPackage();
+  assert.equal(pkg.format, 'qualiarchive-passagem-v1');
+  assert.equal(pkg.count, 1);
+  assert.equal(pkg.records[0].idempotencyKey, 'os:VCP9466/26|2026-12-18|CS-TSW');
+  assert.equal((pkg.records[0].normalized as any).fuelKg, 75000);
+  assert.ok(pkg.records[0].rawText.includes('VCP9466/26'));
+  assert.equal(pkg.records[0].linkedDocuments[0].fileName, 'OS 9466 TSW.pdf');
+
+  console.log('PASS test-service-report: parser, variantes, incerteza marcada, captura idempotente, pacote exportável');
+}
+
+main().catch((err) => { console.error(err); process.exit(1); });

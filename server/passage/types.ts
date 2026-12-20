@@ -84,6 +84,49 @@ export interface PassageFileStore {
   stat(idempotencyKey: string): Promise<StoredFileInfo | undefined>;
 }
 
+/**
+ * Registro normalizado de texto de atendimento (mecânicos nos grupos),
+ * aguardando envio/importação na Passagem de Serviço. O texto bruto vai
+ * junto: a interpretação completa é do leitor existente da Passagem.
+ */
+export interface ServiceReportRecord {
+  /** OS+data+matrícula (ou msg:<messageId> sem os três campos). */
+  idempotencyKey: string;
+  messageId: string;
+  groupJid: string;
+  groupName: string;
+  senderId: string;
+  senderName: string;
+  receivedAt: string;
+  serviceOrder: string | null;
+  reportDate: string | null;
+  registration: string | null;
+  /** PENDENTE_ENVIO: pronto para a Passagem importar. REVISAO: issues a conferir. */
+  status: 'PENDENTE_ENVIO' | 'REVISAO' | 'ENVIADO';
+  /** Campos normalizados (ParsedServiceReport sem rawText). */
+  payload: Record<string, unknown>;
+  rawText: string;
+  issues: string[];
+  /** Documentos arquivados da mesma OS/HILs encontrados na fila. */
+  linkedDocuments: { messageId: string; fileName: string; remotePath?: string | null }[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Persistência dos registros de texto; implementada pelo Neon. */
+export interface ServiceReportStore {
+  /** Insere se a chave não existir; devolve o existente sem duplicar. */
+  upsertServiceReport(
+    record: ServiceReportRecord
+  ): Promise<{ record: ServiceReportRecord; deduplicated: boolean }>;
+  listServiceReports(status?: ServiceReportRecord['status']): Promise<ServiceReportRecord[]>;
+  /** Arquivos arquivados cujo nome contém algum termo (OS/HIL), mesmo grupo. */
+  findArchivedDocuments(
+    groupJid: string,
+    terms: string[]
+  ): Promise<{ messageId: string; fileName: string; remotePath?: string | null }[]>;
+}
+
 export interface PassageResult {
   messageId: string;
   status: PassageStatus;
@@ -94,4 +137,11 @@ export interface PassageResult {
   /** true quando já estava arquivado e nada foi refeito. */
   deduplicated: boolean;
   error?: string;
+  /**
+   * DOWNLOAD: falhou ao baixar do WhatsApp (ex.: Media MAC mismatch) —
+   * retry limitado e falha visível pedindo reenvio, sem loop infinito.
+   * UPLOAD: arquivo já baixado, falhou ao arquivar no destino — item
+   * pendente com temporário preservado, retoma sozinho até arquivar.
+   */
+  errorKind?: 'DOWNLOAD' | 'UPLOAD';
 }

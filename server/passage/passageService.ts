@@ -7,7 +7,15 @@ import {
   PassageQueueItem,
   PassageResult,
   PassageStateStore,
+  ServiceReportRecord,
+  ServiceReportStore,
 } from './types';
+import {
+  parseServiceReport,
+  serviceReportDocumentTerms,
+  serviceReportIdempotencyKey,
+} from './serviceReportParser';
+import { buildServiceReportPackage, ServiceReportPackage } from './serviceReportPackage';
 
 export const SESSION_SNAPSHOT_META_KEY = 'baileys-session-snapshot-v1';
 
@@ -138,13 +146,16 @@ export class PassageService {
       `${sanitizeSegment(media.messageId, 'msg')}-${sanitizeSegment(media.fileName, 'arquivo')}`
     );
 
+    // Fase do erro separa download (WhatsApp) de upload (destino): só
+    // upload vira pendente que retoma sozinho; download tem retry limitado.
+    let phase: 'DOWNLOAD' | 'UPLOAD' = 'DOWNLOAD';
     try {
       // Retry após falha de upload reusa o temporário preservado: a mídia
       // pode ter expirado no WhatsApp, e a única cópia está aqui.
-      const buffer =
-        fs.existsSync(tempPath) && fs.statSync(tempPath).size > 0
-          ? fs.readFileSync(tempPath)
-          : await download();
+      const hasTemp = fs.existsSync(tempPath) && fs.statSync(tempPath).size > 0;
+      if (hasTemp) phase = 'UPLOAD';
+      const buffer = hasTemp ? fs.readFileSync(tempPath) : await download();
+      phase = 'UPLOAD';
       if (!buffer || buffer.length === 0) {
         throw new Error('Download retornou buffer vazio.');
       }
@@ -201,7 +212,11 @@ export class PassageService {
         deduplicated: stored.alreadyExisted,
       };
     } catch (err: any) {
-      const message = err?.message || String(err);
+      const raw = err?.message || String(err);
+      const message =
+        phase === 'DOWNLOAD'
+          ? `Falha no download do WhatsApp: ${raw}`
+          : `Falha no arquivamento definitivo (upload): ${raw}`;
       // PENDENTE visível e retomável; temporário NÃO é apagado aqui.
       await this.state.updateQueueItem(media.messageId, {
         status: 'PENDENTE',
@@ -213,8 +228,74 @@ export class PassageService {
         status: 'PENDENTE',
         deduplicated: false,
         error: message,
+        errorKind: phase,
       };
     }
+  }
+
+  /**
+   * Texto de grupo autorizado: se tiver cara de relatório de atendimento,
+   * normaliza, liga aos documentos arquivados da mesma OS/HILs e persiste
+   * na fila de envio para a Passagem de Serviço (pacote exportável, sem
+   * integração direta). Conversa comum devolve null e nada é gravado.
+   */
+  async captureTextMessage(input: {
+    messageId: string;
+    groupJid: string;
+    groupName: string;
+    senderId: string;
+    senderName: string;
+    receivedAt: string;
+    text: string;
+  }): Promise<{ record: ServiceReportRecord; deduplicated: boolean } | null> {
+    const parsed = parseServiceReport(input.text);
+    if (!parsed.isServiceReport) return null;
+    const store = this.state as Partial<ServiceReportStore>;
+    if (typeof store.upsertServiceReport !== 'function') {
+      throw new Error('Estado externo sem suporte a registros de texto (ServiceReportStore).');
+    }
+    const linkedDocuments =
+      typeof store.findArchivedDocuments === 'function'
+        ? await store.findArchivedDocuments(
+            input.groupJid,
+            serviceReportDocumentTerms(parsed)
+          ).catch(() => [])
+        : [];
+    const { rawText: _raw, ...payload } = parsed;
+    const now = new Date().toISOString();
+    return store.upsertServiceReport({
+      idempotencyKey: serviceReportIdempotencyKey(parsed, input.messageId),
+      messageId: input.messageId,
+      groupJid: input.groupJid,
+      groupName: input.groupName,
+      senderId: input.senderId,
+      senderName: input.senderName,
+      receivedAt: input.receivedAt,
+      serviceOrder: parsed.serviceOrder,
+      reportDate: parsed.date,
+      registration: parsed.registration,
+      status: parsed.issues.length > 0 ? 'REVISAO' : 'PENDENTE_ENVIO',
+      payload: payload as unknown as Record<string, unknown>,
+      rawText: input.text,
+      issues: parsed.issues,
+      linkedDocuments,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  /** Pacote JSON dos registros aguardando envio/revisão, para importar na Passagem. */
+  async exportServiceReportPackage(): Promise<ServiceReportPackage> {
+    const store = this.state as Partial<ServiceReportStore>;
+    if (typeof store.listServiceReports !== 'function') {
+      throw new Error('Estado externo sem suporte a registros de texto (ServiceReportStore).');
+    }
+    const pending = await store.listServiceReports('PENDENTE_ENVIO');
+    const review = await store.listServiceReports('REVISAO');
+    const records = [...pending, ...review].sort((a, b) =>
+      a.receivedAt.localeCompare(b.receivedAt)
+    );
+    return buildServiceReportPackage(records);
   }
 
   async listAllGroups(): Promise<PassageGroup[]> {

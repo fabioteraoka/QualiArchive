@@ -7,6 +7,8 @@ import { passageMissingEnv } from './runtime';
 
 export * from './types';
 export * from './passageService';
+export * from './serviceReportParser';
+export * from './serviceReportPackage';
 export { NeonStateStore } from './neonStateStore';
 export { DriveFileStore } from './driveFileStore';
 export * from './runtime';

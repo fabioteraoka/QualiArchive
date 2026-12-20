@@ -7,6 +7,7 @@ import {
   MinimalMediaMessageData,
 } from '../src/types';
 import { getPassageState } from './passage/runtime';
+import { downloadMediaWithRecovery } from './mediaDownload';
 
 export const MAX_CONCURRENT_DOWNLOADS = 2;
 export const MAX_ATTEMPTS = 3;
@@ -251,15 +252,47 @@ export class PreservationQueueService {
           throw new Error('Metadados mínimos de mídia ausentes para download.');
         }
         const msgToDownload = prepareMessageForDownload(rawMsg);
-        buffer = (await downloadMediaMessage(
-          msgToDownload as any,
-          'buffer',
-          {},
+        // Recuperação de mídia: re-download 3x; persistindo MAC mismatch/
+        // CDN, pede reupload ao remetente (link/chave novos) e baixa de
+        // novo. Sem isso o item prendia em retry infinito (ver mediaDownload).
+        buffer = await downloadMediaWithRecovery(
+          async (msg: any) =>
+            (await downloadMediaMessage(msg, 'buffer', {}, {
+              logger: pino({ level: 'silent' }) as any,
+              reuploadRequest: this.sock?.updateMediaMessage as any,
+            })) as Buffer,
+          msgToDownload,
+          this.sock?.updateMediaMessage
+            ? async (msg: any) => this.sock!.updateMediaMessage(msg)
+            : null,
           {
-            logger: pino({ level: 'silent' }) as any,
-            reuploadRequest: this.sock?.updateMediaMessage as any,
+            onEvent: (event) => {
+              if (event.type === 'reupload-requested') {
+                console.warn(`[Queue] pedindo reupload ao remetente messageId=${messageId}: ${event.error}`);
+                db.addLog({
+                  step: 'FILA_REUPLOAD_SOLICITADO',
+                  message: `Download de '${item.fileName}' falhou (${event.error}); pedindo reupload ao remetente pelo WhatsApp para baixar com link/chave novos.`,
+                  level: 'WARN',
+                  groupId: item.groupId,
+                  groupName: item.groupName,
+                  details: { messageId, fileName: item.fileName, error: event.error },
+                });
+              } else if (event.type === 'reupload-failed') {
+                console.warn(`[Queue] reupload não atendido messageId=${messageId}: ${event.error}`);
+                db.addLog({
+                  step: 'FILA_REUPLOAD_FALHOU',
+                  message: `Reupload de '${item.fileName}' não foi atendido (${event.error}); item segue registrado, sem descarte.`,
+                  level: 'WARN',
+                  groupId: item.groupId,
+                  groupName: item.groupName,
+                  details: { messageId, fileName: item.fileName, error: event.error },
+                });
+              } else {
+                console.warn(`[Queue] re-download messageId=${messageId} após tentativa ${event.attempt}: ${event.error}`);
+              }
+            },
           }
-        )) as Buffer;
+        );
       }
       if (!buffer || buffer.length === 0) {
         throw new Error('Buffer de mídia retornado está vazio.');
@@ -297,8 +330,19 @@ export class PreservationQueueService {
           status: 'PENDENTE' as const,
           deduplicated: false,
           error: err?.message || String(err),
+          errorKind: 'UPLOAD' as const,
         }));
         if (result.status !== 'ARQUIVADO') {
+          if (result.errorKind === 'DOWNLOAD') {
+            // Download (WhatsApp) ≠ upload (destino): retry limitado e
+            // falha visível pedindo reenvio — nunca loop infinito nem
+            // aviso de "disco/permissão" para erro de mídia.
+            const downloadErr: any = new Error(
+              result.error || 'Falha no download do WhatsApp.'
+            );
+            downloadErr.code = 'DOWNLOAD_FAILED';
+            throw downloadErr;
+          }
           const pendingErr: any = new Error(
             `Arquivo aguardando arquivamento definitivo (passagem): ${result.error || 'falha no upload'}`
           );
@@ -370,8 +414,10 @@ export class PreservationQueueService {
           : `Aguardando disco/permissão para arquivar (tentativa ${currentAttempt}, nova em ${Math.round(delayMs / 1000)}s): ${errMsg}`;
         console.warn(`[Queue] ${err?.code === 'PASSAGE_PENDING' ? 'arquivamento definitivo pendente' : 'disco/permissão indisponível'}; item permanece QUEUED messageId=${messageId}: ${errMsg}`);
         db.addLog({
-          step: 'FILA_AGUARDANDO_DISCO',
-          message: `Arquivo '${item.fileName}' aguardando disco/permissão; não foi descartado e retomará sozinho. ${errMsg}`,
+          step: err?.code === 'PASSAGE_PENDING' ? 'PASSAGEM_PENDENTE_UPLOAD' : 'FILA_AGUARDANDO_DISCO',
+          message: err?.code === 'PASSAGE_PENDING'
+            ? `Arquivo '${item.fileName}' já baixado, aguardando arquivamento definitivo no destino; não foi descartado e retomará sozinho. ${errMsg}`
+            : `Arquivo '${item.fileName}' aguardando disco/permissão; não foi descartado e retomará sozinho. ${errMsg}`,
           level: 'WARN',
           groupId: item.groupId,
           groupName: item.groupName,
@@ -387,7 +433,25 @@ export class PreservationQueueService {
           this.processQueue().catch(() => {});
         }, delayMs);
         timer.unref?.();
-      } else if (isCdnExpired) {
+      } else if (err?.code === 'DOWNLOAD_FAILED' && currentAttempt >= MAX_ATTEMPTS) {
+        // Download esgotou re-download + reupload: falha VISÍVEL, registro
+        // preservado na fila e no estado externo — pedir reenvio no grupo.
+        // Nada é descartado em silêncio; retryFailed reenfileira quando quiser.
+        const friendlyError = `${errMsg} Tentativas esgotadas (re-download e reupload automático). Arquivo não descartado: registro preservado, pedir reenvio no grupo.`;
+        console.warn(`[Queue] download esgotado messageId=${messageId} (${item.fileName}): ${errMsg}`);
+        db.addLog({
+          step: 'FILA_FALHA_DOWNLOAD',
+          message: `Download de '${item.fileName}' não concluído após ${MAX_ATTEMPTS} tentativas com re-download e reupload automático: ${errMsg} Arquivo não descartado; pedir reenvio no grupo.`,
+          level: 'WARN',
+          groupId: item.groupId,
+          groupName: item.groupName,
+          details: { messageId, fileName: item.fileName, originalError: errMsg },
+        });
+        await db.updateQueueItemStatus(messageId, 'FAILED', {
+          attempts: currentAttempt,
+          lastError: friendlyError,
+        });
+      } else if (isCdnExpired && err?.code !== 'DOWNLOAD_FAILED') {
         const friendlyError = 'Mídia expirada nos servidores do WhatsApp (CDN 404). Reenvio necessário pelo remetente.';
         console.warn(`[Queue] media expired on WhatsApp CDN for messageId=${messageId} (${item.fileName})`);
         db.addLog({

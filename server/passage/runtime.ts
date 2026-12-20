@@ -194,6 +194,23 @@ export class PassageRuntime {
     return this.service.pendingItems();
   }
 
+  /** Texto de atendimento -> registro normalizado na fila da Passagem. */
+  async captureTextMessage(input: {
+    messageId: string;
+    groupJid: string;
+    groupName: string;
+    senderId: string;
+    senderName: string;
+    receivedAt: string;
+    text: string;
+  }) {
+    return this.service.captureTextMessage(input);
+  }
+
+  async exportServiceReportPackage() {
+    return this.service.exportServiceReportPackage();
+  }
+
   /** Snapshot da sessão com debounce: creds.update dispara muitas vezes. */
   scheduleSessionSnapshot(authDir: string): void {
     this.snapshotDirtyDir = authDir;

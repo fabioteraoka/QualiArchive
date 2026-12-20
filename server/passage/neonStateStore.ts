@@ -3,6 +3,8 @@ import {
   PassageQueueItem,
   PassageStateStore,
   PassageStatus,
+  ServiceReportRecord,
+  ServiceReportStore,
 } from './types';
 
 type FetchFn = typeof fetch;
@@ -15,7 +17,7 @@ type FetchFn = typeof fetch;
  * NÃO testado contra um Neon real: exige a conta/projeto do Fabio.
  * A lógica de SQL é coberta por teste com fetch simulado.
  */
-export class NeonStateStore implements PassageStateStore {
+export class NeonStateStore implements PassageStateStore, ServiceReportStore {
   private endpoint: string;
 
   constructor(
@@ -76,6 +78,26 @@ export class NeonStateStore implements PassageStateStore {
         remote_id TEXT,
         last_error TEXT,
         raw_message_data JSONB,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+    await this.query(`
+      CREATE TABLE IF NOT EXISTS qualiarchive_service_reports (
+        idempotency_key TEXT PRIMARY KEY,
+        message_id TEXT NOT NULL,
+        group_jid TEXT NOT NULL,
+        group_name TEXT NOT NULL DEFAULT '',
+        sender_id TEXT NOT NULL DEFAULT '',
+        sender_name TEXT NOT NULL DEFAULT '',
+        received_at TIMESTAMPTZ NOT NULL,
+        service_order TEXT,
+        report_date DATE,
+        registration TEXT,
+        status TEXT NOT NULL DEFAULT 'PENDENTE_ENVIO',
+        payload JSONB NOT NULL,
+        raw_text TEXT NOT NULL,
+        issues JSONB NOT NULL DEFAULT '[]',
+        linked_documents JSONB NOT NULL DEFAULT '[]',
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
       )`);
@@ -173,6 +195,67 @@ export class NeonStateStore implements PassageStateStore {
     return rows.map(rowToItem);
   }
 
+  async upsertServiceReport(
+    record: ServiceReportRecord
+  ): Promise<{ record: ServiceReportRecord; deduplicated: boolean }> {
+    const rows = await this.query<any>(
+      `INSERT INTO qualiarchive_service_reports
+         (idempotency_key, message_id, group_jid, group_name, sender_id, sender_name,
+          received_at, service_order, report_date, registration, status,
+          payload, raw_text, issues, linked_documents)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       ON CONFLICT (idempotency_key) DO NOTHING
+       RETURNING *`,
+      [
+        record.idempotencyKey, record.messageId, record.groupJid, record.groupName,
+        record.senderId, record.senderName, record.receivedAt, record.serviceOrder,
+        record.reportDate, record.registration, record.status,
+        JSON.stringify(record.payload), record.rawText,
+        JSON.stringify(record.issues), JSON.stringify(record.linkedDocuments),
+      ]
+    );
+    if (rows.length > 0) return { record: rowToServiceReport(rows[0]), deduplicated: false };
+    const existing = await this.query<any>(
+      'SELECT * FROM qualiarchive_service_reports WHERE idempotency_key = $1',
+      [record.idempotencyKey]
+    );
+    if (!existing.length) throw new Error(`Registro ${record.idempotencyKey} sumiu após inserção.`);
+    return { record: rowToServiceReport(existing[0]), deduplicated: true };
+  }
+
+  async listServiceReports(
+    status?: ServiceReportRecord['status']
+  ): Promise<ServiceReportRecord[]> {
+    const rows = status
+      ? await this.query<any>(
+          'SELECT * FROM qualiarchive_service_reports WHERE status = $1 ORDER BY received_at',
+          [status]
+        )
+      : await this.query<any>(
+          'SELECT * FROM qualiarchive_service_reports ORDER BY received_at'
+        );
+    return rows.map(rowToServiceReport);
+  }
+
+  async findArchivedDocuments(
+    groupJid: string,
+    terms: string[]
+  ): Promise<{ messageId: string; fileName: string; remotePath?: string | null }[]> {
+    if (terms.length === 0) return [];
+    const rows = await this.query<any>(
+      `SELECT message_id, file_name, remote_path FROM qualiarchive_queue
+        WHERE group_jid = $1 AND status = 'ARQUIVADO'
+          AND file_name ~* ('(^|[^0-9])(' || $2 || ')([^0-9]|$)')
+        ORDER BY received_at`,
+      [groupJid, terms.join('|')]
+    );
+    return rows.map((r) => ({
+      messageId: r.message_id,
+      fileName: r.file_name,
+      remotePath: r.remote_path ?? null,
+    }));
+  }
+
   async getMeta(key: string): Promise<string | undefined> {
     const rows = await this.query<any>(
       'SELECT value FROM qualiarchive_meta WHERE key = $1',
@@ -188,6 +271,33 @@ export class NeonStateStore implements PassageStateStore {
       [key, value]
     );
   }
+}
+
+function rowToServiceReport(r: any): ServiceReportRecord {
+  return {
+    idempotencyKey: r.idempotency_key,
+    messageId: r.message_id,
+    groupJid: r.group_jid,
+    groupName: r.group_name || '',
+    senderId: r.sender_id || '',
+    senderName: r.sender_name || '',
+    receivedAt: new Date(r.received_at).toISOString(),
+    serviceOrder: r.service_order ?? null,
+    reportDate: r.report_date
+      ? new Date(r.report_date).toISOString().slice(0, 10)
+      : null,
+    registration: r.registration ?? null,
+    status: r.status,
+    payload: typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload,
+    rawText: r.raw_text,
+    issues: typeof r.issues === 'string' ? JSON.parse(r.issues) : r.issues || [],
+    linkedDocuments:
+      typeof r.linked_documents === 'string'
+        ? JSON.parse(r.linked_documents)
+        : r.linked_documents || [],
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
+  };
 }
 
 function rowToItem(r: any): PassageQueueItem {

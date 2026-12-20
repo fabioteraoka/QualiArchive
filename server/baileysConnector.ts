@@ -477,21 +477,60 @@ class BaileysConnector {
 
     const hasMedia = !!(docMsg || imageMsg || videoMsg || audioMsg);
 
-    // If text only, gracefully ignore (Item 4)
+    // Texto sem anexo: no fluxo de passagem, relatório de atendimento dos
+    // mecânicos vira registro normalizado para a Passagem de Serviço;
+    // conversa comum segue descartada. Passage off: comportamento intacto.
     if (!hasMedia) {
       if (authCheck.authorized) {
         const text =
           messageContent.conversation ||
           messageContent.extendedTextMessage?.text ||
           '';
-        db.addLog({
-          step: 'MENSAGEM_TEXTO',
-          message: `Mensagem de texto simples recebida no grupo '${authCheck.group?.name || remoteJid}'. Sem anexos. Descartada sem gerar documento.`,
-          level: 'INFO',
-          groupId: remoteJid,
-          groupName: authCheck.group?.name || remoteJid,
-          details: { textSnippet: text.slice(0, 40) },
-        });
+        const passage = getPassageState(db);
+        let captured = false;
+        if (passage.mode === 'on' && text && m.key.id) {
+          try {
+            const result = await passage.runtime.captureTextMessage({
+              messageId: m.key.id,
+              groupJid: remoteJid,
+              groupName: authCheck.group?.name || remoteJid,
+              senderId,
+              senderName,
+              receivedAt: m.messageTimestamp
+                ? new Date(Number(m.messageTimestamp) * 1000).toISOString()
+                : new Date().toISOString(),
+              text,
+            });
+            if (result) {
+              captured = true;
+              db.addLog({
+                step: 'PASSAGEM_TEXTO',
+                message: `Relatório de atendimento ${result.record.serviceOrder || '(sem OS)'} ${result.deduplicated ? 'já registrado (duplicata ignorada)' : 'registrado'} para a Passagem de Serviço (${result.record.status}${result.record.issues.length ? `, ${result.record.issues.length} ponto(s) para revisão` : ''}, ${result.record.linkedDocuments.length} documento(s) ligado(s)).`,
+                level: 'SUCCESS',
+                groupId: remoteJid,
+                groupName: authCheck.group?.name || remoteJid,
+              });
+            }
+          } catch (err: any) {
+            db.addLog({
+              step: 'PASSAGEM_TEXTO_ERRO',
+              message: `Falha ao registrar texto de atendimento: ${err?.message || err}`,
+              level: 'ERROR',
+              groupId: remoteJid,
+              groupName: authCheck.group?.name || remoteJid,
+            });
+          }
+        }
+        if (!captured) {
+          db.addLog({
+            step: 'MENSAGEM_TEXTO',
+            message: `Mensagem de texto simples recebida no grupo '${authCheck.group?.name || remoteJid}'. Sem anexos. Descartada sem gerar documento.`,
+            level: 'INFO',
+            groupId: remoteJid,
+            groupName: authCheck.group?.name || remoteJid,
+            details: { textSnippet: text.slice(0, 40) },
+          });
+        }
       }
       return;
     }
