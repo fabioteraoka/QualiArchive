@@ -45,10 +45,10 @@ export class DriveFileStore implements PassageFileStore {
   static fromEnv(fetchFn?: FetchFn): DriveFileStore {
     return new DriveFileStore(
       {
-        clientId: process.env.GOOGLE_DRIVE_CLIENT_ID || '',
-        clientSecret: process.env.GOOGLE_DRIVE_CLIENT_SECRET || '',
-        refreshToken: process.env.GOOGLE_DRIVE_REFRESH_TOKEN || '',
-        rootFolderName: process.env.GOOGLE_DRIVE_ROOT_FOLDER || 'QualiArchive',
+        clientId: (process.env.GOOGLE_DRIVE_CLIENT_ID || '').trim(),
+        clientSecret: (process.env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim(),
+        refreshToken: (process.env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim(),
+        rootFolderName: (process.env.GOOGLE_DRIVE_ROOT_FOLDER || 'QualiArchive').trim(),
       },
       fetchFn
     );
@@ -69,7 +69,15 @@ export class DriveFileStore implements PassageFileStore {
       }).toString(),
     });
     if (!res.ok) {
-      throw new Error(`OAuth do Drive falhou (${res.status}): token pode ter sido revogado.`);
+      const detail = await res
+        .json()
+        .then((b: any) =>
+          [b?.error, b?.error_description].filter(Boolean).join(': ')
+        )
+        .catch(() => '');
+      throw new Error(
+        `OAuth do Drive falhou (${res.status})${detail ? `: ${detail}` : ': token pode ter sido revogado.'}`
+      );
     }
     const body: any = await res.json();
     this.accessToken = body.access_token;
