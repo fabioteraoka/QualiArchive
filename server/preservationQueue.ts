@@ -7,7 +7,7 @@ import {
   MinimalMediaMessageData,
 } from '../src/types';
 import { getPassageState } from './passage/runtime';
-import { downloadMediaWithRecovery } from './mediaDownload';
+import { downloadMediaWithRecovery, normalizeMediaMessageBytes, describeMediaForLog, isMediaMacMismatchError } from './mediaDownload';
 
 export const MAX_CONCURRENT_DOWNLOADS = 2;
 export const MAX_ATTEMPTS = 3;
@@ -54,10 +54,10 @@ function prepareMessageForDownload(rawMsg: MinimalMediaMessageData): any {
     }
   }
 
-  return {
+  return normalizeMediaMessageBytes({
     ...rawMsg,
     message: cleanMsg,
-  };
+  });
 }
 
 export class PreservationQueueService {
@@ -255,12 +255,38 @@ export class PreservationQueueService {
         // Recuperação de mídia: re-download 3x; persistindo MAC mismatch/
         // CDN, pede reupload ao remetente (link/chave novos) e baixa de
         // novo. Sem isso o item prendia em retry infinito (ver mediaDownload).
+        console.warn(`[Queue] mídia messageId=${messageId}`, describeMediaForLog(msgToDownload));
+        const downloadVariant = async (msg: any): Promise<Buffer> => {
+          const sockDownload = (this.sock as any)?.downloadMediaMessage;
+          const download = sockDownload
+            ? (m: any) => sockDownload(m, 'buffer', {}, {
+                logger: pino({ level: 'silent' }) as any,
+                reuploadRequest: this.sock?.updateMediaMessage as any,
+              })
+            : (m: any) => downloadMediaMessage(m, 'buffer', {}, {
+                logger: pino({ level: 'silent' }) as any,
+                reuploadRequest: this.sock?.updateMediaMessage as any,
+              });
+          try {
+            return (await download(msg)) as Buffer;
+          } catch (err: any) {
+            if (!isMediaMacMismatchError(err)) throw err;
+            // MAC com directPath: tentar só a url original (auth própria)
+            // e vice-versa antes de pedir reupload ao remetente.
+            const kind = Object.keys(msg.message ?? {})[0];
+            const media = kind ? msg.message[kind] : null;
+            if (media?.url && media?.directPath) {
+              const urlOnly = JSON.parse(JSON.stringify(msg));
+              delete urlOnly.message[kind].directPath;
+              try {
+                return (await download(normalizeMediaMessageBytes(urlOnly))) as Buffer;
+              } catch { /* segue para o erro original */ }
+            }
+            throw err;
+          }
+        };
         buffer = await downloadMediaWithRecovery(
-          async (msg: any) =>
-            (await downloadMediaMessage(msg, 'buffer', {}, {
-              logger: pino({ level: 'silent' }) as any,
-              reuploadRequest: this.sock?.updateMediaMessage as any,
-            })) as Buffer,
+          downloadVariant,
           msgToDownload,
           this.sock?.updateMediaMessage
             ? async (msg: any) => this.sock!.updateMediaMessage(msg)
@@ -447,10 +473,19 @@ export class PreservationQueueService {
           groupName: item.groupName,
           details: { messageId, fileName: item.fileName, originalError: errMsg },
         });
-        await db.updateQueueItemStatus(messageId, 'FAILED', {
-          attempts: currentAttempt,
+        // Nunca encerrar como perdido: volta para a fila com espera longa.
+        // Remetente offline agora pode atender o reupload depois; no
+        // restart/reconexão a fila retoma na hora.
+        await db.updateQueueItemStatus(messageId, 'QUEUED', {
+          attempts: 0,
           lastError: friendlyError,
         });
+        this.retryDelays.add(messageId);
+        const longTimer = setTimeout(() => {
+          this.retryDelays.delete(messageId);
+          this.processQueue().catch(() => {});
+        }, 60 * 60 * 1000);
+        longTimer.unref?.();
       } else if (isCdnExpired && err?.code !== 'DOWNLOAD_FAILED') {
         const friendlyError = 'Mídia expirada nos servidores do WhatsApp (CDN 404). Reenvio necessário pelo remetente.';
         console.warn(`[Queue] media expired on WhatsApp CDN for messageId=${messageId} (${item.fileName})`);

@@ -3,6 +3,8 @@ import {
   downloadMediaWithRecovery,
   isMediaMacMismatchError,
   isRecoverableMediaError,
+  normalizeByteField,
+  normalizeMediaMessageBytes,
 } from './server/mediaDownload';
 
 const noDelay = () => 0;
@@ -74,6 +76,19 @@ async function main() {
   );
   assert.equal(calls, 3);
   assert.equal(reuploads, 0);
+
+  // 5. mediaKey em todas as formas de JSON vira o mesmo Buffer de 32 bytes.
+  const key = Buffer.alloc(32, 7);
+  const numericObj = JSON.parse(JSON.stringify(new Uint8Array(key)));
+  for (const form of [key, new Uint8Array(key), { type: 'Buffer', data: [...key] }, [...key], numericObj, key.toString('base64')]) {
+    assert.deepEqual(normalizeByteField(form), key);
+  }
+  const normalized: any = normalizeMediaMessageBytes({
+    key: { id: '1', remoteJid: '1@g.us', participant: '2@lid', participantAlt: '3@s.whatsapp.net' },
+    message: { documentMessage: { mediaKey: numericObj, directPath: '/v/x', url: 'https://mmg.whatsapp.net/v/x' } },
+  });
+  assert.deepEqual(normalized.message.documentMessage.mediaKey, key);
+  assert.equal(normalized.key.participantAlt, '3@s.whatsapp.net');
 
   console.log('test-media-download-recovery: OK');
 }

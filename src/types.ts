@@ -135,6 +135,9 @@ export interface MinimalMediaMessageData {
     id?: string | null;
     fromMe?: boolean | null;
     participant?: string | null;
+    participantAlt?: string | null;
+    remoteJidAlt?: string | null;
+    addressingMode?: string | null;
   };
   message: {
     documentMessage?: any;
