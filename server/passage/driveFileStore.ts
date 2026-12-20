@@ -151,7 +151,9 @@ export class DriveFileStore implements PassageFileStore {
   }): Promise<StoredFileInfo> {
     const existing = await this.stat(args.idempotencyKey);
     if (existing) {
-      return { ...existing, remotePath: args.remotePath };
+      // Mantém o nome real já gravado: quem procura o arquivo no Drive
+      // precisa do nome que existe lá, não do nome desta tentativa.
+      return existing;
     }
 
     const segments = args.remotePath.split('/').filter(Boolean);

@@ -344,7 +344,7 @@ export class PassageService {
       packageId: pkg.packageId,
       count: pkg.count,
       counts: pkg.counts,
-      fileName,
+      fileName: stored.remotePath.split('/').pop() || fileName,
       remotePath: stored.remotePath,
       remoteId: stored.remoteId,
       sizeBytes: stored.sizeBytes,
