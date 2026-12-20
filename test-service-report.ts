@@ -196,6 +196,13 @@ async function main() {
   assert.equal((pkg.records[0].normalized as any).fuelKg, 75000);
   assert.ok(pkg.records[0].rawText.includes('VCP9466/26'));
   assert.equal(pkg.records[0].linkedDocuments[0].fileName, 'OS 9466 TSW.pdf');
+  // Contrato da tela de importação da Passagem: schema + items + originalText.
+  assert.equal(pkg.schema, 'qualiarchive-passagem-v1');
+  assert.ok(Array.isArray(pkg.items) && pkg.items.length === 1);
+  assert.equal(pkg.items[0].originalText, pkg.items[0].rawText);
+  assert.equal(pkg.items[0].matricula, 'CS-TSW');
+  assert.equal(pkg.items[0].data, '2026-12-18');
+  assert.equal(typeof pkg.items[0].uncertain, 'boolean');
 
   // Pacote salvo no Drive: conferido, idempotente, sem marcar ENVIADO.
   const saved = await service.saveServiceReportPackageToDrive();
