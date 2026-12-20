@@ -60,6 +60,8 @@ export interface ParsedServiceReport {
   /** Soma dos "HE" da equipe, em minutos. */
   overtimeMinutes: number | null;
   checkType: string | null;
+  /** Período do serviço: PERNOITE (aeronave pernoita) ou TRANSITO. */
+  servicePeriod: 'PERNOITE' | 'TRANSITO' | null;
   report: string | null;
   action: string | null;
   tools: string | null;
@@ -87,6 +89,14 @@ function isNil(v: string): boolean {
   return !n || ['NIL', 'NILL', 'NULL', 'NONE', 'NA', 'N/A', 'NADA', 'NENHUM', 'NENHUMA', '-'].includes(n);
 }
 
+
+/** "PERNOITE"/"PNT" e "TRANSITO"/"TRANSIT" são o período do serviço, não valor ilegível. */
+function periodOf(value: string): 'PERNOITE' | 'TRANSITO' | null {
+  const n = ascii(value);
+  if (/\b(PERNOITE|PNT)\b/.test(n)) return 'PERNOITE';
+  if (/\b(TRANSITO|TRANSIT)\b/.test(n)) return 'TRANSITO';
+  return null;
+}
 
 /** Bases conhecidas: só derivamos base de prefixo de OS/grupo se estiver aqui. */
 export const KNOWN_BASES = new Set([
@@ -250,7 +260,7 @@ type Field =
   | 'operator' | 'serviceOrder' | 'date' | 'registration' | 'aircraftType'
   | 'flight' | 'route' | 'origin' | 'destination' | 'fuel' | 'position'
   | 'landing' | 'takeoff' | 'entry' | 'exit' | 'base' | 'check' | 'report' | 'action' | 'tools'
-  | 'technician' | 'oil' | 'openHils' | 'closedHils';
+  | 'technician' | 'oil' | 'openHils' | 'closedHils' | 'period';
 
 const LABELS: [RegExp, Field][] = [
   [/^(EMPRESA|CIA|AIRLINE|OPERADOR|OPERATOR)$/, 'operator'],
@@ -277,6 +287,7 @@ const LABELS: [RegExp, Field][] = [
   [/^(OLEO|OIL|ENG OIL|OLEO MOTOR(?:ES)?)$/, 'oil'],
   [/^HILS? ABERTAS?$/, 'openHils'],
   [/^HILS? (ENCERRADAS?|FECHADAS?|CLOSED)$/, 'closedHils'],
+  [/^(PERIODO(?: SERVICO)?|TIPO SERVICO|PERNOITE|TRANSITO)$/, 'period'],
 ];
 
 function labelField(label: string): Field | null {
@@ -308,7 +319,7 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
     operator: null, provider: null, base: null, serviceOrder: null, date: null, registration: null,
     aircraftType: null, flight: null, origin: null, destination: null,
     fuelKg: null, position: null, landingTime: null, takeoffTime: null, entryTime: null, exitTime: null, overtimeMinutes: null,
-    checkType: null, report: null, action: null, tools: null,
+    checkType: null, servicePeriod: null, report: null, action: null, tools: null,
     technicians: [], oil: [], openHils: [], closedHils: [],
     issues, rawText,
   };
@@ -326,6 +337,12 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
   lines.forEach((line) => {
     const pair = splitLabelValue(line);
     if (!pair) {
+      // Linha solta só com o período: "PERNOITE" / "TRANSITO."
+      const soloPeriod = periodOf(line);
+      if (soloPeriod && ascii(line).replace(/[^A-Z]/g, '').length <= 9) {
+        r.servicePeriod = soloPeriod;
+        return;
+      }
       // Linha solta após TECn: papel do técnico ("Atendimento").
       if (lastTechnician && !lastTechnician.role && line.length <= 40) {
         lastTechnician.role = line;
@@ -384,6 +401,8 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
       case 'aircraftType': r.aircraftType = isNil(value) ? null : ascii(value).replace(/\s+/g, ''); break;
       case 'flight': {
         const fv = ascii(value).replace(/^[:\-\s]+/, '');
+        const fp = periodOf(fv);
+        if (fp && !/\d/.test(fv)) { r.servicePeriod = fp; r.flight = null; break; }
         if (fv === 'SOLO') { r.flight = 'SOLO'; break; } // voo solo, sem número: preserva, não é erro
         const m = fv.match(/\b([A-Z]{2,3}\s?\d{1,4}[A-Z]?)\b/);
         r.flight = m ? m[1].replace(/\s+/g, '') : null;
@@ -391,18 +410,21 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
         break;
       }
       case 'route': {
+        const rp = periodOf(value);
+        if (rp && !/[A-Z]{3}\s*[\/\->]+\s*[A-Z]{3}/.test(ascii(value))) { r.servicePeriod = rp; break; }
         const m = ascii(value).match(/\b([A-Z]{3})\s*[\/\->]+\s*([A-Z]{3})\b/);
         if (m) { r.origin = m[1]; r.destination = m[2]; }
         else if (!isNil(value)) issues.push(`rota ilegível: "${value}"`);
         break;
       }
-      case 'origin': { const m = ascii(value).match(/\b([A-Z]{3})\b/); r.origin = m ? m[1] : null; break; }
-      case 'destination': { const m = ascii(value).match(/\b([A-Z]{3})\b/); r.destination = m ? m[1] : null; break; }
-      case 'fuel': r.fuelKg = isNil(value) ? null : parseFuel(value, issues); break;
+      case 'origin': { const op2 = periodOf(value); if (op2) { r.servicePeriod = op2; break; } const m = ascii(value).match(/\b([A-Z]{3})\b/); r.origin = m ? m[1] : null; break; }
+      case 'destination': { const dp = periodOf(value); if (dp) { r.servicePeriod = dp; break; } const m = ascii(value).match(/\b([A-Z]{3})\b/); r.destination = m ? m[1] : null; break; }
+      case 'fuel': { const fup = periodOf(value); if (fup && !/\d/.test(value)) { r.servicePeriod = fup; r.fuelKg = null; break; } r.fuelKg = isNil(value) ? null : parseFuel(value, issues); break; }
       case 'position': r.position = isNil(value) ? null : ascii(value).split(/\s+/)[0]; break;
-      case 'landing': r.landingTime = isNil(value) || ascii(value).replace(/^[:\-\s]+/, '') === 'SOLO' ? null : parseTime(value, 'pouso', issues); break;
-      case 'takeoff': r.takeoffTime = isNil(value) || ascii(value).replace(/^[:\-\s]+/, '') === 'SOLO' ? null : parseTime(value, 'decolagem', issues); break;
-      case 'check': r.checkType = isNil(value) ? null : ascii(value).split(/\s+/)[0]; break;
+      case 'landing': { const lp = periodOf(value); if (lp) r.servicePeriod = lp; r.landingTime = isNil(value) || ascii(value).replace(/^[:\-\s]+/, '') === 'SOLO' || (lp && !/\d{1,2}[:hH]\d{2}/.test(value)) ? null : parseTime(value, 'pouso', issues); break; }
+      case 'takeoff': { const tp = periodOf(value); if (tp) r.servicePeriod = tp; r.takeoffTime = isNil(value) || ascii(value).replace(/^[:\-\s]+/, '') === 'SOLO' || (tp && !/\d{1,2}[:hH]\d{2}/.test(value)) ? null : parseTime(value, 'decolagem', issues); break; }
+      case 'check': { const cp = periodOf(value); if (cp) r.servicePeriod = cp; r.checkType = isNil(value) ? null : ascii(value).split(/\s+/)[0]; break; }
+      case 'period': { const pp = periodOf(value); if (pp) r.servicePeriod = pp; break; }
       case 'report': r.report = isNil(value) ? null : value; break;
       case 'action': r.action = isNil(value) ? null : value; break;
       case 'tools': r.tools = isNil(value) ? null : value; break;
@@ -413,21 +435,47 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
         for (const seg of segments) {
           let rest = ` ${seg} `;
           let overtimeMinutes: number | undefined;
-          const he = rest.match(/\bH\.?E\.?\s*:?\s*(\d{1,2})[:hH](\d{2})?/i);
-          if (he) {
-            overtimeMinutes = Number(he[1]) * 60 + Number(he[2] ?? 0);
-            rest = rest.replace(he[0], ' ');
+          let roleFromSuffix: string | null = null;
+          // "ATENDIMENTO" grudado é papel, não sobrenome.
+          if (/\bATENDIMENTO\b/i.test(rest)) {
+            roleFromSuffix = 'Atendimento';
+            rest = rest.replace(/\+?\s*ATENDIMENTO\b/gi, ' ');
           }
-          const times = [...rest.matchAll(/\b(\d{1,2})[:hH](\d{2})\b/g)]
+          rest = rest.replace(/\bTAREFAS\b/gi, ' ')
+            .replace(/\b(SAIDA|ENTRADA)\s+\d{1,2}\/\d{1,2}\b/gi, ' ')
+            .replace(/\(\d{1,2}\/\d{1,2}\)/g, ' ');
+          // "HE: 00:00 AS 06:00" é faixa de horário (início/fim), não HE solto.
+          if (/\bHE\s*:\s*\d{1,2}[:hH]\d{2}\s+AS\s+\d/i.test(rest)) {
+            rest = rest.replace(/\bHE\s*:/i, ' ');
+          } else {
+            // HE nas formas vistas: "HE 2:00", "HE 02", "HE2", "+2HE", "2 HE", "HE" sem valor.
+            const he = rest.match(/\bHE\s*:?\s*(\d{1,2})(?:[:hH](\d{2}))?\b/i)
+              || rest.match(/\+\s*(\d{1,2})\s*HE\b/i)
+              || rest.match(/(?<![:\d])(\d{1,2})\s*HE\b/i);
+            if (he) {
+              overtimeMinutes = Number(he[1]) * 60 + Number(he[2] ?? 0);
+              rest = rest.replace(he[0], ' ');
+            } else {
+              rest = rest.replace(/\+?\s*\bHE\b/gi, ' ');
+            }
+          }
+          // Horários "07H", "07H30", "DAS 07 AS 17H" viram HH:MM antes de ler.
+          rest = rest.replace(/\b(\d{1,2}):[hH](\d{2})\b/g, '$1:$2')
+            .replace(/\b(\d{1,2})[hH](\d{2})\b/g, '$1:$2')
+            .replace(/\b(\d{1,2})[hH]\b/g, '$1:00')
+            .replace(/\bDAS\s+(\d{1,2})\s+(AS)\s+/gi, '$1:00 $2 ');
+          const times = [...rest.matchAll(/\b(\d{1,2}):(\d{2})\b/g)]
             .map((t) => fmtTime(Number(t[1]), Number(t[2])))
             .filter((t): t is string => !!t);
-          rest = rest.replace(/\b\d{1,2}[:hH]\d{2}\b/g, ' ');
+          rest = rest.replace(/\b\d{1,2}:\d{2}\b/g, ' ');
           const [namePart, rolePart] = rest.split(/\s+[-–\/]\s*/);
-          const name = ascii(namePart).replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+          // "07:00 AS 17:00": AS/DAS são conectores, não sobrenome.
+          const name = ascii(namePart).replace(/[^A-Z ]/g, ' ')
+            .split(/\s+/).filter((w) => w && !['AS', 'DAS', 'HE', 'ATENDIMENTO'].includes(w)).join(' ');
           if (!name) continue;
           const tech: ServiceReportTechnician = {
             name,
-            role: rolePart && ascii(rolePart).trim() ? rolePart.trim() : null,
+            role: rolePart && ascii(rolePart).trim() ? rolePart.trim() : roleFromSuffix,
           };
           if (times[0]) tech.startTime = times[0];
           if (times[1]) tech.endTime = times[1];
@@ -472,7 +520,7 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
     if (!r.operator) issues.push('empresa ausente');
     if (!r.date) issues.push('data ausente');
     if (!r.registration) issues.push('matrícula ausente');
-    if (!r.flight) issues.push('voo ausente');
+    if (!r.flight && r.servicePeriod !== 'PERNOITE') issues.push('voo ausente');
   }
   return r;
 }

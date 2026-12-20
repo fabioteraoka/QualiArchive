@@ -231,6 +231,43 @@ for (const alias of ['CMA HOJE', 'CMA - CGM AIR CARGO', 'MA - CGM AIR CARGO', 'C
   assert.equal(a.operator, 'CMA CGM', alias);
 }
 
+
+// Nome do mecânico sem sufixo grudado; PERNOITE/PNT é período do serviço.
+const PERNOITE = parseServiceReport(`EUROATLANTIC/IMPACTO AVIATION
+OS: REC2001/26
+DATA: 20/DEC/2026
+MATRICULA: CS-TSW
+VOO: PNT
+POUSO: PERNOITE
+DECOLOU: PNT
+COMB KG: PNT
+TEC1: KESLEY HE
+TEC2: FABIO 07:00 AS 17:00 HE 02
+TEC3: LUCAS ATENDIMENTO
+TEC4: GARCEZ DAS 07 AS 17H +2HE`);
+assert.equal(PERNOITE.servicePeriod, 'PERNOITE');
+assert.equal(PERNOITE.flight, null);
+assert.deepEqual(PERNOITE.technicians.map((t) => t.name), ['KESLEY', 'FABIO', 'LUCAS', 'GARCEZ']);
+assert.equal(PERNOITE.technicians[2].role, 'Atendimento');
+assert.equal(PERNOITE.technicians[1].startTime, '07:00');
+assert.equal(PERNOITE.technicians[1].endTime, '17:00');
+assert.equal(PERNOITE.technicians[3].startTime, '07:00');
+assert.equal(PERNOITE.technicians[3].endTime, '17:00');
+assert.ok(!PERNOITE.issues.some((i) => /ilegível|voo ausente/.test(i)), PERNOITE.issues.join(';'));
+
+// TRANSITO também é período; faixa "HE: 00:00 AS 06:00" é início/fim.
+const TRANSITO = parseServiceReport(`AVION EXPRESS/IMPACTO AVIATION
+OS: VCP2002/26
+DATA: 20/DEC/2026
+MATRICULA: PR-ABC
+VOO: SOLO
+CHECK: TRANSIT
+TEC1: VERLAN HE: 00:00 AS 06:00`);
+assert.equal(TRANSITO.servicePeriod, 'TRANSITO');
+assert.deepEqual(TRANSITO.technicians.map((t) => t.name), ['VERLAN']);
+assert.equal(TRANSITO.technicians[0].startTime, '00:00');
+assert.equal(TRANSITO.technicians[0].endTime, '06:00');
+
 // Captura + idempotência + pacote, com store simulado.
 class FakeStore implements PassageStateStore, ServiceReportStore {
   reports = new Map<string, ServiceReportRecord>();

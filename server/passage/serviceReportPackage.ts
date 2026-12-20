@@ -48,6 +48,8 @@ export interface ServiceReportPackageItem {
   posicao: string | null;
   combustivelKg: number | null;
   tipoCheck: string | null;
+  /** PERNOITE ou TRANSITO, quando lido. */
+  periodoServico: string | null;
   entradaReal: string | null;
   saidaReal: string | null;
   pouso: string | null;
@@ -115,6 +117,7 @@ function toItem(r: ServiceReportRecord): ServiceReportPackageItem {
     posicao: str(n.position),
     combustivelKg: typeof n.fuelKg === 'number' ? n.fuelKg : null,
     tipoCheck: str(n.checkType),
+    periodoServico: str(n.servicePeriod),
     entradaReal: str(n.entryTime),
     saidaReal: str(n.exitTime),
     pouso: str(n.landingTime),
@@ -133,7 +136,7 @@ export function buildServiceReportPackage(
 ): ServiceReportPackage {
   const packageId = crypto
     .createHash('sha256')
-    .update('parser-v4\n' + records.map((rec) => `${rec.idempotencyKey}:${rec.status}`).sort().join('\n'))
+    .update('parser-v5\n' + records.map((rec) => `${rec.idempotencyKey}:${rec.status}`).sort().join('\n'))
     .digest('hex')
     .slice(0, 16);
   const items = records.map(toItem);
