@@ -30,6 +30,7 @@ export class DriveFileStore implements PassageFileStore {
   private accessToken: string | null = null;
   private accessTokenExpiresAt = 0;
   private folderCache = new Map<string, string>();
+  private folderInFlight = new Map<string, Promise<string>>();
 
   constructor(
     private config: DriveConfig,
@@ -124,11 +125,22 @@ export class DriveFileStore implements PassageFileStore {
     const cacheKey = `${parentId}/${name}`;
     const cached = this.folderCache.get(cacheKey);
     if (cached) return cached;
+    // Uploads concorrentes criavam pastas duplicadas com o mesmo nome
+    // (ex.: duas "QualiArchive", duas por grupo): um só cria, os demais esperam.
+    const inFlight = this.folderInFlight.get(cacheKey);
+    if (inFlight) return inFlight;
+    const promise = this.ensureFolderInner(name, parentId, cacheKey)
+      .finally(() => this.folderInFlight.delete(cacheKey));
+    this.folderInFlight.set(cacheKey, promise);
+    return promise;
+  }
+
+  private async ensureFolderInner(name: string, parentId: string, cacheKey: string): Promise<string> {
     const q =
       `name='${this.escapeQueryValue(name)}' and mimeType='${FOLDER_MIME}' ` +
       `and '${parentId}' in parents and trashed=false`;
     const found = await this.api(
-      `drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`
+      `drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,createdTime)&orderBy=createdTime&pageSize=1`
     );
     let id = found.files?.[0]?.id as string | undefined;
     if (!id) {

@@ -101,6 +101,30 @@ export class PassageService {
     return (await this.state.listGroups()).filter((g) => g.status === 'ATIVO');
   }
 
+
+  /** Âncora de histórico por grupo (chave da mensagem mais recente/mais antiga conhecida). */
+  async getHistoryAnchor(groupJid: string, kind: 'newest' | 'oldest'): Promise<{ id: string; fromMe: boolean; participant?: string; timestampSec: number } | undefined> {
+    const raw = await this.state.getMeta(`history_anchor_${kind}:${groupJid}`);
+    if (raw) { try { return JSON.parse(raw); } catch { /* cai para fallback */ } }
+    if (kind === 'newest') {
+      const items = (await this.state.listQueueItems()).filter((i) => i.groupJid === groupJid);
+      if (items.length) {
+        const it = items.sort((a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt))[0];
+        return { id: it.messageId, fromMe: false, participant: it.senderId || undefined, timestampSec: Math.floor(+new Date(it.receivedAt) / 1000) };
+      }
+    }
+    return undefined;
+  }
+
+  async setHistoryAnchor(groupJid: string, kind: 'newest' | 'oldest', anchor: { id: string; fromMe: boolean; participant?: string; timestampSec: number }): Promise<void> {
+    const cur = await this.getHistoryAnchor(groupJid, kind).catch(() => undefined);
+    if (cur) {
+      if (kind === 'newest' && cur.timestampSec >= anchor.timestampSec) return;
+      if (kind === 'oldest' && cur.timestampSec <= anchor.timestampSec) return;
+    }
+    await this.state.setMeta(`history_anchor_${kind}:${groupJid}`, JSON.stringify(anchor));
+  }
+
   async processMedia(
     media: IncomingMedia,
     download: () => Promise<Buffer>

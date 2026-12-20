@@ -207,6 +207,14 @@ export class PassageRuntime {
     return this.service.captureTextMessage(input);
   }
 
+  async getHistoryAnchor(groupJid: string, kind: 'newest' | 'oldest') {
+    return this.service.getHistoryAnchor(groupJid, kind);
+  }
+
+  async setHistoryAnchor(groupJid: string, kind: 'newest' | 'oldest', anchor: { id: string; fromMe: boolean; participant?: string; timestampSec: number }) {
+    return this.service.setHistoryAnchor(groupJid, kind, anchor);
+  }
+
   async exportServiceReportPackage() {
     return this.service.exportServiceReportPackage();
   }

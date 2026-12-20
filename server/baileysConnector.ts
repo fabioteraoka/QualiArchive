@@ -219,6 +219,11 @@ class BaileysConnector {
   }
 
   private passageErrorWarned = false;
+  // Varredura de histórico: páginas restantes por grupo (paginação para trás).
+  private historySweepPagesLeft = new Map<string, number>();
+  private autoSweepDone = false;
+  static readonly HISTORY_PAGE_SIZE = 50;
+  static readonly HISTORY_MAX_PAGES = 20; // até ~1000 mensagens/grupo por varredura
 
   /**
    * Passagem ligada: restaura whitelist/sessão do estado externo antes de
@@ -350,11 +355,41 @@ class BaileysConnector {
         });
 
         if (messages && messages.length > 0) {
+          const byGroup = new Map<string, proto.IWebMessageInfo[]>();
           for (const msg of messages) {
+            const jid = msg.key?.remoteJid;
+            if (jid?.endsWith('@g.us')) {
+              if (!byGroup.has(jid)) byGroup.set(jid, []);
+              byGroup.get(jid)!.push(msg);
+            }
             try {
               await this.handleIncomingMessage(msg);
             } catch (err: any) {
               console.error('[Baileys] Erro ao processar mensagem do histórico:', err);
+            }
+          }
+          // Paginação para trás: âncora = mensagem mais antiga do lote;
+          // próxima página só enquanto a varredura estiver ativa.
+          for (const [jid, msgs] of byGroup) {
+            const oldest = msgs.filter((x) => x.key?.id && x.messageTimestamp)
+              .sort((a, b) => Number(a.messageTimestamp) - Number(b.messageTimestamp))[0];
+            if (!oldest) continue;
+            this.recordHistoryAnchor(oldest, 'oldest');
+            const left = this.historySweepPagesLeft.get(jid) || 0;
+            if (left > 1 && msgs.length >= 10) {
+              this.historySweepPagesLeft.set(jid, left - 1);
+              const groupName = db.getGroupByJid?.(jid)?.name || jid;
+              setTimeout(() => {
+                this.requestHistoryPage(jid, groupName).catch((e: any) =>
+                  console.warn('[Baileys] Próxima página de histórico falhou:', e?.message || e));
+              }, 3000);
+            } else if (left > 0) {
+              this.historySweepPagesLeft.delete(jid);
+              db.addLog({
+                step: 'HISTORICO_VARREDURA_FIM',
+                message: `Varredura de histórico encerrada para o grupo (lote final com ${msgs.length} mensagem(ns) ou teto de páginas).`,
+                level: 'INFO', groupId: jid,
+              });
             }
           }
         }
@@ -459,6 +494,7 @@ class BaileysConnector {
 
     // 2. Whitelist Check BEFORE any media download (Item 7 & 8)
     const authCheck = db.isGroupAuthorized(remoteJid);
+    if (isGroup && authCheck.authorized) this.recordHistoryAnchor(m, 'newest');
 
     // Unpack inner message if wrapped in ephemeral or viewOnce
     const messageContent =
@@ -627,6 +663,48 @@ class BaileysConnector {
     });
   }
 
+
+  /**
+   * Pede uma página de histórico ANTES da âncora conhecida do grupo.
+   * Sem âncora (id+timestamp de uma mensagem real) o WhatsApp devolve
+   * lote vazio — era o defeito: pedido sem oldestMsg voltava messages=0.
+   */
+  private async requestHistoryPage(groupJid: string, groupName: string): Promise<boolean> {
+    if (!this.sock || this.status !== 'CONECTADO') return false;
+    const passage = getPassageState(db);
+    let anchor: { id: string; fromMe: boolean; participant?: string; timestampSec: number } | undefined;
+    if (passage.mode === 'on') {
+      anchor = (await passage.runtime.getHistoryAnchor(groupJid, 'oldest').catch(() => undefined))
+        || (await passage.runtime.getHistoryAnchor(groupJid, 'newest').catch(() => undefined));
+    }
+    if (!anchor) {
+      db.addLog({
+        step: 'HISTORICO_SEM_ANCORA',
+        message: `Histórico de '${groupName}' não pedido: ainda não há mensagem conhecida do grupo para ancorar. Assim que chegar uma mensagem, a âncora é gravada e a varredura alcança o passado.`,
+        level: 'WARN', groupId: groupJid, groupName,
+      });
+      return false;
+    }
+    await this.sock.fetchMessageHistory(
+      BaileysConnector.HISTORY_PAGE_SIZE,
+      { remoteJid: groupJid, id: anchor.id, fromMe: anchor.fromMe, participant: anchor.participant },
+      anchor.timestampSec
+    );
+    return true;
+  }
+
+  private recordHistoryAnchor(m: proto.IWebMessageInfo, kind: 'newest' | 'oldest'): void {
+    const jid = m.key?.remoteJid;
+    if (!jid?.endsWith('@g.us') || !m.key?.id || !m.messageTimestamp) return;
+    const passage = getPassageState(db);
+    if (passage.mode !== 'on') return;
+    passage.runtime.setHistoryAnchor(jid, kind, {
+      id: m.key.id, fromMe: !!m.key.fromMe,
+      participant: m.key.participant || undefined,
+      timestampSec: Number(m.messageTimestamp),
+    }).catch(() => {});
+  }
+
   /**
    * Varre e sincroniza todos os grupos autorizados:
    * 1. Atualiza lista de grupos participantes e metadados
@@ -677,18 +755,8 @@ class BaileysConnector {
             console.warn(`[Baileys] Aviso ao buscar metadata de ${group.jid}:`, mErr?.message || mErr);
           }
 
-          // Dispara solicitação de histórico sob demanda (HISTORY_SYNC_ON_DEMAND)
-          if (typeof (this.sock as any).sendPeerDataOperationMessage === 'function') {
-            const pdoMessage: any = {
-              historySyncOnDemandRequest: {
-                chatJid: group.jid,
-                onDemandMsgCount: 50,
-              },
-              peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND,
-            };
-            await (this.sock as any).sendPeerDataOperationMessage(pdoMessage);
-            historyRequestsSent++;
-          }
+          this.historySweepPagesLeft.set(group.jid, BaileysConnector.HISTORY_MAX_PAGES);
+          if (await this.requestHistoryPage(group.jid, group.name)) historyRequestsSent++;
         } catch (pdoErr: any) {
           console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
         }
@@ -756,17 +824,8 @@ class BaileysConnector {
             }
           } catch (_) {}
 
-          if (typeof (this.sock as any).sendPeerDataOperationMessage === 'function') {
-            const pdoMessage: any = {
-              historySyncOnDemandRequest: {
-                chatJid: group.jid,
-                onDemandMsgCount: 100,
-              },
-              peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND,
-            };
-            await (this.sock as any).sendPeerDataOperationMessage(pdoMessage);
-            historyRequestsSent++;
-          }
+          this.historySweepPagesLeft.set(group.jid, BaileysConnector.HISTORY_MAX_PAGES);
+          if (await this.requestHistoryPage(group.jid, group.name)) historyRequestsSent++;
         } catch (pdoErr: any) {
           console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
         }
@@ -942,6 +1001,16 @@ class BaileysConnector {
       this.syncActiveGroups().catch((syncErr) => {
         console.error('[Baileys] Erro ao sincronizar grupos:', syncErr);
       });
+
+      // Varredura de histórico automática 1x por processo (restart/hibernação
+      // do Render não pode deixar o passado para trás sem ninguém apertar botão).
+      if (!this.autoSweepDone) {
+        this.autoSweepDone = true;
+        setTimeout(() => {
+          this.syncAllAuthorizedGroups().catch((e: any) =>
+            console.warn('[Baileys] Varredura automática de histórico falhou:', e?.message || e));
+        }, 20000);
+      }
 
       // Retomada resiliente de itens pendentes/interrompidos
       preservationQueue.resumePending(this.sock).catch((resumeErr) => {
