@@ -153,9 +153,20 @@ class FakeStore implements PassageStateStore, ServiceReportStore {
 
 async function main() {
   const store = new FakeStore();
+  const driveFiles = new Map<string, any>();
+  const fakeDrive = {
+    async putIfAbsent(args: any) {
+      const existing = driveFiles.get(args.idempotencyKey);
+      if (existing) return { ...existing, alreadyExisted: true };
+      const info = { remoteId: `drive-${driveFiles.size + 1}`, remotePath: args.remotePath, sizeBytes: args.buffer.length, alreadyExisted: false };
+      driveFiles.set(args.idempotencyKey, info);
+      return info;
+    },
+    async stat() { return undefined; },
+  };
   const service = new PassageService(
     store,
-    { async putIfAbsent() { throw new Error('não usado'); }, async stat() { return undefined; } },
+    fakeDrive,
     fs.mkdtempSync(path.join(os.tmpdir(), 'qualiarchive-sr-'))
   );
   const input = {
@@ -185,6 +196,19 @@ async function main() {
   assert.equal((pkg.records[0].normalized as any).fuelKg, 75000);
   assert.ok(pkg.records[0].rawText.includes('VCP9466/26'));
   assert.equal(pkg.records[0].linkedDocuments[0].fileName, 'OS 9466 TSW.pdf');
+
+  // Pacote salvo no Drive: conferido, idempotente, sem marcar ENVIADO.
+  const saved = await service.saveServiceReportPackageToDrive();
+  assert.equal(saved.count, 1);
+  assert.equal(saved.alreadyExisted, false);
+  assert.ok(saved.remotePath.startsWith('Passagem de Servico/pacotes/qualiarchive-passagem-'));
+  const savedAgain = await service.saveServiceReportPackageToDrive();
+  assert.equal(savedAgain.alreadyExisted, true);
+  assert.equal(driveFiles.size, 1);
+  assert.equal([...store.reports.values()][0].status, 'PENDENTE_ENVIO');
+  const counts = await service.serviceReportCounts();
+  assert.deepEqual(counts, { pendenteEnvio: 1, revisao: 0, total: 1 });
+  assert.ok(pkg.packageId && pkg.counts.pendenteEnvio === 1);
 
   console.log('PASS test-service-report: parser, variantes, incerteza marcada, captura idempotente, pacote exportável');
 }

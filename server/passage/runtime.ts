@@ -211,6 +211,48 @@ export class PassageRuntime {
     return this.service.exportServiceReportPackage();
   }
 
+  async serviceReportCounts() {
+    return this.service.serviceReportCounts();
+  }
+
+  async saveServiceReportPackageToDrive() {
+    return this.service.saveServiceReportPackageToDrive();
+  }
+
+  private packageSaveTimer: NodeJS.Timeout | null = null;
+
+  /**
+   * Texto novo capturado -> pacote salvo no Drive sozinho (debounce de
+   * 15s para agrupar rajada), sem conferência do Fabio: quem verifica é
+   * o PCP na Passagem. Falha fica visível no log e o botão manual tenta
+   * de novo; nada é marcado como enviado sem recibo da Passagem.
+   */
+  schedulePackageSaveToDrive(): void {
+    if (this.packageSaveTimer) return;
+    this.packageSaveTimer = setTimeout(() => {
+      this.packageSaveTimer = null;
+      this.service
+        .saveServiceReportPackageToDrive()
+        .then((saved) => {
+          this.localDb.addLog?.({
+            step: 'PASSAGEM_PACOTE_DRIVE',
+            message: saved.alreadyExisted
+              ? `Pacote para a Passagem já estava no Drive (${saved.count} registro(s), sem duplicar).`
+              : `Pacote para a Passagem salvo no Drive: ${saved.fileName} (${saved.count} registro(s): ${saved.counts.pendenteEnvio} pronto(s), ${saved.counts.revisao} em revisão). PCP importa e verifica na Passagem.`,
+            level: 'SUCCESS',
+          });
+        })
+        .catch((err: any) => {
+          this.localDb.addLog?.({
+            step: 'PASSAGEM_PACOTE_DRIVE_ERRO',
+            message: `Falha ao salvar pacote da Passagem no Drive: ${err?.message || err}. Registros seguem guardados; use o botão "Salvar pacote no Drive" para tentar de novo.`,
+            level: 'ERROR',
+          });
+        });
+    }, 15_000);
+    this.packageSaveTimer.unref?.();
+  }
+
   /** Snapshot da sessão com debounce: creds.update dispara muitas vezes. */
   scheduleSessionSnapshot(authDir: string): void {
     this.snapshotDirtyDir = authDir;

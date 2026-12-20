@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { PassagemPackageCard } from './PassagemPackageCard';
 import {
   Archive,
   Download,
@@ -600,6 +601,7 @@ export const ExportsManager: React.FC<ExportsManagerProps> = ({
 
   return (
     <div className="space-y-6">
+      <PassagemPackageCard />
       {/* Header / Info Card */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

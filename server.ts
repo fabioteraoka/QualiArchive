@@ -596,6 +596,67 @@ async function startServer() {
   // BAILEYS LOCAL DIRECT CONNECTOR API (Item 1, 2, 3, 4, 5, 6)
   // ==========================================
 
+  // ==========================================
+  // PACOTE QUALIARCHIVE -> PASSAGEM DE SERVIÇO
+  // Textos normalizados aguardando o PCP: status (só contagem),
+  // download do JSON qualiarchive-passagem-v1 e salvamento no Drive.
+  // Sem conferência do Fabio; verificação é do PCP na Passagem.
+  // ==========================================
+  const handlePassagePackageStatus = async (_req: Request, res: Response) => {
+    const passage = getPassageState(db);
+    if (passage.mode !== 'on') {
+      return res.status(503).json({ mode: passage.mode, message: passage.mode === 'error' ? passage.message : 'Fluxo de passagem desligado (PASSAGE_MODE).' });
+    }
+    try {
+      const counts = await passage.runtime.serviceReportCounts();
+      res.json({ mode: 'on', format: 'qualiarchive-passagem-v1', ...counts });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  };
+  app.get('/api/passagem/pacote/status', handlePassagePackageStatus);
+  app.get('/api/passage/package/status', handlePassagePackageStatus);
+
+  const handlePassagePackageDownload = async (_req: Request, res: Response) => {
+    const passage = getPassageState(db);
+    if (passage.mode !== 'on') {
+      return res.status(503).json({ mode: passage.mode, message: passage.mode === 'error' ? passage.message : 'Fluxo de passagem desligado (PASSAGE_MODE).' });
+    }
+    try {
+      const pkg = await passage.runtime.exportServiceReportPackage();
+      const stamp = pkg.generatedAt.replace(/[:.]/g, '-').slice(0, 19);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="qualiarchive-passagem-${stamp}.json"`);
+      res.send(JSON.stringify(pkg, null, 2));
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  };
+  app.get('/api/passagem/pacote/download', handlePassagePackageDownload);
+  app.get('/api/passage/package/download', handlePassagePackageDownload);
+
+  const handlePassagePackageSaveDrive = async (_req: Request, res: Response) => {
+    const passage = getPassageState(db);
+    if (passage.mode !== 'on') {
+      return res.status(503).json({ mode: passage.mode, message: passage.mode === 'error' ? passage.message : 'Fluxo de passagem desligado (PASSAGE_MODE).' });
+    }
+    try {
+      const saved = await passage.runtime.saveServiceReportPackageToDrive();
+      db.addLog({
+        step: 'PASSAGEM_PACOTE_DRIVE',
+        message: saved.alreadyExisted
+          ? `Pacote para a Passagem já estava no Drive (${saved.count} registro(s), sem duplicar).`
+          : `Pacote para a Passagem salvo no Drive: ${saved.fileName} (${saved.count} registro(s)). PCP importa e verifica na Passagem.`,
+        level: 'SUCCESS',
+      });
+      res.json({ ok: true, ...saved, driveFolder: 'QualiArchive/Passagem de Servico/pacotes' });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || String(err) });
+    }
+  };
+  app.post('/api/passagem/pacote/salvar-drive', handlePassagePackageSaveDrive);
+  app.post('/api/passage/package/save-drive', handlePassagePackageSaveDrive);
+
   // GET /api/baileys/status
   app.get('/api/baileys/status', (req: Request, res: Response) => {
     res.json(baileysConnector.getStatus());

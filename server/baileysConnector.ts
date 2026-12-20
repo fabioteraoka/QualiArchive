@@ -503,6 +503,7 @@ class BaileysConnector {
             });
             if (result) {
               captured = true;
+              if (!result.deduplicated) passage.runtime.schedulePackageSaveToDrive();
               db.addLog({
                 step: 'PASSAGEM_TEXTO',
                 message: `Relatório de atendimento ${result.record.serviceOrder || '(sem OS)'} ${result.deduplicated ? 'já registrado (duplicata ignorada)' : 'registrado'} para a Passagem de Serviço (${result.record.status}${result.record.issues.length ? `, ${result.record.issues.length} ponto(s) para revisão` : ''}, ${result.record.linkedDocuments.length} documento(s) ligado(s)).`,

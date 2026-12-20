@@ -15,7 +15,7 @@ import {
   serviceReportDocumentTerms,
   serviceReportIdempotencyKey,
 } from './serviceReportParser';
-import { buildServiceReportPackage, ServiceReportPackage } from './serviceReportPackage';
+import { buildServiceReportPackage, serviceReportPackageFileName, ServiceReportPackage } from './serviceReportPackage';
 
 export const SESSION_SNAPSHOT_META_KEY = 'baileys-session-snapshot-v1';
 
@@ -296,6 +296,60 @@ export class PassageService {
       a.receivedAt.localeCompare(b.receivedAt)
     );
     return buildServiceReportPackage(records);
+  }
+
+  /** Contagem dos textos aguardando a Passagem (sem expor conteúdo). */
+  async serviceReportCounts(): Promise<{ pendenteEnvio: number; revisao: number; total: number }> {
+    const pkg = await this.exportServiceReportPackage();
+    return { ...pkg.counts, total: pkg.count };
+  }
+
+  /**
+   * Salva o pacote qualiarchive-passagem-v1 no Drive (pasta
+   * "Passagem de Servico/pacotes" dentro da raiz QualiArchive), com
+   * tamanho/MD5 conferidos. Idempotente pelo packageId: salvar de novo
+   * sem texto novo não duplica arquivo. Os registros NÃO viram ENVIADO
+   * aqui — isso só com o recibo da Passagem; a dedupe lá é pela
+   * idempotencyKey de cada registro. Verificação é do PCP, na Passagem.
+   */
+  async saveServiceReportPackageToDrive(): Promise<{
+    packageId: string;
+    count: number;
+    counts: { pendenteEnvio: number; revisao: number };
+    fileName: string;
+    remotePath: string;
+    remoteId: string;
+    sizeBytes: number;
+    alreadyExisted: boolean;
+  }> {
+    const pkg = await this.exportServiceReportPackage();
+    const fileName = serviceReportPackageFileName(new Date(pkg.generatedAt));
+    const buffer = Buffer.from(JSON.stringify(pkg, null, 2), 'utf8');
+    const remotePath = `Passagem de Servico/pacotes/${fileName}`;
+    const stored = await this.files.putIfAbsent({
+      idempotencyKey: `passagem-pacote:${pkg.packageId}`,
+      remotePath,
+      buffer,
+      mimeType: 'application/json',
+    });
+    if (!stored.alreadyExisted) {
+      if (stored.sizeBytes !== buffer.length) {
+        throw new Error(`Tamanho divergente no Drive: esperado ${buffer.length}, recebido ${stored.sizeBytes}.`);
+      }
+      if (stored.md5 && stored.md5.toLowerCase() !== md5Hex(buffer)) {
+        throw new Error('MD5 divergente no Drive; pacote não confirmado.');
+      }
+    }
+    return {
+      packageId: pkg.packageId,
+      count: pkg.count,
+      counts: pkg.counts,
+      fileName,
+      remotePath: stored.remotePath,
+      remoteId: stored.remoteId,
+      sizeBytes: stored.sizeBytes,
+      alreadyExisted: stored.alreadyExisted,
+    };
   }
 
   async listAllGroups(): Promise<PassageGroup[]> {

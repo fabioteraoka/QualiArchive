@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { ServiceReportRecord } from './types';
 
 /**
@@ -11,9 +12,12 @@ export const SERVICE_REPORT_PACKAGE_FORMAT = 'qualiarchive-passagem-v1';
 
 export interface ServiceReportPackage {
   format: typeof SERVICE_REPORT_PACKAGE_FORMAT;
+  /** Determinístico: mesmo conjunto de registros = mesmo id (dedupe no Drive e na Passagem). */
+  packageId: string;
   generatedAt: string;
   source: 'QualiArchive';
   count: number;
+  counts: { pendenteEnvio: number; revisao: number };
   records: {
     idempotencyKey: string;
     status: ServiceReportRecord['status'];
@@ -34,11 +38,21 @@ export function buildServiceReportPackage(
   records: ServiceReportRecord[],
   generatedAt = new Date().toISOString()
 ): ServiceReportPackage {
+  const packageId = crypto
+    .createHash('sha256')
+    .update(records.map((rec) => `${rec.idempotencyKey}:${rec.status}`).sort().join('\n'))
+    .digest('hex')
+    .slice(0, 16);
   return {
     format: SERVICE_REPORT_PACKAGE_FORMAT,
+    packageId,
     generatedAt,
     source: 'QualiArchive',
     count: records.length,
+    counts: {
+      pendenteEnvio: records.filter((rec) => rec.status === 'PENDENTE_ENVIO').length,
+      revisao: records.filter((rec) => rec.status === 'REVISAO').length,
+    },
     records: records.map((r) => ({
       idempotencyKey: r.idempotencyKey,
       status: r.status,
