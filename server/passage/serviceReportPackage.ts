@@ -133,7 +133,7 @@ export function buildServiceReportPackage(
 ): ServiceReportPackage {
   const packageId = crypto
     .createHash('sha256')
-    .update('parser-v3\n' + records.map((rec) => `${rec.idempotencyKey}:${rec.status}`).sort().join('\n'))
+    .update('parser-v4\n' + records.map((rec) => `${rec.idempotencyKey}:${rec.status}`).sort().join('\n'))
     .digest('hex')
     .slice(0, 16);
   const items = records.map(toItem);

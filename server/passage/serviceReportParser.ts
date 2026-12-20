@@ -96,9 +96,45 @@ export const KNOWN_BASES = new Set([
 const OPERATOR_ALIASES: Record<string, string> = {
   'AVION EXPRES': 'AVION EXPRESS',
   'AVION EXPRESS': 'AVION EXPRESS',
+  'AVION': 'AVION EXPRESS',
   'KOREAN AIR CARGO': 'KOREAN AIR CARGO',
   'KOREAN CARGO': 'KOREAN AIR CARGO',
+  'KOREAN': 'KOREAN AIR CARGO',
+  // Variantes vistas nos grupos: "CMA HOJE", "CMA - CGM AIR CARGO",
+  // "MA - CGM AIR CARGO" (C comido), "CMA CGM AIR CARGO".
+  'CMA CGM': 'CMA CGM',
+  'CMA CGM AIR CARGO': 'CMA CGM',
+  'CMA AIR CARGO': 'CMA CGM',
+  'CMA HOJE': 'CMA CGM',
+  'CMA': 'CMA CGM',
+  'MA CGM': 'CMA CGM',
+  'MA CGM AIR CARGO': 'CMA CGM',
 };
+
+/**
+ * Saudação de abertura ("BOA NOITE!", "UBOA NOITE" com letra grudada,
+ * "BOM DIA PESSOAL") nunca é empresa.
+ */
+export function isGreetingLine(line: string): boolean {
+  const n = ascii(line).replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^[A-Z]?\s?BOA\s?NOITE( [A-Z]+){0,3}$/.test(n)
+    || /^[A-Z]?\s?BOA\s?TARDE( [A-Z]+){0,3}$/.test(n)
+    || /^[A-Z]?\s?BOM\s?DIA( [A-Z]+){0,3}$/.test(n);
+}
+
+/** Linhas de abertura/cabeçalho que não são empresa ("SEGUE MASCARA...", "MANUT RECIFE"). */
+function isHeaderFiller(line: string): boolean {
+  if (isGreetingLine(line)) return true;
+  const n = ascii(line);
+  return /^SEGUE\b/.test(n)
+    || /^PASSAGEM DE SERVICO\b/.test(n)
+    || /\b(MANUT\w*|MASCARA|PLANTAO|TURNO)\b/.test(n);
+}
+
+function aliasOperator(clean: string): string {
+  const key = clean.replace(/[-.]/g, ' ').replace(/\s+/g, ' ').trim();
+  return OPERATOR_ALIASES[key] ?? clean;
+}
 
 /**
  * "AVION EXPRES/IMPACTO AVIATION" -> empresa cliente AVION EXPRESS,
@@ -107,13 +143,14 @@ const OPERATOR_ALIASES: Record<string, string> = {
  */
 export function normalizeOperator(raw: string): { operator: string | null; provider: string | null } {
   const clean = ascii(raw).replace(/\s+/g, ' ').trim();
-  if (!clean || isNil(clean)) return { operator: null, provider: null };
+  if (!clean || isNil(clean) || isGreetingLine(clean)) return { operator: null, provider: null };
   const parts = clean.split('/').map((x) => x.trim()).filter(Boolean);
   if (parts.length >= 2 && /IMPACTO/.test(parts[parts.length - 1])) {
     const client = parts.slice(0, -1).join('/');
-    return { operator: OPERATOR_ALIASES[client] ?? client, provider: 'IMPACTO AVIATION' };
+    if (isGreetingLine(client)) return { operator: null, provider: 'IMPACTO AVIATION' };
+    return { operator: aliasOperator(client), provider: 'IMPACTO AVIATION' };
   }
-  return { operator: OPERATOR_ALIASES[clean] ?? clean, provider: null };
+  return { operator: aliasOperator(clean), provider: null };
 }
 
 /** Base a partir de texto livre (nome do grupo): só código conhecido isolado. */
@@ -277,11 +314,16 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
   };
 
   const lines = (rawText || '').replace(/\r\n/g, '\n').split('\n')
-    .flatMap((l) => l.split(/\s*;\s*/)).map((l) => l.trim()).filter(Boolean);
+    .flatMap((l) => l.split(/\s*;\s*/))
+    // Formato em linha única com pipes e vários rótulos:
+    // "BASE: VCP | EMPRESA: EuroAtlantic | DATA: 2026-12-15 | ..."
+    .flatMap((l) => ((l.match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]*:/g) || []).length >= 2 ? l.split(/\s*\|\s*/) : [l]))
+    .map((l) => l.trim()).filter(Boolean);
 
   let lastTechnician: ServiceReportTechnician | null = null;
+  let seenLabeledField = false;
 
-  lines.forEach((line, idx) => {
+  lines.forEach((line) => {
     const pair = splitLabelValue(line);
     if (!pair) {
       // Linha solta após TECn: papel do técnico ("Atendimento").
@@ -290,19 +332,38 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
         lastTechnician = null;
         return;
       }
-      // Primeira linha sem rótulo com cara de operadora ("EUROATLANTIC/IMPACTO AVIATION").
-      if (idx === 0 && !r.operator && /[A-Z]{3,}/.test(ascii(line)) && !/\d{2}:\d{2}/.test(line)) {
+      // Empresa no cabeçalho (antes do 1º campo rotulado), pulando saudação
+      // e linhas de abertura: "BOA NOITE! / SEGUE MASCARA... /
+      // EUROATLANTIC/IMPACTO AVIATION". Sem candidata clara, fica null
+      // (incerteza marcada no fim), nunca saudação nem chute.
+      // Empresa grudada na linha de abertura: "Segue máscara ... AEB/IMPACTO".
+      if (!r.operator && !seenLabeledField && isHeaderFiller(line)) {
+        const m = ascii(line).match(/\b([A-Z][A-Z& ]{1,30}?)\s*\/\s*IMPACTO\b/);
+        const client = m?.[1].trim().split(/\s+/)
+          .filter((w) => !['SEGUE', 'MASCARA', 'DE', 'RESUMO', 'DIARIO'].includes(w))
+          .slice(-3).join(' ');
+        if (client && !isGreetingLine(client)) {
+          const op = normalizeOperator(`${client}/IMPACTO AVIATION`);
+          r.operator = op.operator; if (op.provider) r.provider = op.provider;
+        }
+      }
+      if (!r.operator && !seenLabeledField && !isHeaderFiller(line)
+        && /[A-Z]{3,}/.test(ascii(line)) && !/\d/.test(line)
+        // Conta só a parte cliente ("CMA - CGM AIR CARGO / IMPACTO AVIATION").
+        && ascii(line).split('/')[0].trim().split(/\s+/).length <= 6) {
         const op = normalizeOperator(line);
-        r.operator = op.operator; r.provider = op.provider;
+        r.operator = op.operator; if (op.provider) r.provider = op.provider;
       }
       return;
     }
+    seenLabeledField = true;
     const { field, value } = pair;
     if (field !== 'technician') lastTechnician = null;
     switch (field) {
       case 'operator': {
         const op = normalizeOperator(value);
-        r.operator = op.operator; if (op.provider) r.provider = op.provider;
+        if (op.operator) r.operator = op.operator;
+        if (op.provider) r.provider = op.provider;
         break;
       }
       case 'base': { const b = ascii(value).match(/\b([A-Z]{3})\b/)?.[1]; r.base = b && KNOWN_BASES.has(b) ? b : null; break; }
@@ -408,6 +469,7 @@ export function parseServiceReport(rawText: string): ParsedServiceReport {
   r.isServiceReport = score >= 5 && !!r.serviceOrder;
 
   if (r.isServiceReport) {
+    if (!r.operator) issues.push('empresa ausente');
     if (!r.date) issues.push('data ausente');
     if (!r.registration) issues.push('matrícula ausente');
     if (!r.flight) issues.push('voo ausente');

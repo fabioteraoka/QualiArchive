@@ -164,6 +164,73 @@ assert.equal(it2.exitTime, '17:00');
 assert.equal(it2.overtimeMinutes, 120);
 assert.deepEqual(it2.issues, []);
 
+// Saudação/intro de REC não vira empresa; empresa real vem depois.
+const REC = parseServiceReport(`Boa noite!
+
+Segue máscara de resumo diário.
+EUROATLANTIC/IMPACTO
+OS: REC1234/26
+DATA: 20/DEC/2026
+MATRICULA: CS-TSW
+VOO: SOLO`);
+assert.equal(REC.operator, 'EUROATLANTIC');
+const REC2 = parseServiceReport(`UBoa noite!
+Segue máscara de resumo diário AEB/IMPACTO
+MANUT RECIFE
+OS: REC1235/26
+DATA: 20/DEC/2026
+MATRICULA: PR-ABC
+VOO: SOLO`);
+assert.equal(REC2.operator, 'AEB');
+// Variantes CMA CGM unificam.
+for (const v of ['CMA hoje', 'MA - CGM AIR CARGO', 'CMA - CGM AIR CARGO', 'CMA CGM AIR CARGO']) {
+  const cma = parseServiceReport(`${v}\nIMPACTO AVIATION\nOS: VCP5261/26\nDATA: 30/08/2026\nMATRICULA: F-HMRB\nVOO: SOLO`);
+  assert.equal(cma.operator, 'CMA CGM', v);
+}
+// Linha única com pipes e vários rótulos.
+const PIPE = parseServiceReport(`PASSAGEM DE SERVIÇO – IMPACTO MNT
+BASE: VCP | EMPRESA: EuroAtlantic | DATA: 2026-12-15 | ACFT: CS-TSW | VOO: SOLO`);
+assert.equal(PIPE.operator, 'EUROATLANTIC');
+assert.equal(PIPE.base, 'VCP');
+
+// Saudação + intro não são empresa: a empresa vem nas linhas seguintes.
+const SAUDACAO = `BOA NOITE!
+SEGUE MASCARA DE RESPOSTA
+EUROATLANTIC/IMPACTO AVIATION
+MANUT RECIFE
+OS: REC1234/26
+DATA: 20/DEC/2026
+MATRICULA: CS-TXX
+VOO: TP123
+CHECK: TRANSIT`;
+const s1 = parseServiceReport(SAUDACAO);
+assert.equal(s1.operator, 'EUROATLANTIC');
+assert.equal(s1.provider, 'IMPACTO AVIATION');
+assert.deepEqual(s1.issues, []);
+
+// Typo com letra grudada e saudação da manhã/tarde também não viram empresa.
+for (const greet of ['UBOA NOITE!', 'BOM DIA PESSOAL', 'Boa tarde!']) {
+  const g = parseServiceReport(SAUDACAO.replace('BOA NOITE!', greet));
+  assert.equal(g.operator, 'EUROATLANTIC', greet);
+}
+
+// Sem empresa identificável após a saudação: null + incerteza, sem chutar
+// ("MANUT RECIFE" não é empresa).
+const SEM_EMPRESA = SAUDACAO.replace('EUROATLANTIC/IMPACTO AVIATION\n', '');
+const s2 = parseServiceReport(SEM_EMPRESA);
+assert.equal(s2.operator, null);
+assert.ok(s2.issues.includes('empresa ausente'));
+
+// Empresa rotulada continua valendo mesmo com saudação antes.
+const ROTULADA = parseServiceReport(`BOA NOITE!\nEMPRESA: CMA - CGM AIR CARGO\nOS: GRU1234/26\nDATA: 20/DEC/2026\nMATRICULA: F-XXXX\nVOO: 5Y123`);
+assert.equal(ROTULADA.operator, 'CMA CGM');
+
+// Aliases CMA CGM observados normalizam para "CMA CGM".
+for (const alias of ['CMA HOJE', 'CMA - CGM AIR CARGO', 'MA - CGM AIR CARGO', 'CMA CGM AIR CARGO', 'CMA CGM']) {
+  const a = parseServiceReport(`${alias}\nOS: GRU1234/26\nDATA: 20/DEC/2026\nMATRICULA: F-XXXX\nVOO: 5Y123`);
+  assert.equal(a.operator, 'CMA CGM', alias);
+}
+
 // Captura + idempotência + pacote, com store simulado.
 class FakeStore implements PassageStateStore, ServiceReportStore {
   reports = new Map<string, ServiceReportRecord>();

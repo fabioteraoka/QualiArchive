@@ -351,9 +351,9 @@ export class PassageService {
     const buffer = Buffer.from(JSON.stringify(pkg, null, 2), 'utf8');
     const remotePath = `Passagem de Servico/pacotes/${fileName}`;
     const stored = await this.files.putIfAbsent({
-      // v3: parser intuitivo (empresa composta, mecânico com horário, base, SOLO, HL8005); força arquivo novo
-      // em vez de reconhecer o pacote antigo sem schema/items.
-      idempotencyKey: `passagem-pacote:v3:${pkg.packageId}`,
+      // v4: saudação/intro não vira empresa + aliases CMA CGM; força arquivo novo
+      // em vez de reconhecer o pacote antigo com empresa errada.
+      idempotencyKey: `passagem-pacote:v4:${pkg.packageId}`,
       remotePath,
       buffer,
       mimeType: 'application/json',
