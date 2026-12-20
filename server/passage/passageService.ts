@@ -351,7 +351,9 @@ export class PassageService {
     const buffer = Buffer.from(JSON.stringify(pkg, null, 2), 'utf8');
     const remotePath = `Passagem de Servico/pacotes/${fileName}`;
     const stored = await this.files.putIfAbsent({
-      idempotencyKey: `passagem-pacote:${pkg.packageId}`,
+      // v2: envelope schema/items (20/12/2026); força arquivo novo no Drive
+      // em vez de reconhecer o pacote antigo sem schema/items.
+      idempotencyKey: `passagem-pacote:v2:${pkg.packageId}`,
       remotePath,
       buffer,
       mimeType: 'application/json',
