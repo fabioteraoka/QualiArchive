@@ -359,6 +359,20 @@ class BaileysConnector {
         }
       });
 
+      // Semeia âncora (Neon) da última mensagem conhecida de cada chat:
+      // grupos sem mensagem nova após restart deixavam de ser varridos.
+      const seedAnchors = (chats: any[]) => {
+        for (const chat of chats || []) {
+          const jid = chat?.id;
+          const last = chat?.lastMessage;
+          if (jid?.endsWith('@g.us') && last?.key?.id && last?.messageTimestamp) {
+            this.recordHistoryAnchor({ ...last, key: { ...last.key, remoteJid: jid } } as any, 'newest');
+          }
+        }
+      };
+      this.sock.ev.on('chats.upsert', (chats: any) => seedAnchors(chats));
+      this.sock.ev.on('chats.update', (chats: any) => seedAnchors(chats));
+
       // Handle history sync messages
       this.sock.ev.on('messaging-history.set', async ({ messages }) => {
         const count = messages?.length || 0;
@@ -778,6 +792,10 @@ class BaileysConnector {
       }
     }
 
+    db.addLog({ step: 'HISTORICO_COBERTURA', message: `Cobertura: ${historyRequestsSent}/${authorizedGroups.length} grupos com pedido de histórico; ${authorizedGroups.length-historyRequestsSent} sem âncora/zerados aguardando semeadura ou mensagem nova.`, level: historyRequestsSent<authorizedGroups.length?'WARN':'INFO' });
+    if (historyRequestsSent < authorizedGroups.length && this.status==='CONECTADO') {
+      setTimeout(()=>{ if(this.status==='CONECTADO') this.syncAllAuthorizedGroups().catch(()=>{}); }, 10*60*1000).unref?.();
+    }
     // 4. Reenfileira itens que falharam para nova tentativa
     const requeuedFailed = await preservationQueue.retryFailed();
 
