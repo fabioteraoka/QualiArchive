@@ -321,12 +321,16 @@ export interface BaileysStatusInfo {
   connectionNotice?: string | null;
   detectedGroups: DetectedGroup[];
   hasSavedSession?: boolean;
+  passageMode?: 'on' | 'off' | 'error';
   queueStats?: {
     total: number;
     preserved: number;
     downloading: number;
     queued: number;
     failed: number;
+    /** QUEUED com erro registrado (aguardando retry/reenvio) — falha visível. */
+    pendingRetry?: number;
+    byGroup?: Array<{ groupId: string; groupName: string; total: number; preserved: number; downloading: number; queued: number; failed: number; pendingRetry: number }>;
   };
 }
 

@@ -5,6 +5,7 @@ import {
   isRecoverableMediaError,
   normalizeByteField,
   normalizeMediaMessageBytes,
+  withTimeout,
 } from './server/mediaDownload';
 
 const noDelay = () => 0;
@@ -90,6 +91,13 @@ async function main() {
   assert.deepEqual(normalized.message.documentMessage.mediaKey, key);
   assert.equal(normalized.key.participantAlt, '3@s.whatsapp.net');
 
+  // 6. Download travado estoura timeout e libera quem espera.
+  await assert.rejects(withTimeout(new Promise(() => {}), 20, 'download travado'), /Timeout/);
+  // 7. Recovery com tentativa travada: timeout vira erro, sem loop infinito.
+  await assert.rejects(
+    downloadMediaWithRecovery(() => new Promise(() => {}), { id: 'x' }, null, { delayMs: noDelay, attemptTimeoutMs: 20, attemptsBeforeReupload: 2 }),
+    /Timeout/
+  );
   console.log('test-media-download-recovery: OK');
 }
 

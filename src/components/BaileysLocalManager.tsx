@@ -1251,7 +1251,7 @@ pause
               ) : null}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Controle de ingestão idempotente dos 14 grupos autorizados. Arquivos já preservados são verificados e mantidos intactos.
+              {baileys?.passageMode === 'on' ? 'Modo passagem LIGADO: arquivo definitivo vai para o destino externo (Drive); storage local zerado é esperado. ' : ''}Controle de ingestão idempotente dos grupos autorizados. Item com falha fica visível aguardando retry/reenvio, nunca é descartado.
             </p>
           </div>
 
@@ -1294,7 +1294,7 @@ pause
         </div>
 
         {/* Resumo em Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Total Identificado</span>
             <span className="text-lg font-bold text-slate-900 font-mono">{baileys?.queueStats?.total || 0}</span>
@@ -1311,10 +1311,30 @@ pause
           </div>
 
           <div className="p-3 bg-amber-50 rounded-xl border border-amber-200">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">Expiradas / Falhas</span>
-            <span className="text-lg font-bold text-amber-800 font-mono">{baileys?.queueStats?.failed || 0}</span>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">Na Fila / Aguardando Retry</span>
+            <span className="text-lg font-bold text-amber-800 font-mono">{baileys?.queueStats?.queued || 0}{baileys?.queueStats?.pendingRetry ? ` (${baileys.queueStats.pendingRetry} c/ erro)` : ''}</span>
+          </div>
+
+          <div className="p-3 bg-rose-50 rounded-xl border border-rose-200">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 block">Expiradas / Falhas</span>
+            <span className="text-lg font-bold text-rose-800 font-mono">{baileys?.queueStats?.failed || 0}</span>
           </div>
         </div>
+
+        {(baileys?.queueStats?.byGroup?.length || 0) > 0 && (
+          <div className="border border-slate-200 rounded-lg overflow-hidden max-h-56 overflow-y-auto">
+            <table className="w-full text-left text-xs text-slate-600">
+              <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 uppercase text-[10px] sticky top-0">
+                <tr><th className="py-2 px-3">Grupo</th><th className="py-2 px-3">Total</th><th className="py-2 px-3">Gravados</th><th className="py-2 px-3">Baixando</th><th className="py-2 px-3">Na fila</th><th className="py-2 px-3">C/ erro</th><th className="py-2 px-3">Falhas</th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {baileys!.queueStats!.byGroup!.map((g: any) => (
+                  <tr key={g.groupId || g.groupName}><td className="py-2 px-3 font-semibold text-slate-900">{g.groupName}</td><td className="py-2 px-3 font-mono">{g.total}</td><td className="py-2 px-3 font-mono">{g.preserved}</td><td className="py-2 px-3 font-mono">{g.downloading}</td><td className="py-2 px-3 font-mono">{g.queued}</td><td className="py-2 px-3 font-mono">{g.pendingRetry}</td><td className="py-2 px-3 font-mono">{g.failed}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {/* Informação sobre links expirados de histórico */}
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 flex items-start gap-2.5">
@@ -1380,7 +1400,7 @@ pause
                           </span>
                         </td>
                         <td className="py-2 px-3 text-[11px] text-slate-500 truncate max-w-[260px]" title={item.lastError || 'Gravado com sucesso'}>
-                          {item.lastError ? item.lastError : 'Preservado com sucesso no storage.'}
+                          {item.lastError ? item.lastError : item.status === 'PRESERVED' ? 'Preservado com sucesso.' : item.status === 'DOWNLOADING' ? 'Baixando…' : 'Aguardando na fila.'}
                         </td>
                       </tr>
                     ))}

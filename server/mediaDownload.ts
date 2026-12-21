@@ -101,6 +101,26 @@ export type MediaDownloadEvent =
   | { type: 'reupload-requested'; error: string }
   | { type: 'reupload-failed'; error: string };
 
+export class TimeoutError extends Error {
+  code = 'ITEM_TIMEOUT';
+  constructor(label: string, ms: number) {
+    super(`Timeout de ${Math.round(ms/1000)}s em ${label}; item não descartado, volta para a fila.`);
+    this.name = 'TimeoutError';
+  }
+}
+
+/** Promise.race com timeout: libera quem espera mesmo se a operação travar. */
+export async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  if (!ms || ms <= 0) return promise;
+  let timer: any;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new TimeoutError(label, ms)), ms); timer.unref?.(); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
 export interface MediaDownloadRecoveryOptions {
   /** Tentativas com a mensagem original (padrão 3). */
   attemptsBeforeReupload?: number;
@@ -109,6 +129,10 @@ export interface MediaDownloadRecoveryOptions {
   /** Espera entre tentativas; injetável em teste. */
   delayMs?: (attempt: number) => number;
   onEvent?: (event: MediaDownloadEvent) => void;
+  /** Timeout por tentativa de download (ms). 0 desliga. Padrão 60s. */
+  attemptTimeoutMs?: number;
+  /** Timeout do pedido de reupload ao remetente (ms). Padrão 60s. */
+  reuploadTimeoutMs?: number;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -131,7 +155,7 @@ export async function downloadMediaWithRecovery<TMsg>(
 
   for (let attempt = 1; attempt <= totalAttempts; attempt++) {
     try {
-      const buffer = await downloadOnce(msg);
+      const buffer = await withTimeout(downloadOnce(msg), options.attemptTimeoutMs ?? 60_000, 'download de mídia do WhatsApp');
       if (!buffer || buffer.length === 0) {
         throw new Error('Buffer de mídia retornado está vazio.');
       }
@@ -147,7 +171,7 @@ export async function downloadMediaWithRecovery<TMsg>(
         // o erro original sobe para a fila registrar e pedir reenvio.
         try {
           onEvent({ type: 'reupload-requested', error: errMsg });
-          msg = await requestReupload(msg);
+          msg = await withTimeout(requestReupload(msg), options.reuploadTimeoutMs ?? 60_000, 'reupload de mídia ao remetente');
           reuploadDone = true;
           totalAttempts = attempt + attemptsAfter;
           continue;

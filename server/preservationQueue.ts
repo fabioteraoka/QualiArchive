@@ -7,12 +7,16 @@ import {
   MinimalMediaMessageData,
 } from '../src/types';
 import { getPassageState } from './passage/runtime';
-import { downloadMediaWithRecovery, normalizeMediaMessageBytes, describeMediaForLog, isMediaMacMismatchError } from './mediaDownload';
+import { downloadMediaWithRecovery, normalizeMediaMessageBytes, describeMediaForLog, isMediaMacMismatchError, withTimeout } from './mediaDownload';
 
 export const MAX_CONCURRENT_DOWNLOADS = 2;
 export const MAX_ATTEMPTS = 3;
 export const BACKOFF_DELAYS_MS = [2000, 5000, 10000]; // 2s, 5s, 10s
 export const DISK_RETRY_DELAYS_MS = [5000, 15000, 30000, 60000, 120000, 300000];
+/** Timeout total por item (download+arquivamento). Sem isso 2 itens travados prendem os 2 slots para sempre. */
+export const ITEM_TIMEOUT_MS = Number(process.env.QUALIARCHIVE_ITEM_TIMEOUT_MS || 180_000);
+/** Watchdog: slot ocupado além disso é liberado e o item volta visível para a fila. */
+export const WATCHDOG_MS = Number(process.env.QUALIARCHIVE_WATCHDOG_MS || ITEM_TIMEOUT_MS + 60_000);
 
 const DISK_ERROR_CODES = new Set([
   'EACCES', 'EPERM', 'ENOSPC', 'EROFS', 'EIO', 'ENOTDIR', 'EFBIG', 'EDQUOT',
@@ -62,7 +66,8 @@ function prepareMessageForDownload(rawMsg: MinimalMediaMessageData): any {
 
 export class PreservationQueueService {
   private sock: WASocket | null = null;
-  private activeDownloads: Set<string> = new Set();
+  private activeDownloads: Map<string, number> = new Map();
+  private watchdogTimer: any = null;
   private retryDelays: Set<string> = new Set();
   private isProcessing = false;
   private customDownloader: ((item: PreservationQueueItem) => Promise<Buffer>) | null = null;
@@ -196,7 +201,8 @@ export class PreservationQueueService {
           break; // Não há mais itens prontos para download
         }
 
-        this.activeDownloads.add(availableItem.whatsappMessageId);
+        this.activeDownloads.set(availableItem.whatsappMessageId, Date.now());
+        this.ensureWatchdog();
 
         // Dispara o download sem bloquear o while (concorrência de até MAX_CONCURRENT_DOWNLOADS)
         this.processItem(availableItem).catch((err) => {
@@ -206,6 +212,40 @@ export class PreservationQueueService {
     } finally {
       this.isProcessing = false;
     }
+  }
+
+  private ensureWatchdog(): void {
+    if (this.watchdogTimer) return;
+    this.watchdogTimer = setInterval(() => { this.runWatchdog().catch(() => {}); }, 15_000);
+    this.watchdogTimer.unref?.();
+  }
+
+  /** Libera slot travado: item volta QUEUED com erro visível, nunca descartado. */
+  public async runWatchdog(now = Date.now()): Promise<number> {
+    let freed = 0;
+    for (const [messageId, startedAt] of [...this.activeDownloads.entries()]) {
+      if (now - startedAt < WATCHDOG_MS) continue;
+      this.activeDownloads.delete(messageId);
+      freed++;
+      const item = db.getQueueItems().find((q) => q.whatsappMessageId === messageId);
+      db.addLog({
+        step: 'FILA_WATCHDOG',
+        message: `Watchdog liberou slot travado de '${item?.fileName || messageId}' após ${Math.round((now-startedAt)/1000)}s; item volta para a fila, sem descarte.`,
+        level: 'WARN', groupId: item?.groupId, groupName: item?.groupName,
+        details: { messageId, fileName: item?.fileName },
+      });
+      if (item?.status === 'DOWNLOADING') {
+        await db.updateQueueItemStatus(messageId, 'QUEUED', {
+          lastError: `Timeout/watchdog: download travado por mais de ${Math.round(WATCHDOG_MS/1000)}s; slot liberado, item aguardando nova tentativa (não descartado).`,
+        });
+      }
+      this.retryDelays.add(messageId);
+      const t = setTimeout(() => { this.retryDelays.delete(messageId); this.processQueue().catch(() => {}); }, 60_000);
+      t.unref?.();
+    }
+    if (this.activeDownloads.size === 0 && this.watchdogTimer) { clearInterval(this.watchdogTimer); this.watchdogTimer = null; }
+    if (freed) this.processQueue().catch(() => {});
+    return freed;
   }
 
   /**
@@ -245,7 +285,7 @@ export class PreservationQueueService {
     const downloadBuffer = async (): Promise<Buffer> => {
       let buffer: Buffer;
       if (this.customDownloader) {
-        buffer = await this.customDownloader(item);
+        buffer = await withTimeout(this.customDownloader(item), ITEM_TIMEOUT_MS, 'download de mídia');
       } else {
         const rawMsg = item.rawMessageData;
         if (!rawMsg || !rawMsg.message) {
@@ -338,7 +378,7 @@ export class PreservationQueueService {
           console.log(`[Passagem] messageId=${messageId} já arquivado no destino definitivo; duplicata ignorada.`);
           return;
         }
-        const result = await passage.runtime.archive(
+        const result = await withTimeout(passage.runtime.archive(
           {
             messageId,
             groupJid: item.groupId,
@@ -351,12 +391,12 @@ export class PreservationQueueService {
             rawMessageData: item.rawMessageData,
           },
           downloadBuffer
-        ).catch((err: any) => ({
+        ), ITEM_TIMEOUT_MS, 'arquivamento definitivo (passagem)').catch((err: any) => ({
           messageId,
           status: 'PENDENTE' as const,
           deduplicated: false,
           error: err?.message || String(err),
-          errorKind: 'UPLOAD' as const,
+          errorKind: (err?.code === 'ITEM_TIMEOUT' ? 'DOWNLOAD' : 'UPLOAD') as 'DOWNLOAD' | 'UPLOAD',
         }));
         if (result.status !== 'ARQUIVADO') {
           if (result.errorKind === 'DOWNLOAD') {
@@ -391,7 +431,7 @@ export class PreservationQueueService {
       const buffer = await downloadBuffer();
 
       // Alimenta o pipeline existente de preservação (First preserve; understanding later)
-      const captureResult = await agent.processIncomingAttachment({
+      const captureResult = await withTimeout(agent.processIncomingAttachment({
         groupId: item.groupId,
         groupName: item.groupName,
         senderId: item.senderId,
@@ -401,7 +441,7 @@ export class PreservationQueueService {
         fileBuffer: buffer,
         whatsappMessageId: item.whatsappMessageId,
         receivedAt: item.receivedAt,
-      });
+      }), ITEM_TIMEOUT_MS, 'preservação local');
 
       if (!captureResult.success) {
         const captureErr: any = new Error(captureResult.error || captureResult.reason || 'Falha na preservação do arquivo.');
@@ -459,7 +499,7 @@ export class PreservationQueueService {
           this.processQueue().catch(() => {});
         }, delayMs);
         timer.unref?.();
-      } else if (err?.code === 'DOWNLOAD_FAILED' && currentAttempt >= MAX_ATTEMPTS) {
+      } else if ((err?.code === 'DOWNLOAD_FAILED' || err?.code === 'ITEM_TIMEOUT') && currentAttempt >= MAX_ATTEMPTS) {
         // Download esgotou re-download + reupload: falha VISÍVEL, registro
         // preservado na fila e no estado externo — pedir reenvio no grupo.
         // Nada é descartado em silêncio; retryFailed reenfileira quando quiser.

@@ -208,13 +208,28 @@ class BaileysConnector {
       connectionNotice: this.connectionNotice,
       detectedGroups: db.getDetectedGroups(),
       hasSavedSession: this.hasExistingAuth(),
-      queueStats: {
-        total: queueItems.length,
-        preserved: queueItems.filter((q) => q.status === 'PRESERVED').length,
-        downloading: queueItems.filter((q) => q.status === 'DOWNLOADING').length,
-        queued: queueItems.filter((q) => q.status === 'QUEUED').length,
-        failed: queueItems.filter((q) => q.status === 'FAILED').length,
-      },
+      passageMode: getPassageState(db).mode,
+      queueStats: (() => {
+        const byGroupMap = new Map<string, any>();
+        for (const q of queueItems) {
+          const key = q.groupId || q.groupName || 'sem-grupo';
+          if (!byGroupMap.has(key)) byGroupMap.set(key, { groupId: q.groupId, groupName: q.groupName, total: 0, preserved: 0, downloading: 0, queued: 0, failed: 0, pendingRetry: 0 });
+          const g = byGroupMap.get(key); g.total++;
+          if (q.status === 'PRESERVED') g.preserved++;
+          else if (q.status === 'DOWNLOADING') g.downloading++;
+          else if (q.status === 'FAILED') g.failed++;
+          else if (q.status === 'QUEUED') { g.queued++; if (q.lastError) g.pendingRetry++; }
+        }
+        return {
+          total: queueItems.length,
+          preserved: queueItems.filter((q) => q.status === 'PRESERVED').length,
+          downloading: queueItems.filter((q) => q.status === 'DOWNLOADING').length,
+          queued: queueItems.filter((q) => q.status === 'QUEUED').length,
+          failed: queueItems.filter((q) => q.status === 'FAILED').length,
+          pendingRetry: queueItems.filter((q) => q.status === 'QUEUED' && q.lastError).length,
+          byGroup: [...byGroupMap.values()].sort((a, b) => b.total - a.total),
+        };
+      })(),
     };
   }
 
