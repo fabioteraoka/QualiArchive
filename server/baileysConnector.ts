@@ -21,6 +21,14 @@ import { BaileysStatusInfo, DetectedGroup, MinimalMediaMessageData } from '../sr
 import { resolveConfigPath } from './pathUtils';
 import { CONFIG } from './config';
 import { getPassageState } from './passage/runtime';
+import {
+  HistoryAnchor,
+  anchorFromMessage,
+  anchorsFromChat,
+  historyRequestTimestampMs,
+  initialSweepAnchor,
+  nextSweepCursor,
+} from './passage/historyAnchor';
 
 // Resolução de compatibilidade de makeWASocket para CJS (esbuild bundle em produção) e ESM (tsx em dev)
 function resolveMakeWASocket(): typeof rawMakeWASocket {
@@ -236,6 +244,10 @@ class BaileysConnector {
   private passageErrorWarned = false;
   // Varredura de histórico: páginas restantes por grupo (paginação para trás).
   private historySweepPagesLeft = new Map<string, number>();
+  // Cursor da varredura em andamento por grupo: começa na âncora mais
+  // recente e anda para trás lote a lote (a âncora 'oldest' persistida é
+  // o recorde histórico e não serve de cursor de uma nova varredura).
+  private historySweepCursor = new Map<string, HistoryAnchor>();
   private autoSweepDone = false;
   static readonly HISTORY_PAGE_SIZE = 50;
   static readonly HISTORY_MAX_PAGES = 20; // até ~1000 mensagens/grupo por varredura
@@ -363,10 +375,9 @@ class BaileysConnector {
       // grupos sem mensagem nova após restart deixavam de ser varridos.
       const seedAnchors = (chats: any[]) => {
         for (const chat of chats || []) {
-          const jid = chat?.id;
-          const last = chat?.lastMessage;
-          if (jid?.endsWith('@g.us') && last?.key?.id && last?.messageTimestamp) {
-            this.recordHistoryAnchor({ ...last, key: { ...last.key, remoteJid: jid } } as any, 'newest');
+          for (const anchor of anchorsFromChat(chat)) {
+            this.recordHistoryAnchorValue(chat.id, anchor, 'newest');
+            this.recordHistoryAnchorValue(chat.id, anchor, 'oldest');
           }
         }
       };
@@ -374,7 +385,10 @@ class BaileysConnector {
       this.sock.ev.on('chats.update', (chats: any) => seedAnchors(chats));
 
       // Handle history sync messages
-      this.sock.ev.on('messaging-history.set', async ({ messages }) => {
+      this.sock.ev.on('messaging-history.set', async ({ messages, chats }: any) => {
+        // Chats do history sync trazem lastMessage/messages: semeia âncora
+        // de grupo que nunca capturou nada (era descartado).
+        seedAnchors(chats || []);
         const count = messages?.length || 0;
         console.log(`[Baileys] history sync received messages=${count}`);
         db.addLog({
@@ -404,8 +418,13 @@ class BaileysConnector {
               .sort((a, b) => Number(a.messageTimestamp) - Number(b.messageTimestamp))[0];
             if (!oldest) continue;
             this.recordHistoryAnchor(oldest, 'oldest');
+            const cursor = nextSweepCursor(
+              this.historySweepCursor.get(jid),
+              anchorFromMessage(oldest, jid)
+            );
+            if (cursor) this.historySweepCursor.set(jid, cursor);
             const left = this.historySweepPagesLeft.get(jid) || 0;
-            if (left > 1 && msgs.length >= 10) {
+            if (left > 1 && msgs.length >= 10 && cursor) {
               this.historySweepPagesLeft.set(jid, left - 1);
               const groupName = db.getGroupByJid?.(jid)?.name || jid;
               setTimeout(() => {
@@ -414,6 +433,7 @@ class BaileysConnector {
               }, 3000);
             } else if (left > 0) {
               this.historySweepPagesLeft.delete(jid);
+              this.historySweepCursor.delete(jid);
               db.addLog({
                 step: 'HISTORICO_VARREDURA_FIM',
                 message: `Varredura de histórico encerrada para o grupo (lote final com ${msgs.length} mensagem(ns) ou teto de páginas).`,
@@ -463,8 +483,16 @@ class BaileysConnector {
   }
 
   public async handleIncomingMessage(m: proto.IWebMessageInfo): Promise<void> {
-    if (!m.key || m.key.fromMe) {
-      return; // Ignore sent by agent itself
+    if (!m.key) return;
+    if (m.key.fromMe) {
+      // Mensagem do próprio Fabio num grupo autorizado semeia a âncora de
+      // histórico (antes era descartada e o grupo seguia sem âncora).
+      // Só a âncora: conteúdo próprio não é capturado.
+      const jid = m.key.remoteJid;
+      if (jid?.endsWith('@g.us') && db.isGroupAuthorized(jid).authorized) {
+        this.recordHistoryAnchor(m, 'newest');
+      }
+      return;
     }
 
     const remoteJid = m.key.remoteJid;
@@ -698,13 +726,17 @@ class BaileysConnector {
    * Sem âncora (id+timestamp de uma mensagem real) o WhatsApp devolve
    * lote vazio — era o defeito: pedido sem oldestMsg voltava messages=0.
    */
-  private async requestHistoryPage(groupJid: string, groupName: string): Promise<boolean> {
+  private async requestHistoryPage(groupJid: string, groupName: string, initial = false): Promise<boolean> {
     if (!this.sock || this.status !== 'CONECTADO') return false;
     const passage = getPassageState(db);
-    let anchor: { id: string; fromMe: boolean; participant?: string; timestampSec: number } | undefined;
-    if (passage.mode === 'on') {
-      anchor = (await passage.runtime.getHistoryAnchor(groupJid, 'oldest').catch(() => undefined))
-        || (await passage.runtime.getHistoryAnchor(groupJid, 'newest').catch(() => undefined));
+    let anchor: HistoryAnchor | undefined;
+    if (initial) this.historySweepCursor.delete(groupJid);
+    if (!initial) anchor = this.historySweepCursor.get(groupJid);
+    if (!anchor && passage.mode === 'on') {
+      const newest = await passage.runtime.getHistoryAnchor(groupJid, 'newest').catch(() => undefined);
+      const oldest = await passage.runtime.getHistoryAnchor(groupJid, 'oldest').catch(() => undefined);
+      anchor = initialSweepAnchor(newest, oldest);
+      if (anchor) this.historySweepCursor.set(groupJid, anchor);
     }
     if (!anchor) {
       db.addLog({
@@ -717,21 +749,23 @@ class BaileysConnector {
     await this.sock.fetchMessageHistory(
       BaileysConnector.HISTORY_PAGE_SIZE,
       { remoteJid: groupJid, id: anchor.id, fromMe: anchor.fromMe, participant: anchor.participant },
-      anchor.timestampSec
+      // Protocolo espera oldestMsgTimestampMs; âncora guarda segundos.
+      historyRequestTimestampMs(anchor)
     );
     return true;
   }
 
   private recordHistoryAnchor(m: proto.IWebMessageInfo, kind: 'newest' | 'oldest'): void {
     const jid = m.key?.remoteJid;
-    if (!jid?.endsWith('@g.us') || !m.key?.id || !m.messageTimestamp) return;
+    const anchor = anchorFromMessage(m);
+    if (!jid || !anchor) return;
+    this.recordHistoryAnchorValue(jid, anchor, kind);
+  }
+
+  private recordHistoryAnchorValue(jid: string, anchor: HistoryAnchor, kind: 'newest' | 'oldest'): void {
     const passage = getPassageState(db);
     if (passage.mode !== 'on') return;
-    passage.runtime.setHistoryAnchor(jid, kind, {
-      id: m.key.id, fromMe: !!m.key.fromMe,
-      participant: m.key.participant || undefined,
-      timestampSec: Number(m.messageTimestamp),
-    }).catch(() => {});
+    passage.runtime.setHistoryAnchor(jid, kind, anchor).catch(() => {});
   }
 
   /**
@@ -785,7 +819,7 @@ class BaileysConnector {
           }
 
           this.historySweepPagesLeft.set(group.jid, BaileysConnector.HISTORY_MAX_PAGES);
-          if (await this.requestHistoryPage(group.jid, group.name)) historyRequestsSent++;
+          if (await this.requestHistoryPage(group.jid, group.name, true)) historyRequestsSent++;
         } catch (pdoErr: any) {
           console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
         }
@@ -858,7 +892,7 @@ class BaileysConnector {
           } catch (_) {}
 
           this.historySweepPagesLeft.set(group.jid, BaileysConnector.HISTORY_MAX_PAGES);
-          if (await this.requestHistoryPage(group.jid, group.name)) historyRequestsSent++;
+          if (await this.requestHistoryPage(group.jid, group.name, true)) historyRequestsSent++;
         } catch (pdoErr: any) {
           console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
         }

@@ -106,12 +106,21 @@ export class PassageService {
   async getHistoryAnchor(groupJid: string, kind: 'newest' | 'oldest'): Promise<{ id: string; fromMe: boolean; participant?: string; timestampSec: number } | undefined> {
     const raw = await this.state.getMeta(`history_anchor_${kind}:${groupJid}`);
     if (raw) { try { return JSON.parse(raw); } catch { /* cai para fallback */ } }
-    if (kind === 'newest') {
-      const items = (await this.state.listQueueItems()).filter((i) => i.groupJid === groupJid);
-      if (items.length) {
-        const it = items.sort((a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt))[0];
-        return { id: it.messageId, fromMe: false, participant: it.senderId || undefined, timestampSec: Math.floor(+new Date(it.receivedAt) / 1000) };
-      }
+    // Fallback Neon: qualquer registro do grupo (fila em qualquer status
+    // ou relatório de atendimento) semeia a âncora, newest e oldest.
+    const queue = (await this.state.listQueueItems().catch(() => []))
+      .filter((i) => i.groupJid === groupJid)
+      .map((i) => ({ id: i.messageId, participant: i.senderId || undefined, at: +new Date(i.receivedAt) }));
+    const reports = typeof (this.state as any).listServiceReports === 'function'
+      ? ((await (this.state as any).listServiceReports().catch(() => [])) as any[])
+          .filter((r) => r.groupJid === groupJid)
+          .map((r) => ({ id: r.messageId, participant: r.senderId || undefined, at: +new Date(r.receivedAt) }))
+      : [];
+    const all = [...queue, ...reports].filter((x) => x.id && x.at > 0)
+      .sort((a, b) => a.at - b.at);
+    if (all.length) {
+      const it = kind === 'newest' ? all[all.length - 1] : all[0];
+      return { id: it.id, fromMe: false, participant: it.participant, timestampSec: Math.floor(it.at / 1000) };
     }
     return undefined;
   }
