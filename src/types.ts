@@ -59,6 +59,13 @@ export interface DocumentRecord {
   exportPackageId?: string | null;
   partNumber?: number | null;
 
+  // Arquivado pelo fluxo de passagem: arquivo definitivo no Drive,
+  // registro no Neon; storagePath é o caminho no Drive, não disco local.
+  archivedInDrive?: boolean;
+  remotePath?: string | null;
+  remoteId?: string | null;
+  driveUrl?: string | null;
+
   // Análise e Nomenclatura Aeronáutica (Fase 1)
   analysisStatus?: AviationAnalysisStatus;
   suggestedFileName?: string | null;

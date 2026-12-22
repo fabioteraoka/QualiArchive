@@ -18,6 +18,12 @@ import AdmZip from 'adm-zip';
 import { resolveConfigPath } from './server/pathUtils';
 import { CONFIG, printStartupPaths, validateWritableDataPaths } from './server/config';
 import { getPassageState } from './server/passage/runtime';
+import {
+  archivedMessageIdFromDocumentId,
+  mergeCapturedDocuments,
+  passageItemToDocumentRecord,
+} from './server/passage/archivedDocuments';
+import type { DocumentRecord } from './src/types';
 
 
 // Prevenção de quebra do processo por eventos não tratados de sockets/streams (ex: TypeError: terminated)
@@ -273,16 +279,42 @@ async function startServer() {
   app.post('/groups/:jid/refresh-name', handleRefreshGroupName);
   app.post('/api/groups/:jid/refresh-name', handleRefreshGroupName);
 
+  // Capturados = banco local + arquivados no Drive (Neon). No modo
+  // passagem o local fica vazio de propósito; sem mesclar, a aba mostrava
+  // zero. Falha no Neon não apaga a tela: devolve o local e avisa no log.
+  const listCapturedDocuments = async (): Promise<DocumentRecord[]> => {
+    const local = db.getAllDocuments();
+    const passage = getPassageState(db);
+    if (passage.mode !== 'on') return local;
+    try {
+      return mergeCapturedDocuments(local, await passage.runtime.archivedDocuments());
+    } catch (err: any) {
+      console.warn('[Passagem] Falha ao listar arquivados do Neon; mostrando só o local:', err?.message || err);
+      return local;
+    }
+  };
+
+  const findCapturedDocument = async (id: string): Promise<DocumentRecord | undefined> => {
+    const local = db.getDocumentById(id);
+    if (local) return local;
+    const messageId = archivedMessageIdFromDocumentId(id);
+    const passage = getPassageState(db);
+    if (!messageId || passage.mode !== 'on') return undefined;
+    const item = (await passage.runtime.archivedDocuments().catch(() => []))
+      .find((i) => i.messageId === messageId);
+    return item ? passageItemToDocumentRecord(item) : undefined;
+  };
+
   // 3. GET /documents & /api/documents
-  const handleGetDocuments = (req: Request, res: Response) => {
-    res.json(db.getAllDocuments());
+  const handleGetDocuments = async (req: Request, res: Response) => {
+    res.json(await listCapturedDocuments());
   };
   app.get('/documents', handleGetDocuments);
   app.get('/api/documents', handleGetDocuments);
 
   // 4. GET /documents/:id & /api/documents/:id
-  const handleGetDocById = (req: Request, res: Response) => {
-    const doc = db.getDocumentById(req.params.id);
+  const handleGetDocById = async (req: Request, res: Response) => {
+    const doc = await findCapturedDocument(req.params.id);
     if (!doc) {
       res.status(404).json({ error: 'Documento não encontrado.' });
       return;
@@ -294,9 +326,22 @@ async function startServer() {
 
   // 5. GET /documents/:id/file & /api/documents/:id/file (Download/Stream original file intact)
   const handleGetDocFile = async (req: Request, res: Response) => {
-    const doc = db.getDocumentById(req.params.id);
+    const doc = await findCapturedDocument(req.params.id);
     if (!doc) {
       res.status(404).json({ error: 'Documento não encontrado.' });
+      return;
+    }
+
+    // Arquivado no Drive: o arquivo definitivo não está no disco do
+    // Render; abre direto no Drive pelo fileId registrado no Neon.
+    if (doc.archivedInDrive) {
+      if (doc.driveUrl) {
+        res.redirect(doc.driveUrl);
+        return;
+      }
+      res.status(404).json({
+        error: `Arquivo arquivado no Drive (${doc.remotePath || 'caminho não registrado'}), sem link direto registrado.`,
+      });
       return;
     }
 
@@ -582,11 +627,18 @@ async function startServer() {
   // ==========================================
 
   // Agent Status
-  app.get('/api/status', (req: Request, res: Response) => {
+  app.get('/api/status', async (req: Request, res: Response) => {
     const baseStatus = db.getAgentStatus();
     const baileysStatus = baileysConnector.getStatus();
+    // Contador da aba/badge inclui os arquivados no Drive (Neon), senão
+    // fica zerado no modo passagem mesmo com a lista cheia.
+    const documents = await listCapturedDocuments();
+    const totalCaptured = documents.filter(
+      (d) => d.status === 'CAPTURADO' || d.status === 'DUPLICADO'
+    ).length;
     res.json({
       ...baseStatus,
+      totalCaptured,
       whatsappConnected: baileysStatus.status === 'CONECTADO',
       baileys: baileysStatus,
     });

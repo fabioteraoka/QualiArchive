@@ -375,6 +375,11 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
                       <span className="text-[9px] font-mono text-slate-400 truncate max-w-[120px]" title={doc.sha256}>
                         SHA: {doc.sha256 ? `${doc.sha256.substring(0, 8)}...` : 'N/A'}
                       </span>
+                      {doc.archivedInDrive && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-sky-100 text-sky-700 border border-sky-200" title={doc.remotePath || 'Arquivado no Google Drive'}>
+                          Drive
+                        </span>
+                      )}
                     </div>
                   </td>
 
@@ -410,12 +415,12 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
                       </button>
                       {doc.status !== 'ERRO' && (
                         <a
-                          href={`/api/documents/${doc.id}/file`}
+                          href={doc.driveUrl || `/api/documents/${doc.id}/file`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          download={doc.originalFileName}
+                          download={doc.driveUrl ? undefined : doc.originalFileName}
                           className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-md transition-colors"
-                          title="Baixar Arquivo Original Intacto (Abre em nova aba para contornar restrições de iframe)"
+                          title={doc.archivedInDrive ? 'Abrir arquivo arquivado no Google Drive' : 'Baixar Arquivo Original Intacto (Abre em nova aba para contornar restrições de iframe)'}
                         >
                           <Download className="w-4 h-4" />
                         </a>

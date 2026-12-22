@@ -386,6 +386,11 @@ export class PassageService {
     return this.state.getQueueItem(messageId);
   }
 
+  /** Arquivos já arquivados no destino definitivo (para a aba de capturados). */
+  async listArchivedDocuments(): Promise<PassageQueueItem[]> {
+    return this.state.listQueueItems('ARQUIVADO');
+  }
+
   async restoreSession(authDir: string, keyBase64: string | undefined): Promise<boolean> {
     return restoreSessionSnapshot(this.state, authDir, keyBase64);
   }

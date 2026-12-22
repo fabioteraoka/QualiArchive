@@ -194,6 +194,23 @@ export class PassageRuntime {
     return this.service.pendingItems();
   }
 
+  private archivedCache: { at: number; items: PassageQueueItem[] } | null = null;
+
+  /**
+   * Arquivados no Drive (Neon) para a aba de capturados. A tela consulta
+   * a cada poucos segundos; cache curto evita martelar o Neon — arquivo
+   * recém-arquivado aparece em até ~20s.
+   */
+  async archivedDocuments(): Promise<PassageQueueItem[]> {
+    const now = Date.now();
+    if (this.archivedCache && now - this.archivedCache.at < 20_000) {
+      return this.archivedCache.items;
+    }
+    const items = await this.service.listArchivedDocuments();
+    this.archivedCache = { at: now, items };
+    return items;
+  }
+
   /** Texto de atendimento -> registro normalizado na fila da Passagem. */
   async captureTextMessage(input: {
     messageId: string;

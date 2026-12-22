@@ -186,6 +186,20 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
   }
 
   async listQueueItems(status?: PassageStatus): Promise<PassageQueueItem[]> {
+    // ARQUIVADO alimenta a aba de capturados (consulta frequente): sem o
+    // raw_message_data (JSON pesado, só serve para rebaixar pendente).
+    if (status === 'ARQUIVADO') {
+      const rows = await this.query<any>(
+        `SELECT message_id, group_jid, group_name, sender_id, sender_name,
+                file_name, mime_type, received_at, status, attempts, sha256,
+                size_bytes, remote_path, remote_id, last_error,
+                created_at, updated_at
+           FROM qualiarchive_queue
+          WHERE status = 'ARQUIVADO'
+          ORDER BY received_at DESC`
+      );
+      return rows.map(rowToItem);
+    }
     const rows = status
       ? await this.query<any>(
           'SELECT * FROM qualiarchive_queue WHERE status = $1 ORDER BY received_at',

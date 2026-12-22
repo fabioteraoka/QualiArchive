@@ -466,7 +466,26 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
               Visualização Prévia do Arquivo Preservado
             </h4>
 
-            {document.status === 'ERRO' ? (
+            {document.archivedInDrive ? (
+              <div className="flex flex-col items-center justify-center p-6 bg-white border border-slate-200 rounded-lg text-center">
+                <FileText className="w-12 h-12 text-sky-500 mb-2" />
+                <p className="text-xs font-semibold text-slate-800">{document.originalFileName}</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Arquivo definitivo no Google Drive{document.remotePath ? `: ${document.remotePath}` : ''}.
+                </p>
+                {document.driveUrl && (
+                  <a
+                    href={document.driveUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Abrir no Google Drive
+                  </a>
+                )}
+              </div>
+            ) : document.status === 'ERRO' ? (
               <div className="text-center py-8 text-rose-600">
                 <AlertTriangle className="w-8 h-8 mx-auto mb-2 opacity-80" />
                 <p className="font-medium text-xs">Arquivo em estado de erro durante a captura.</p>
@@ -528,15 +547,15 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({
 
             {document.status !== 'ERRO' && (
               <a
-                href={`/api/documents/${document.id}/file`}
+                href={document.driveUrl || `/api/documents/${document.id}/file`}
                 target="_blank"
                 rel="noopener noreferrer"
-                download={document.originalFileName}
+                download={document.driveUrl ? undefined : document.originalFileName}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-xs transition-colors"
-                title="Abre em nova aba para contornar restrições de iframe"
+                title={document.archivedInDrive ? 'Abre o arquivo definitivo no Google Drive' : 'Abre em nova aba para contornar restrições de iframe'}
               >
                 <Download className="w-3.5 h-3.5" />
-                Baixar Arquivo Original
+                {document.archivedInDrive ? 'Abrir no Drive' : 'Baixar Arquivo Original'}
               </a>
             )}
           </div>
