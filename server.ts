@@ -22,6 +22,7 @@ import {
   archivedMessageIdFromDocumentId,
   mergeCapturedDocuments,
   passageItemToDocumentRecord,
+  withArchivedCapturedCounts,
 } from './server/passage/archivedDocuments';
 import type { DocumentRecord } from './src/types';
 
@@ -143,8 +144,23 @@ async function startServer() {
   app.get('/api/health', handleHealth);
 
   // 2. GET /groups & /api/groups
-  const handleGetGroups = (req: Request, res: Response) => {
-    res.json(db.getGroups());
+  const handleGetGroups = async (req: Request, res: Response) => {
+    const groups = db.getGroups();
+    // Contador por grupo inclui os arquivados no Drive (Neon): no modo
+    // passagem o capturedCount local fica zerado. Falha no Neon não
+    // apaga a tela: devolve os grupos locais e avisa no log.
+    const passage = getPassageState(db);
+    if (passage.mode !== 'on') {
+      res.json(groups);
+      return;
+    }
+    try {
+      const archived = await passage.runtime.archivedDocuments();
+      res.json(withArchivedCapturedCounts(groups, db.getAllDocuments(), archived));
+    } catch (err: any) {
+      console.warn('[Passagem] Falha ao contar arquivados por grupo; mostrando contador local:', err?.message || err);
+      res.json(groups);
+    }
   };
   app.get('/groups', handleGetGroups);
   app.get('/api/groups', handleGetGroups);

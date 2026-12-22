@@ -10,6 +10,7 @@ import {
   archivedMessageIdFromDocumentId,
   mergeCapturedDocuments,
   passageItemToDocumentRecord,
+  withArchivedCapturedCounts,
 } from './server/passage/archivedDocuments';
 import type { PassageQueueItem } from './server/passage/types';
 import type { DocumentRecord } from './src/types';
@@ -115,4 +116,39 @@ assert.strictEqual(noLink.driveUrl, null);
 assert.strictEqual(noLink.extension, 'jpeg');
 assert.strictEqual(archivedMessageIdFromDocumentId('DOC-000001'), null);
 
-console.log('test-archived-documents: OK (5 cenários)');
+// 6. Contador por grupo: local zerado (modo passagem) + arquivados no
+// Neon = total por grupo, sem duplicar mensagem local, sem contar
+// pendente/erro, casando por jid/id/knownJids e nunca reduzindo o
+// contador já registrado.
+const group = (over: Record<string, unknown> = {}) => ({
+  id: 'GRP-1',
+  jid: '120363@g.us',
+  name: 'Base REC - Impacto & EAA',
+  status: 'ATIVO' as const,
+  authorized: true,
+  capturedCount: 0,
+  createdAt: '2026-12-01T00:00:00.000Z',
+  updatedAt: '2026-12-01T00:00:00.000Z',
+  ...over,
+});
+const counted = withArchivedCapturedCounts(
+  [
+    group(),
+    group({ id: 'GRP-2', jid: '999@g.us', name: 'Outro', knownJids: ['888@g.us'] }),
+    group({ id: 'GRP-3', jid: '777@g.us', name: 'Histórico', capturedCount: 50 }),
+  ],
+  [localDoc({ whatsappMessageId: 'MSG1' })],
+  [
+    archivedItem(), // MSG1 já local: não duplica
+    archivedItem({ messageId: 'MSG2' }),
+    archivedItem({ messageId: 'MSG2' }), // duplicado no Neon: 1x
+    archivedItem({ messageId: 'MSG3', status: 'PENDENTE' }),
+    archivedItem({ messageId: 'MSG4', groupJid: '888@g.us' }), // knownJids
+    archivedItem({ messageId: 'MSG5', groupJid: 'sem-grupo@g.us' }), // fora da whitelist
+  ]
+);
+assert.strictEqual(counted[0].capturedCount, 2); // 1 local + 1 arquivado novo
+assert.strictEqual(counted[1].capturedCount, 1);
+assert.strictEqual(counted[2].capturedCount, 50); // nunca reduz
+
+console.log('test-archived-documents: OK (6 cenários)');

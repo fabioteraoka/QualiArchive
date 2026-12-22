@@ -1,4 +1,4 @@
-import type { DocumentRecord } from '../../src/types';
+import type { DocumentRecord, WhitelistGroup } from '../../src/types';
 import type { PassageQueueItem } from './types';
 
 /**
@@ -83,6 +83,45 @@ export function mergeCapturedDocuments(
   return merged.sort(
     (a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt)
   );
+}
+
+/**
+ * Contador "arquivos capturados" por grupo (aba Grupos Autorizados).
+ * O capturedCount local só sobe quando o documento entra no banco local;
+ * no modo passagem ele fica zerado mesmo com centenas de arquivados no
+ * Drive. Recalcula por grupo: documentos locais + arquivados no Neon
+ * (ARQUIVADO) que ainda não estão no local, sem duplicar a mesma
+ * mensagem. Nunca reduz o contador já registrado (histórico local pode
+ * ter sido limpo sem apagar o total capturado).
+ */
+export function withArchivedCapturedCounts(
+  groups: WhitelistGroup[],
+  local: DocumentRecord[],
+  archived: PassageQueueItem[]
+): WhitelistGroup[] {
+  const countByKey = new Map<string, number>();
+  const bump = (key: string | null | undefined) => {
+    if (!key) return;
+    countByKey.set(key, (countByKey.get(key) || 0) + 1);
+  };
+  const localMessageIds = new Set<string>();
+  for (const doc of local) {
+    if (doc.whatsappMessageId) localMessageIds.add(doc.whatsappMessageId);
+    bump(doc.groupId);
+  }
+  const seenArchived = new Set<string>();
+  for (const item of archived) {
+    if (item.status !== 'ARQUIVADO') continue;
+    if (localMessageIds.has(item.messageId) || seenArchived.has(item.messageId)) continue;
+    seenArchived.add(item.messageId);
+    bump(item.groupJid);
+  }
+  return groups.map((group) => {
+    const keys = new Set([group.id, group.jid, ...(group.knownJids || [])].filter(Boolean));
+    let computed = 0;
+    for (const key of keys) computed += countByKey.get(key) || 0;
+    return { ...group, capturedCount: Math.max(group.capturedCount || 0, computed) };
+  });
 }
 
 /** ID da tela (DRIVE-<messageId>) -> messageId do Neon; null se não for arquivado. */
