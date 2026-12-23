@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { PassageFileStore, StoredFileInfo } from './types';
 
 type FetchFn = typeof fetch;
@@ -201,6 +202,78 @@ export class DriveFileStore implements PassageFileStore {
       }
     );
 
+    return {
+      remoteId: uploaded.id,
+      remotePath: args.remotePath,
+      sizeBytes: Number(uploaded.size || 0),
+      md5: uploaded.md5Checksum,
+      alreadyExisted: false,
+    };
+  }
+
+  /**
+   * Upload resumível do Drive lendo o temporário em stream. Evita as
+   * cópias Buffer.concat/fetch de mídia grande que pressionavam os
+   * 512 MB do Render Free. Idempotência igual ao putIfAbsent.
+   */
+  async putFileIfAbsent(args: {
+    idempotencyKey: string;
+    remotePath: string;
+    filePath: string;
+    sizeBytes: number;
+    mimeType: string;
+  }): Promise<StoredFileInfo> {
+    const existing = await this.stat(args.idempotencyKey);
+    if (existing) return existing;
+
+    const segments = args.remotePath.split('/').filter(Boolean);
+    const fileName = segments.pop() || 'arquivo';
+    let parentId = 'root';
+    parentId = await this.ensureFolder(this.config.rootFolderName || 'QualiArchive', parentId);
+    for (const segment of segments) {
+      parentId = await this.ensureFolder(segment, parentId);
+    }
+
+    const metadata = {
+      name: fileName,
+      parents: [parentId],
+      appProperties: { [IDEMPOTENCY_PROPERTY]: args.idempotencyKey },
+    };
+    const initRes = await this.fetchFn(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,md5Checksum',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${await this.token()}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': args.mimeType,
+          'X-Upload-Content-Length': String(args.sizeBytes),
+        },
+        body: JSON.stringify(metadata),
+      }
+    );
+    if (!initRes.ok) {
+      const text = await initRes.text().catch(() => '');
+      throw new Error(`Drive API falhou (${initRes.status}): ${text.slice(0, 300)}`);
+    }
+    const sessionUrl = initRes.headers.get('location');
+    if (!sessionUrl) throw new Error('Drive não devolveu URL da sessão de upload resumível.');
+
+    const uploadRes = await this.fetchFn(sessionUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': args.mimeType,
+        'Content-Length': String(args.sizeBytes),
+      },
+      body: fs.createReadStream(args.filePath) as any,
+      // Node/undici exige duplex ao enviar stream como corpo.
+      duplex: 'half',
+    } as any);
+    if (!uploadRes.ok) {
+      const text = await uploadRes.text().catch(() => '');
+      throw new Error(`Drive API falhou (${uploadRes.status}): ${text.slice(0, 300)}`);
+    }
+    const uploaded: any = await uploadRes.json();
     return {
       remoteId: uploaded.id,
       remotePath: args.remotePath,

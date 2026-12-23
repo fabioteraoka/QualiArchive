@@ -19,6 +19,7 @@ import {
   serviceReportIdempotencyKey,
 } from './serviceReportParser';
 import { buildServiceReportPackage, serviceReportPackageFileName, ServiceReportPackage } from './serviceReportPackage';
+import { setBounded } from '../memoryLimits';
 
 export const SESSION_SNAPSHOT_META_KEY = 'baileys-session-snapshot-v1';
 
@@ -28,6 +29,20 @@ export function sha256Hex(buffer: Buffer): string {
 
 export function md5Hex(buffer: Buffer): string {
   return crypto.createHash('md5').update(buffer).digest('hex');
+}
+
+/** SHA-256 + MD5 lendo o temporário em stream (sem Buffer do arquivo todo). */
+export async function hashFile(filePath: string): Promise<{ sha256: string; md5: string; sizeBytes: number }> {
+  const sha = crypto.createHash('sha256');
+  const md5 = crypto.createHash('md5');
+  let sizeBytes = 0;
+  for await (const chunk of fs.createReadStream(filePath)) {
+    const buf = chunk as Buffer;
+    sizeBytes += buf.length;
+    sha.update(buf);
+    md5.update(buf);
+  }
+  return { sha256: sha.digest('hex'), md5: md5.digest('hex'), sizeBytes };
 }
 
 /** Nome seguro para pasta/arquivo no destino (sem separadores nem controle). */
@@ -120,7 +135,7 @@ export class PassageService {
     if (raw) {
       try {
         const anchor = JSON.parse(raw) as HistoryAnchorRecord;
-        this.historyAnchorCache.set(cacheKey, anchor);
+        setBounded(this.historyAnchorCache, cacheKey, anchor, 128);
         return anchor;
       } catch { /* cai para fallback */ }
     }
@@ -151,7 +166,7 @@ export class PassageService {
         };
       }
     }
-    if (anchor) this.historyAnchorCache.set(cacheKey, anchor);
+    if (anchor) setBounded(this.historyAnchorCache, cacheKey, anchor, 128);
     return anchor;
   }
 
@@ -166,12 +181,32 @@ export class PassageService {
       if (kind === 'oldest' && cur.timestampSec <= anchor.timestampSec) return;
     }
     await this.state.setMeta(`history_anchor_${kind}:${groupJid}`, JSON.stringify(anchor));
-    this.historyAnchorCache.set(`${kind}:${groupJid}`, anchor);
+    setBounded(this.historyAnchorCache, `${kind}:${groupJid}`, anchor, 128);
   }
 
   async processMedia(
     media: IncomingMedia,
     download: () => Promise<Buffer>
+  ): Promise<PassageResult> {
+    return this.processMediaInternal(media, async (tempPath) => {
+      const buffer = await download();
+      if (!buffer || buffer.length === 0) throw new Error('Download retornou buffer vazio.');
+      fs.mkdirSync(this.tempDir, { recursive: true });
+      fs.writeFileSync(tempPath, buffer);
+    });
+  }
+
+  /** Produção: download em stream direto para o temporário, sem Buffer inteiro. */
+  async processMediaToFile(
+    media: IncomingMedia,
+    downloadToFile: (tempPath: string) => Promise<void>
+  ): Promise<PassageResult> {
+    return this.processMediaInternal(media, downloadToFile);
+  }
+
+  private async processMediaInternal(
+    media: IncomingMedia,
+    downloadToFile: (tempPath: string) => Promise<void>
   ): Promise<PassageResult> {
     const now = new Date().toISOString();
     const registered = await this.state.registerReceived({
@@ -222,40 +257,47 @@ export class PassageService {
       // pode ter expirado no WhatsApp, e a única cópia está aqui.
       const hasTemp = fs.existsSync(tempPath) && fs.statSync(tempPath).size > 0;
       if (hasTemp) phase = 'UPLOAD';
-      const buffer = hasTemp ? fs.readFileSync(tempPath) : await download();
-      phase = 'UPLOAD';
-      if (!buffer || buffer.length === 0) {
-        throw new Error('Download retornou buffer vazio.');
+      if (!hasTemp) {
+        fs.mkdirSync(this.tempDir, { recursive: true });
+        await downloadToFile(tempPath);
       }
-      const sha256 = sha256Hex(buffer);
+      phase = 'UPLOAD';
+      const { sha256, md5, sizeBytes } = await hashFile(tempPath);
+      if (sizeBytes === 0) {
+        throw new Error('Download retornou arquivo vazio.');
+      }
       const remotePath = buildRemotePath(media.groupName, media.receivedAt, media.fileName);
       const idempotencyKey = `${media.messageId}:${sha256}`;
 
-      // Temporário local (passagem) com escrita atômica simples.
-      fs.mkdirSync(this.tempDir, { recursive: true });
-      fs.writeFileSync(tempPath, buffer);
-
       await this.state.updateQueueItem(media.messageId, {
         sha256,
-        sizeBytes: buffer.length,
+        sizeBytes,
         remotePath,
         updatedAt: new Date().toISOString(),
       });
 
-      const stored = await this.files.putIfAbsent({
-        idempotencyKey,
-        remotePath,
-        buffer,
-        mimeType: media.mimeType || 'application/octet-stream',
-      });
+      const stored = this.files.putFileIfAbsent
+        ? await this.files.putFileIfAbsent({
+            idempotencyKey,
+            remotePath,
+            filePath: tempPath,
+            sizeBytes,
+            mimeType: media.mimeType || 'application/octet-stream',
+          })
+        : await this.files.putIfAbsent({
+            idempotencyKey,
+            remotePath,
+            buffer: fs.readFileSync(tempPath),
+            mimeType: media.mimeType || 'application/octet-stream',
+          });
 
       // Confirmação antes de apagar: tamanho sempre; MD5 quando o destino expõe.
-      if (stored.sizeBytes !== buffer.length) {
+      if (stored.sizeBytes !== sizeBytes) {
         throw new Error(
-          `Tamanho divergente no destino: esperado ${buffer.length}, recebido ${stored.sizeBytes}.`
+          `Tamanho divergente no destino: esperado ${sizeBytes}, recebido ${stored.sizeBytes}.`
         );
       }
-      if (stored.md5 && stored.md5.toLowerCase() !== md5Hex(buffer)) {
+      if (stored.md5 && stored.md5.toLowerCase() !== md5) {
         throw new Error('MD5 divergente no destino; temporário preservado para nova tentativa.');
       }
 
@@ -274,7 +316,7 @@ export class PassageService {
         messageId: media.messageId,
         status: 'ARQUIVADO',
         sha256,
-        sizeBytes: buffer.length,
+        sizeBytes,
         remotePath: stored.remotePath,
         remoteId: stored.remoteId,
         deduplicated: stored.alreadyExisted,
@@ -400,7 +442,8 @@ export class PassageService {
   }> {
     const pkg = await this.exportServiceReportPackage();
     const fileName = serviceReportPackageFileName(new Date(pkg.generatedAt));
-    const buffer = Buffer.from(JSON.stringify(pkg, null, 2), 'utf8');
+    // JSON compacto: pacote cumulativo não precisa de indentação na RAM/Drive.
+    const buffer = Buffer.from(JSON.stringify(pkg), 'utf8');
     const remotePath = `Passagem de Servico/pacotes/${fileName}`;
     const stored = await this.files.putIfAbsent({
       // v4: saudação/intro não vira empresa + aliases CMA CGM; força arquivo novo

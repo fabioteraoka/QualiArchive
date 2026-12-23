@@ -10,7 +10,7 @@ import {
   DocumentRecord,
 } from '../src/types';
 
-export const MAX_CONCURRENT_ANALYSIS = 2;
+export const MAX_CONCURRENT_ANALYSIS = 1; // 512 MB: análise lê arquivo/base64
 export const MAX_ANALYSIS_ATTEMPTS = 2;
 export const ANALYSIS_TIMEOUT_MS = 10000;
 

@@ -6,12 +6,12 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
-    "start": "node dist/server.cjs",
+    "start": "node --max-old-space-size=320 dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "test": "tsx test-persistence-resilience.ts && tsx test-local-restructure.ts && tsx test_strict_jid_and_windows.ts && tsx test_ai_packaging.ts && tsx test_aviation_analysis.ts && tsx test_aviation_visual_analysis.ts",
     "lint": "tsc --noEmit",
-    "test:passage": "tsx test-passage-flow.ts && tsx test-passage-integration.ts && tsx test-service-report.ts && tsx test-media-download-recovery.ts && tsx test-neon-traffic.ts && tsx test-archived-documents.ts && tsx test-history-anchor.ts"
+    "test:passage": "tsx test-passage-flow.ts && tsx test-passage-integration.ts && tsx test-service-report.ts && tsx test-media-download-recovery.ts && tsx test-neon-traffic.ts && tsx test-archived-documents.ts && tsx test-history-anchor.ts && tsx test-memory-limits.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

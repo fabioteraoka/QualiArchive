@@ -14,6 +14,7 @@ import {
   PassageQueueItem,
   PassageResult,
 } from './types';
+import { setBounded } from '../memoryLimits';
 
 export const ARCHIVED_CACHE_TTL_MS = 5 * 60_000;
 export const SESSION_SNAPSHOT_DEBOUNCE_MS = 10_000;
@@ -201,6 +202,16 @@ export class PassageRuntime {
     return result;
   }
 
+  /** Produção: mídia em stream para temporário, sem Buffer inteiro na RAM. */
+  async archiveToFile(
+    media: IncomingMedia,
+    downloadToFile: (tempPath: string) => Promise<void>
+  ): Promise<PassageResult> {
+    const result = await this.service.processMediaToFile(media, downloadToFile);
+    if (result.status === 'ARQUIVADO') this.invalidateArchivedCache();
+    return result;
+  }
+
   /** true se a mensagem já está arquivada fora — reenvio não rebaixa nem duplica. */
   async isArchived(messageId: string): Promise<boolean> {
     return this.service.isArchived(messageId);
@@ -248,7 +259,7 @@ export class PassageRuntime {
     const promise = this.service
       .listArchivedDocuments(safeLimit, safeOffset)
       .then((items) => {
-        this.archivedCache.set(key, { at: Date.now(), items });
+        setBounded(this.archivedCache, key, { at: Date.now(), items }, 4);
         return items;
       })
       .finally(() => this.archivedInFlight.delete(key));

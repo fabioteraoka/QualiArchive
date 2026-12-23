@@ -29,6 +29,7 @@ import {
   initialSweepAnchor,
   nextSweepCursor,
 } from './passage/historyAnchor';
+import { boundedEnvInt, setBounded } from './memoryLimits';
 
 // Resolução de compatibilidade de makeWASocket para CJS (esbuild bundle em produção) e ESM (tsx em dev)
 function resolveMakeWASocket(): typeof rawMakeWASocket {
@@ -250,7 +251,66 @@ class BaileysConnector {
   private historySweepCursor = new Map<string, HistoryAnchor>();
   private autoSweepDone = false;
   static readonly HISTORY_PAGE_SIZE = 50;
-  static readonly HISTORY_MAX_PAGES = 20; // até ~1000 mensagens/grupo por varredura
+  static readonly HISTORY_MAX_PAGES = boundedEnvInt('QUALIARCHIVE_HISTORY_MAX_PAGES', 20, 1, 20); // teto ~1000/grupo; parada por duplicatas abaixo
+  private historyFullSweep = new Set<string>();
+  private messageBatchChain: Promise<void> = Promise.resolve();
+  private captureWindowStartedAt: string | null = null;
+  private lastCaptureWindowAt: string | null = null;
+
+  /**
+   * Processa lotes um por vez: 16 grupos respondendo histórico juntos
+   * não disparam 16 frentes de JSON/Neon/fila ao mesmo tempo. Nada é
+   * descartado por limite — o lote espera na cadeia do processo.
+   */
+  private enqueueMessageBatch(
+    messages: proto.IWebMessageInfo[],
+    label: string
+  ): Promise<{ captured: number; duplicates: number; ignored: number }> {
+    const run = async () => {
+      const stats = { captured: 0, duplicates: 0, ignored: 0 };
+      for (const msg of messages || []) {
+        try {
+          const outcome = await this.handleIncomingMessage(msg);
+          if (outcome === 'captured') stats.captured++;
+          else if (outcome === 'duplicate') stats.duplicates++;
+          else stats.ignored++;
+        } catch (err: any) {
+          stats.ignored++;
+          console.error(`[Baileys] Erro ao processar mensagem (${label}):`, err);
+          db.addLog({ step: 'ERRO_INGESTAO_MENSAGEM', message: `Exceção ao processar mensagem do WhatsApp: ${err?.message || err}`, level: 'ERROR' });
+        }
+      }
+      return stats;
+    };
+    const result = this.messageBatchChain.then(run, run);
+    this.messageBatchChain = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  public getCaptureWindowStatus() {
+    return {
+      startedAt: this.captureWindowStartedAt,
+      lastStartedAt: this.lastCaptureWindowAt,
+      historyGroupsInFlight: this.historySweepPagesLeft.size,
+      historyPagesLeft: [...this.historySweepPagesLeft.values()].reduce((a, b) => a + b, 0),
+    };
+  }
+
+  /** Janela sob demanda: conecta se preciso e varre; cron mantém acordado. */
+  public async requestCaptureWindow(fullHistory = false): Promise<{ started: boolean; connected: boolean }> {
+    this.captureWindowStartedAt = new Date().toISOString();
+    this.lastCaptureWindowAt = this.captureWindowStartedAt;
+    if (this.status !== 'CONECTADO') {
+      await this.connect().catch((err) => console.warn('[Baileys] Janela de captura: conexão falhou:', err?.message || err));
+    }
+    if (this.status === 'CONECTADO') {
+      this.syncAllAuthorizedGroups(fullHistory).catch((err) =>
+        console.warn('[Baileys] Janela de captura: varredura falhou:', err?.message || err));
+      preservationQueue.resumePending(this.sock).catch(() => {});
+      return { started: true, connected: true };
+    }
+    return { started: true, connected: false };
+  }
 
   /**
    * Passagem ligada: restaura whitelist/sessão do estado externo antes de
@@ -357,18 +417,7 @@ class BaileysConnector {
           });
         }
 
-        for (const msg of messages) {
-          try {
-            await this.handleIncomingMessage(msg);
-          } catch (err: any) {
-            console.error('Erro ao processar mensagem recebida no Baileys:', err);
-            db.addLog({
-              step: 'ERRO_INGESTAO_MENSAGEM',
-              message: `Exceção ao processar mensagem do WhatsApp: ${err?.message || err}`,
-              level: 'ERROR',
-            });
-          }
-        }
+        await this.enqueueMessageBatch(messages, type);
       });
 
       // Semeia âncora (Neon) da última mensagem conhecida de cada chat:
@@ -405,12 +454,8 @@ class BaileysConnector {
               if (!byGroup.has(jid)) byGroup.set(jid, []);
               byGroup.get(jid)!.push(msg);
             }
-            try {
-              await this.handleIncomingMessage(msg);
-            } catch (err: any) {
-              console.error('[Baileys] Erro ao processar mensagem do histórico:', err);
-            }
           }
+          const batchStats = await this.enqueueMessageBatch(messages, 'history');
           // Paginação para trás: âncora = mensagem mais antiga do lote;
           // próxima página só enquanto a varredura estiver ativa.
           for (const [jid, msgs] of byGroup) {
@@ -424,7 +469,14 @@ class BaileysConnector {
             );
             if (cursor) this.historySweepCursor.set(jid, cursor);
             const left = this.historySweepPagesLeft.get(jid) || 0;
-            if (left > 1 && msgs.length >= 10 && cursor) {
+            // Janela periódica: ao alcançar território já capturado
+            // (duplicatas dominam), parar em vez de reler 1000/grupo.
+            // Varredura completa manual ignora esta parada.
+            const reachedKnownTerritory =
+              !this.historyFullSweep.has(jid) &&
+              batchStats.duplicates >= 10 &&
+              batchStats.captured <= Math.max(2, Math.floor(batchStats.duplicates / 4));
+            if (left > 1 && msgs.length >= 10 && cursor && !reachedKnownTerritory) {
               this.historySweepPagesLeft.set(jid, left - 1);
               const groupName = db.getGroupByJid?.(jid)?.name || jid;
               setTimeout(() => {
@@ -434,6 +486,7 @@ class BaileysConnector {
             } else if (left > 0) {
               this.historySweepPagesLeft.delete(jid);
               this.historySweepCursor.delete(jid);
+              this.historyFullSweep.delete(jid);
               db.addLog({
                 step: 'HISTORICO_VARREDURA_FIM',
                 message: `Varredura de histórico encerrada para o grupo (lote final com ${msgs.length} mensagem(ns) ou teto de páginas).`,
@@ -448,7 +501,7 @@ class BaileysConnector {
       this.sock.ev.on('groups.upsert', (groups) => {
         for (const g of groups) {
           if (g.id && g.subject) {
-            this.groupMetadataCache.set(g.id, { subject: g.subject, cachedAt: Date.now() });
+            setBounded(this.groupMetadataCache, g.id, { subject: g.subject, cachedAt: Date.now() }, 256);
             if (typeof (db as any).syncParticipatingGroup === 'function') {
               (db as any).syncParticipatingGroup(g.id, g.subject);
             } else {
@@ -462,7 +515,7 @@ class BaileysConnector {
       this.sock.ev.on('groups.update', (groups) => {
         for (const g of groups) {
           if (g.id && g.subject) {
-            this.groupMetadataCache.set(g.id, { subject: g.subject, cachedAt: Date.now() });
+            setBounded(this.groupMetadataCache, g.id, { subject: g.subject, cachedAt: Date.now() }, 256);
             if (typeof (db as any).syncParticipatingGroup === 'function') {
               (db as any).syncParticipatingGroup(g.id, g.subject);
             } else {
@@ -482,8 +535,8 @@ class BaileysConnector {
     }
   }
 
-  public async handleIncomingMessage(m: proto.IWebMessageInfo): Promise<void> {
-    if (!m.key) return;
+  public async handleIncomingMessage(m: proto.IWebMessageInfo): Promise<'captured' | 'duplicate' | 'ignored'> {
+    if (!m.key) return 'ignored';
     if (m.key.fromMe) {
       // Mensagem do próprio Fabio num grupo autorizado semeia a âncora de
       // histórico (antes era descartada e o grupo seguia sem âncora).
@@ -492,11 +545,11 @@ class BaileysConnector {
       if (jid?.endsWith('@g.us') && db.isGroupAuthorized(jid).authorized) {
         this.recordHistoryAnchor(m, 'newest');
       }
-      return;
+      return 'ignored';
     }
 
     const remoteJid = m.key.remoteJid;
-    if (!remoteJid) return;
+    if (!remoteJid) return 'ignored';
 
     // We focus on group messages, but can also register direct messages
     const isGroup = remoteJid.endsWith('@g.us');
@@ -518,7 +571,7 @@ class BaileysConnector {
         const existingGroup = db.getGroupByJid ? db.getGroupByJid(remoteJid) : (db as any).getGroupByJidOrId?.(remoteJid);
         if (existingGroup?.name && existingGroup.name !== 'Nome indisponível') {
           groupSubject = existingGroup.name;
-          this.groupMetadataCache.set(remoteJid, { subject: groupSubject as string, cachedAt: Date.now() });
+          setBounded(this.groupMetadataCache, remoteJid, { subject: groupSubject as string, cachedAt: Date.now() }, 256);
         }
       }
 
@@ -526,12 +579,12 @@ class BaileysConnector {
       if (!groupSubject && this.sock && this.status === 'CONECTADO') {
         const lastQuery = this.groupMetadataLastQuery.get(remoteJid) || 0;
         if (Date.now() - lastQuery > 60000) {
-          this.groupMetadataLastQuery.set(remoteJid, Date.now());
+          setBounded(this.groupMetadataLastQuery, remoteJid, Date.now(), 256);
           try {
             const meta = await this.sock.groupMetadata(remoteJid);
             if (meta?.subject) {
               groupSubject = meta.subject;
-              this.groupMetadataCache.set(remoteJid, { subject: groupSubject, cachedAt: Date.now() });
+              setBounded(this.groupMetadataCache, remoteJid, { subject: groupSubject, cachedAt: Date.now() }, 256);
             }
           } catch (metaErr: any) {
             console.warn(`[Baileys] groupMetadata falhou para ${remoteJid}:`, metaErr?.message || metaErr);
@@ -560,7 +613,7 @@ class BaileysConnector {
       m.message?.viewOnceMessageV2?.message ||
       m.message;
 
-    if (!messageContent) return;
+    if (!messageContent) return 'ignored';
 
     // Check for media
     const docMsg = messageContent.documentMessage;
@@ -574,13 +627,13 @@ class BaileysConnector {
     // mecânicos vira registro normalizado para a Passagem de Serviço;
     // conversa comum segue descartada. Passage off: comportamento intacto.
     if (!hasMedia) {
+      let captured = false;
       if (authCheck.authorized) {
         const text =
           messageContent.conversation ||
           messageContent.extendedTextMessage?.text ||
           '';
         const passage = getPassageState(db);
-        let captured = false;
         if (passage.mode === 'on' && text && m.key.id) {
           try {
             const result = await passage.runtime.captureTextMessage({
@@ -596,6 +649,7 @@ class BaileysConnector {
             });
             if (result) {
               captured = true;
+              if (result.deduplicated) return 'duplicate';
               if (!result.deduplicated) passage.runtime.schedulePackageSaveToDrive();
               db.addLog({
                 step: 'PASSAGEM_TEXTO',
@@ -626,7 +680,7 @@ class BaileysConnector {
           });
         }
       }
-      return;
+      return captured ? 'captured' : 'ignored';
     }
 
     // Media detected - prepare queue item
@@ -649,7 +703,7 @@ class BaileysConnector {
     }
 
     const whatsappMessageId = m.key.id;
-    if (!whatsappMessageId) return;
+    if (!whatsappMessageId) return 'ignored';
 
     const mediaMessageContent: Record<string, any> = {};
     if (docMsg) mediaMessageContent.documentMessage = { ...docMsg };
@@ -694,13 +748,13 @@ class BaileysConnector {
         level: 'WARN',
         groupId: remoteJid,
       });
-      return;
+      return 'ignored';
     }
 
     // Idempotência pré-download: verificar se mensagem já foi capturada ou está na fila ativa
     if (preservationQueue.isAlreadyProcessedOrQueued(whatsappMessageId)) {
       console.log(`[Queue] duplicate messageId=${whatsappMessageId} ignored`);
-      return;
+      return 'duplicate';
     }
 
     const receivedAt = m.messageTimestamp
@@ -718,6 +772,7 @@ class BaileysConnector {
       receivedAt,
       rawMessageData,
     });
+    return 'captured';
   }
 
 
@@ -775,7 +830,7 @@ class BaileysConnector {
    * 3. Dispara requisições de histórico sob demanda para os grupos autorizados no WhatsApp
    * 4. Reenfileira downloads pendentes/falhos
    */
-  public async syncAllAuthorizedGroups(): Promise<{
+  public async syncAllAuthorizedGroups(fullHistory = false): Promise<{
     groupsCount: number;
     enqueuedFromBuffer: number;
     requeuedFailed: number;
@@ -812,13 +867,14 @@ class BaileysConnector {
             const meta = await this.sock.groupMetadata(group.jid);
             if (meta?.subject) {
               db.updateGroupNameByJid(group.jid, meta.subject);
-              this.groupMetadataCache.set(group.jid, { subject: meta.subject, cachedAt: Date.now() });
+              setBounded(this.groupMetadataCache, group.jid, { subject: meta.subject, cachedAt: Date.now() }, 256);
             }
           } catch (mErr: any) {
             console.warn(`[Baileys] Aviso ao buscar metadata de ${group.jid}:`, mErr?.message || mErr);
           }
 
           this.historySweepPagesLeft.set(group.jid, BaileysConnector.HISTORY_MAX_PAGES);
+          if (fullHistory) this.historyFullSweep.add(group.jid); else this.historyFullSweep.delete(group.jid);
           if (await this.requestHistoryPage(group.jid, group.name, true)) historyRequestsSent++;
         } catch (pdoErr: any) {
           console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
@@ -887,11 +943,12 @@ class BaileysConnector {
             const meta = await this.sock.groupMetadata(group.jid);
             if (meta?.subject) {
               db.updateGroupNameByJid(group.jid, meta.subject);
-              this.groupMetadataCache.set(group.jid, { subject: meta.subject, cachedAt: Date.now() });
+              setBounded(this.groupMetadataCache, group.jid, { subject: meta.subject, cachedAt: Date.now() }, 256);
             }
           } catch (_) {}
 
           this.historySweepPagesLeft.set(group.jid, BaileysConnector.HISTORY_MAX_PAGES);
+          this.historyFullSweep.add(group.jid);
           if (await this.requestHistoryPage(group.jid, group.name, true)) historyRequestsSent++;
         } catch (pdoErr: any) {
           console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
@@ -937,7 +994,7 @@ class BaileysConnector {
 
       for (const group of groupsList) {
         if (group && group.id && group.subject) {
-          this.groupMetadataCache.set(group.id, { subject: group.subject, cachedAt: Date.now() });
+          setBounded(this.groupMetadataCache, group.id, { subject: group.subject, cachedAt: Date.now() }, 256);
           if (typeof (db as any).syncParticipatingGroup === 'function') {
             (db as any).syncParticipatingGroup(group.id, group.subject);
           } else {
@@ -1073,6 +1130,8 @@ class BaileysConnector {
       // do Render não pode deixar o passado para trás sem ninguém apertar botão).
       if (!this.autoSweepDone) {
         this.autoSweepDone = true;
+        this.captureWindowStartedAt = new Date().toISOString();
+        this.lastCaptureWindowAt = this.captureWindowStartedAt;
         setTimeout(() => {
           this.syncAllAuthorizedGroups().catch((e: any) =>
             console.warn('[Baileys] Varredura automática de histórico falhou:', e?.message || e));

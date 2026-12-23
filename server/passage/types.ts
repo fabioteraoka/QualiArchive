@@ -111,6 +111,14 @@ export interface PassageFileStore {
     buffer: Buffer;
     mimeType: string;
   }): Promise<StoredFileInfo>;
+  /** Upload a partir de arquivo temporário, sem carregar o arquivo inteiro na RAM. */
+  putFileIfAbsent?(args: {
+    idempotencyKey: string;
+    remotePath: string;
+    filePath: string;
+    sizeBytes: number;
+    mimeType: string;
+  }): Promise<StoredFileInfo>;
   /** Confere existência/tamanho sem baixar o conteúdo. */
   stat(idempotencyKey: string): Promise<StoredFileInfo | undefined>;
 }

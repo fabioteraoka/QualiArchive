@@ -25,6 +25,8 @@ import {
   withArchivedGroupCounts,
 } from './server/passage/archivedDocuments';
 import type { DocumentRecord } from './src/types';
+import { boundedEnvInt, memorySnapshot } from './server/memoryLimits';
+import os from 'os';
 
 
 // Prevenção de quebra do processo por eventos não tratados de sockets/streams (ex: TypeError: terminated)
@@ -51,9 +53,17 @@ function resolvePort(): number {
 
 const PORT = resolvePort();
 const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
+  // Disco temporário: upload manual não ocupa 50 MB de RAM por arquivo.
+  storage: multer.diskStorage({ destination: os.tmpdir() }),
+  limits: { fileSize: 50 * 1024 * 1024, files: 1 },
 });
+function readUploadedFileBuffer(file: Express.Multer.File): Buffer {
+  try {
+    return fs.readFileSync(file.path);
+  } finally {
+    try { fs.unlinkSync(file.path); } catch { /* temporário já removido */ }
+  }
+}
 
 async function startServer() {
   const app = express();
@@ -110,8 +120,8 @@ async function startServer() {
     }
   }
 
-  app.use(express.json({ limit: '50mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+  app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
   // Request logger for API routes
   app.use((req, res, next) => {
@@ -137,11 +147,33 @@ async function startServer() {
       monitoredGroupsCount: status.monitoredGroupsCount,
       totalCaptured: status.totalCaptured,
       passageMode: getPassageState(db).mode,
+      memory: memorySnapshot(),
+      captureWindow: baileysConnector.getCaptureWindowStatus(),
+      activeDownloads: preservationQueue.getActiveDownloadsCount(),
       timestamp: new Date().toISOString(),
     });
   };
   app.get('/health', handleHealth);
   app.get('/api/health', handleHealth);
+
+  // Janela de captura sob demanda (acordar a cada 6h é o cron externo;
+  // este endpoint é o botão protegido). Sem token configurado, desligado.
+  app.post('/api/capture/wake', async (req: Request, res: Response) => {
+    const expected = (process.env.QUALIARCHIVE_WAKE_TOKEN || '').trim();
+    if (!expected) {
+      return res.status(503).json({ ok: false, error: 'QUALIARCHIVE_WAKE_TOKEN não configurado.' });
+    }
+    const auth = String(req.headers.authorization || '');
+    const provided = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : String(req.headers['x-wake-token'] || '');
+    const a = Buffer.from(provided);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ ok: false, error: 'Token inválido.' });
+    }
+    const fullHistory = req.body?.fullHistory === true;
+    const result = await baileysConnector.requestCaptureWindow(fullHistory);
+    return res.status(202).json({ ok: true, ...result, captureWindow: baileysConnector.getCaptureWindowStatus() });
+  });
 
   // 2. GET /groups & /api/groups
   const handleGetGroups = async (req: Request, res: Response) => {
@@ -407,7 +439,7 @@ async function startServer() {
 
   // 6. GET /logs & /api/logs (Section 18)
   const handleGetLogs = (req: Request, res: Response) => {
-    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 100;
+    const limit = boundedEnvInt('x', Math.min(500, Math.max(1, parseInt(req.query.limit as string, 10) || 100)), 1, 500, {});
     res.json(db.getLogs(limit));
   };
   app.get('/logs', handleGetLogs);
@@ -724,7 +756,7 @@ async function startServer() {
       const stamp = pkg.generatedAt.replace(/[:.]/g, '-').slice(0, 19);
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="qualiarchive-passagem-${stamp}.json"`);
-      res.send(JSON.stringify(pkg, null, 2));
+      res.send(JSON.stringify(pkg));
     } catch (err: any) {
       res.status(500).json({ error: err?.message || String(err) });
     }
@@ -870,7 +902,7 @@ async function startServer() {
   // POST /api/baileys/sync-all-authorized-groups (Scan & fetch all authorized groups)
   app.post('/api/baileys/sync-all-authorized-groups', async (req: Request, res: Response) => {
     try {
-      const result = await baileysConnector.syncAllAuthorizedGroups();
+      const result = await baileysConnector.syncAllAuthorizedGroups(req.body?.fullHistory === true || req.query.fullHistory === '1');
       res.json({
         success: true,
         ...result,
@@ -917,9 +949,11 @@ async function startServer() {
   app.get('/api/baileys/queue', (req: Request, res: Response) => {
     const statusFilter = req.query.status as any;
     const items = db.getQueueItems(statusFilter);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 100));
     res.json({
       total: items.length,
-      items: items.slice(0, 100), // Return recent 100
+      // rawMessageData é pesado e não precisa ir para a tela.
+      items: items.slice(0, limit).map(({ rawMessageData: _raw, ...item }: any) => item),
       summary: {
         total: items.length,
         preserved: items.filter((q) => q.status === 'PRESERVED').length,
@@ -1240,7 +1274,7 @@ async function startServer() {
         senderName: senderName || 'Colaborador WhatsApp',
         fileName: originalFileName,
         mimeType,
-        fileBuffer: req.file.buffer,
+        fileBuffer: readUploadedFileBuffer(req.file),
       });
 
       if (!result.success) {
@@ -1295,7 +1329,7 @@ async function startServer() {
         senderName: senderName || 'Operador Local QualiArchive',
         fileName: originalFileName,
         mimeType,
-        fileBuffer: req.file.buffer,
+        fileBuffer: readUploadedFileBuffer(req.file),
       });
 
       if (!result.success) {

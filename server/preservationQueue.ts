@@ -1,5 +1,8 @@
 import { downloadMediaMessage, WASocket } from '@whiskeysockets/baileys';
 import pino from 'pino';
+import fs from 'fs';
+import { pipeline } from 'stream/promises';
+import { boundedEnvInt } from './memoryLimits';
 import { db } from './db';
 import { agent } from './agent';
 import {
@@ -9,7 +12,8 @@ import {
 import { getPassageState } from './passage/runtime';
 import { downloadMediaWithRecovery, normalizeMediaMessageBytes, describeMediaForLog, isMediaMacMismatchError, withTimeout } from './mediaDownload';
 
-export const MAX_CONCURRENT_DOWNLOADS = 2;
+// 512 MB: um download por vez; mídia grande não dobra Buffer/cópias.
+export const MAX_CONCURRENT_DOWNLOADS = boundedEnvInt('QUALIARCHIVE_MAX_CONCURRENT_DOWNLOADS', 1, 1, 2);
 export const MAX_ATTEMPTS = 3;
 export const BACKOFF_DELAYS_MS = [2000, 5000, 10000]; // 2s, 5s, 10s
 export const DISK_RETRY_DELAYS_MS = [5000, 15000, 30000, 60000, 120000, 300000];
@@ -366,6 +370,88 @@ export class PreservationQueueService {
       return buffer;
     };
 
+    const downloadToFile = async (tempPath: string): Promise<void> => {
+      if (this.customDownloader) {
+        const buffer = await withTimeout(this.customDownloader(item), ITEM_TIMEOUT_MS, 'download de mídia');
+        if (!buffer || buffer.length === 0) throw new Error('Buffer de mídia retornado está vazio.');
+        fs.writeFileSync(tempPath, buffer);
+        return;
+      }
+      const rawMsg = item.rawMessageData;
+      if (!rawMsg || !rawMsg.message) throw new Error('Metadados mínimos de mídia ausentes para download.');
+      const msgToDownload = prepareMessageForDownload(rawMsg);
+      console.warn(`[Queue] mídia stream messageId=${messageId}`, describeMediaForLog(msgToDownload));
+      const downloadVariantToFile = async (msg: any): Promise<void> => {
+        const sockDownload = (this.sock as any)?.downloadMediaMessage;
+        const download = sockDownload
+          ? (m: any) => sockDownload(m, 'stream', {}, {
+              logger: pino({ level: 'silent' }) as any,
+              reuploadRequest: this.sock?.updateMediaMessage as any,
+            })
+          : (m: any) => downloadMediaMessage(m, 'stream', {}, {
+              logger: pino({ level: 'silent' }) as any,
+              reuploadRequest: this.sock?.updateMediaMessage as any,
+            });
+        const writeStream = async (m: any): Promise<void> => {
+          const stream = await download(m);
+          // Baileys 'stream' devolve Readable; alguns mocks/versões podem
+          // devolver Buffer — aceitar sem quebrar, mas produção é stream.
+          if (Buffer.isBuffer(stream)) {
+            fs.writeFileSync(tempPath, stream);
+          } else {
+            await pipeline(stream as any, fs.createWriteStream(tempPath));
+          }
+          if (!fs.existsSync(tempPath) || fs.statSync(tempPath).size === 0) {
+            throw new Error('Buffer de mídia retornado está vazio.');
+          }
+        };
+        try {
+          await writeStream(msg);
+        } catch (err: any) {
+          try { fs.unlinkSync(tempPath); } catch { /* parcial removido */ }
+          if (!isMediaMacMismatchError(err)) throw err;
+          const kind = Object.keys(msg.message ?? {})[0];
+          const media = kind ? msg.message[kind] : null;
+          if (media?.url && media?.directPath) {
+            const urlOnly = JSON.parse(JSON.stringify(msg));
+            delete urlOnly.message[kind].directPath;
+            try {
+              await writeStream(normalizeMediaMessageBytes(urlOnly));
+              return;
+            } catch {
+              try { fs.unlinkSync(tempPath); } catch { /* parcial removido */ }
+            }
+          }
+          throw err;
+        }
+      };
+      try {
+        await downloadMediaWithRecovery(
+          async (msg: any) => {
+            await downloadVariantToFile(msg);
+            // Recovery só usa truthiness/tamanho via arquivo; devolver
+            // marcador pequeno evita reter a mídia inteira na RAM.
+            return Buffer.alloc(1);
+          },
+          msgToDownload,
+          this.sock?.updateMediaMessage
+            ? async (msg: any) => this.sock!.updateMediaMessage(msg)
+            : null,
+          {
+            onEvent: (event) => {
+              if (event.type === 'retry') {
+                try { fs.unlinkSync(tempPath); } catch { /* parcial removido */ }
+              }
+              console.warn(`[Queue] mídia stream ${event.type} messageId=${messageId}: ${event.error}`);
+            },
+          }
+        );
+      } catch (err) {
+        try { fs.unlinkSync(tempPath); } catch { /* parcial removido */ }
+        throw err;
+      }
+    };
+
     try {
       // Fluxo de passagem (PASSAGE_MODE=on): arquivo definitivo fora do
       // Render. Desligado, o caminho abaixo é exatamente o atual.
@@ -378,7 +464,7 @@ export class PreservationQueueService {
           console.log(`[Passagem] messageId=${messageId} já arquivado no destino definitivo; duplicata ignorada.`);
           return;
         }
-        const result = await withTimeout(passage.runtime.archive(
+        const result = await withTimeout(passage.runtime.archiveToFile(
           {
             messageId,
             groupJid: item.groupId,
@@ -390,7 +476,7 @@ export class PreservationQueueService {
             receivedAt: item.receivedAt,
             rawMessageData: item.rawMessageData,
           },
-          downloadBuffer
+          downloadToFile
         ), ITEM_TIMEOUT_MS, 'arquivamento definitivo (passagem)').catch((err: any) => ({
           messageId,
           status: 'PENDENTE' as const,
