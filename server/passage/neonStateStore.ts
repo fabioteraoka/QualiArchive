@@ -1,13 +1,41 @@
 import {
+  ArchivedDocumentCounts,
+  HistoryAnchorRecord,
   PassageGroup,
   PassageQueueItem,
   PassageStateStore,
   PassageStatus,
+  ServiceReportCounts,
   ServiceReportRecord,
   ServiceReportStore,
 } from './types';
 
 type FetchFn = typeof fetch;
+
+// Listagens nunca trazem raw_message_data: ele só serve ao re-download e
+// inflava a transferência do Neon em consultas repetidas da tela/fila.
+const QUEUE_COLUMNS = `message_id, group_jid, group_name, sender_id, sender_name,
+  file_name, mime_type, received_at, status, attempts, sha256, size_bytes,
+  remote_path, remote_id, last_error, created_at, updated_at`;
+
+// Payload/rawText só são necessários para montar o pacote da Passagem.
+const SERVICE_REPORT_COLUMNS = `idempotency_key, message_id, group_jid, group_name,
+  sender_id, sender_name, received_at, service_order, report_date, registration,
+  status, payload, raw_text, issues, linked_documents, created_at, updated_at`;
+
+const SERVICE_REPORT_SUMMARY_COLUMNS = `idempotency_key, message_id, group_jid, group_name,
+  sender_id, sender_name, received_at, service_order, report_date, registration,
+  status, issues, linked_documents, created_at, updated_at`;
+
+function boundedLimit(limit: number | undefined, fallback: number, max: number): number {
+  if (!Number.isFinite(limit)) return fallback;
+  return Math.min(max, Math.max(1, Math.floor(limit as number)));
+}
+
+function boundedOffset(offset: number | undefined): number {
+  if (!Number.isFinite(offset)) return 0;
+  return Math.max(0, Math.floor(offset as number));
+}
 
 /**
  * Estado externo no Neon Postgres (plano gratuito) via SQL-over-HTTP,
@@ -107,6 +135,19 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
         value TEXT NOT NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
       )`);
+    // Índices das consultas leves/frequentes; não alteram dados nem contrato.
+    await this.query(
+      'CREATE INDEX IF NOT EXISTS qualiarchive_queue_status_received_idx ON qualiarchive_queue (status, received_at DESC)'
+    );
+    await this.query(
+      'CREATE INDEX IF NOT EXISTS qualiarchive_queue_group_received_idx ON qualiarchive_queue (group_jid, received_at DESC)'
+    );
+    await this.query(
+      'CREATE INDEX IF NOT EXISTS qualiarchive_reports_status_received_idx ON qualiarchive_service_reports (status, received_at)'
+    );
+    await this.query(
+      'CREATE INDEX IF NOT EXISTS qualiarchive_reports_group_received_idx ON qualiarchive_service_reports (group_jid, received_at DESC)'
+    );
   }
 
   async upsertGroup(group: PassageGroup): Promise<void> {
@@ -138,7 +179,7 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
           mime_type, received_at, status, attempts, raw_message_data)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        ON CONFLICT (message_id) DO NOTHING
-       RETURNING *`,
+       RETURNING ${QUEUE_COLUMNS}`,
       [
         item.messageId, item.groupJid, item.groupName, item.senderId, item.senderName,
         item.fileName, item.mimeType, item.receivedAt, item.status, item.attempts,
@@ -153,7 +194,7 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
 
   async getQueueItem(messageId: string): Promise<PassageQueueItem | undefined> {
     const rows = await this.query<any>(
-      'SELECT * FROM qualiarchive_queue WHERE message_id = $1',
+      `SELECT ${QUEUE_COLUMNS} FROM qualiarchive_queue WHERE message_id = $1`,
       [messageId]
     );
     return rows.length ? rowToItem(rows[0]) : undefined;
@@ -185,28 +226,110 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
     );
   }
 
-  async listQueueItems(status?: PassageStatus): Promise<PassageQueueItem[]> {
-    // ARQUIVADO alimenta a aba de capturados (consulta frequente): sem o
-    // raw_message_data (JSON pesado, só serve para rebaixar pendente).
-    if (status === 'ARQUIVADO') {
-      const rows = await this.query<any>(
-        `SELECT message_id, group_jid, group_name, sender_id, sender_name,
-                file_name, mime_type, received_at, status, attempts, sha256,
-                size_bytes, remote_path, remote_id, last_error,
-                created_at, updated_at
-           FROM qualiarchive_queue
-          WHERE status = 'ARQUIVADO'
-          ORDER BY received_at DESC`
-      );
-      return rows.map(rowToItem);
-    }
+  async listQueueItems(
+    status?: PassageStatus,
+    options: { limit?: number; offset?: number } = {}
+  ): Promise<PassageQueueItem[]> {
+    const limit = boundedLimit(options.limit, status === 'ARQUIVADO' ? 200 : 1000, 1000);
+    const offset = boundedOffset(options.offset);
+    const order = status === 'ARQUIVADO' ? 'received_at DESC' : 'received_at ASC';
     const rows = status
       ? await this.query<any>(
-          'SELECT * FROM qualiarchive_queue WHERE status = $1 ORDER BY received_at',
-          [status]
+          `SELECT ${QUEUE_COLUMNS} FROM qualiarchive_queue
+            WHERE status = $1 ORDER BY ${order} LIMIT $2 OFFSET $3`,
+          [status, limit, offset]
         )
-      : await this.query<any>('SELECT * FROM qualiarchive_queue ORDER BY received_at');
+      : await this.query<any>(
+          `SELECT ${QUEUE_COLUMNS} FROM qualiarchive_queue
+            ORDER BY ${order} LIMIT $1 OFFSET $2`,
+          [limit, offset]
+        );
     return rows.map(rowToItem);
+  }
+
+  async listArchivedDocuments(limit = 200, offset = 0): Promise<PassageQueueItem[]> {
+    return this.listQueueItems('ARQUIVADO', { limit, offset });
+  }
+
+  async countArchivedDocuments(
+    excludeMessageIds: string[] = []
+  ): Promise<ArchivedDocumentCounts> {
+    const excluded = [...new Set(excludeMessageIds.filter(Boolean))];
+    const rows = await this.query<any>(
+      `SELECT group_jid, COUNT(*)::int AS total
+         FROM qualiarchive_queue
+        WHERE status = 'ARQUIVADO'
+          AND NOT EXISTS (
+            SELECT 1
+              FROM jsonb_array_elements_text($1::jsonb) AS excluded(id)
+             WHERE excluded.id = qualiarchive_queue.message_id
+          )
+        GROUP BY group_jid`,
+      [JSON.stringify(excluded)]
+    );
+    const byGroup: Record<string, number> = {};
+    let total = 0;
+    for (const row of rows) {
+      const count = Number(row.total || 0);
+      byGroup[row.group_jid] = count;
+      total += count;
+    }
+    return { total, byGroup };
+  }
+
+  async getArchivedDocument(messageId: string): Promise<PassageQueueItem | undefined> {
+    const rows = await this.query<any>(
+      `SELECT ${QUEUE_COLUMNS} FROM qualiarchive_queue
+        WHERE message_id = $1 AND status = 'ARQUIVADO' LIMIT 1`,
+      [messageId]
+    );
+    return rows.length ? rowToItem(rows[0]) : undefined;
+  }
+
+  async isArchived(messageId: string): Promise<boolean> {
+    const rows = await this.query<any>(
+      `SELECT 1 AS found FROM qualiarchive_queue
+        WHERE message_id = $1 AND status = 'ARQUIVADO' LIMIT 1`,
+      [messageId]
+    );
+    return rows.length > 0;
+  }
+
+  async listPendingQueueItems(limit = 1000): Promise<PassageQueueItem[]> {
+    const rows = await this.query<any>(
+      `SELECT ${QUEUE_COLUMNS} FROM qualiarchive_queue
+        WHERE status IN ('PENDENTE', 'RECEBIDO', 'BAIXANDO')
+        ORDER BY received_at ASC LIMIT $1`,
+      [boundedLimit(limit, 1000, 1000)]
+    );
+    return rows.map(rowToItem);
+  }
+
+  async findHistoryAnchor(
+    groupJid: string,
+    kind: 'newest' | 'oldest'
+  ): Promise<HistoryAnchorRecord | undefined> {
+    const order = kind === 'newest' ? 'DESC' : 'ASC';
+    const rows = await this.query<any>(
+      `SELECT message_id, sender_id, received_at
+         FROM (
+           SELECT message_id, sender_id, received_at
+             FROM qualiarchive_queue WHERE group_jid = $1
+           UNION ALL
+           SELECT message_id, sender_id, received_at
+             FROM qualiarchive_service_reports WHERE group_jid = $1
+         ) AS known
+        ORDER BY received_at ${order}
+        LIMIT 1`,
+      [groupJid]
+    );
+    if (!rows.length) return undefined;
+    return {
+      id: rows[0].message_id,
+      fromMe: false,
+      participant: rows[0].sender_id || undefined,
+      timestampSec: Math.floor(new Date(rows[0].received_at).getTime() / 1000),
+    };
   }
 
   async upsertServiceReport(
@@ -219,7 +342,7 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
           payload, raw_text, issues, linked_documents)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
        ON CONFLICT (idempotency_key) DO NOTHING
-       RETURNING *`,
+       RETURNING ${SERVICE_REPORT_SUMMARY_COLUMNS}`,
       [
         record.idempotencyKey, record.messageId, record.groupJid, record.groupName,
         record.senderId, record.senderName, record.receivedAt, record.serviceOrder,
@@ -230,7 +353,8 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
     );
     if (rows.length > 0) return { record: rowToServiceReport(rows[0]), deduplicated: false };
     const existing = await this.query<any>(
-      'SELECT * FROM qualiarchive_service_reports WHERE idempotency_key = $1',
+      `SELECT ${SERVICE_REPORT_SUMMARY_COLUMNS}
+         FROM qualiarchive_service_reports WHERE idempotency_key = $1`,
       [record.idempotencyKey]
     );
     if (!existing.length) throw new Error(`Registro ${record.idempotencyKey} sumiu após inserção.`);
@@ -242,13 +366,36 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
   ): Promise<ServiceReportRecord[]> {
     const rows = status
       ? await this.query<any>(
-          'SELECT * FROM qualiarchive_service_reports WHERE status = $1 ORDER BY received_at',
+          `SELECT ${SERVICE_REPORT_COLUMNS} FROM qualiarchive_service_reports
+            WHERE status = $1 ORDER BY received_at`,
           [status]
         )
       : await this.query<any>(
-          'SELECT * FROM qualiarchive_service_reports ORDER BY received_at'
+          `SELECT ${SERVICE_REPORT_COLUMNS} FROM qualiarchive_service_reports
+            ORDER BY received_at`
         );
     return rows.map(rowToServiceReport);
+  }
+
+  async listServiceReportsForPackage(): Promise<ServiceReportRecord[]> {
+    const rows = await this.query<any>(
+      `SELECT ${SERVICE_REPORT_COLUMNS} FROM qualiarchive_service_reports
+        WHERE status IN ('PENDENTE_ENVIO', 'REVISAO')
+        ORDER BY received_at`
+    );
+    return rows.map(rowToServiceReport);
+  }
+
+  async countServiceReports(): Promise<ServiceReportCounts> {
+    const rows = await this.query<any>(
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'PENDENTE_ENVIO')::int AS pendente_envio,
+         COUNT(*) FILTER (WHERE status = 'REVISAO')::int AS revisao
+       FROM qualiarchive_service_reports`
+    );
+    const pendenteEnvio = Number(rows[0]?.pendente_envio || 0);
+    const revisao = Number(rows[0]?.revisao || 0);
+    return { pendenteEnvio, revisao, total: pendenteEnvio + revisao };
   }
 
   async findArchivedDocuments(
@@ -260,7 +407,8 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
       `SELECT message_id, file_name, remote_path FROM qualiarchive_queue
         WHERE group_jid = $1 AND status = 'ARQUIVADO'
           AND file_name ~* ('(^|[^0-9])(' || $2 || ')([^0-9]|$)')
-        ORDER BY received_at`,
+        ORDER BY received_at
+        LIMIT 50`,
       [groupJid, terms.join('|')]
     );
     return rows.map((r) => ({
@@ -302,8 +450,9 @@ function rowToServiceReport(r: any): ServiceReportRecord {
       : null,
     registration: r.registration ?? null,
     status: r.status,
-    payload: typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload,
-    rawText: r.raw_text,
+    payload:
+      typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload || {},
+    rawText: r.raw_text || '',
     issues: typeof r.issues === 'string' ? JSON.parse(r.issues) : r.issues || [],
     linkedDocuments:
       typeof r.linked_documents === 'string'

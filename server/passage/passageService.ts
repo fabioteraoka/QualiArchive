@@ -2,11 +2,14 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {
+  ArchivedDocumentCounts,
+  HistoryAnchorRecord,
   PassageFileStore,
   PassageGroup,
   PassageQueueItem,
   PassageResult,
   PassageStateStore,
+  ServiceReportCounts,
   ServiceReportRecord,
   ServiceReportStore,
 } from './types';
@@ -81,6 +84,8 @@ export interface IncomingMedia {
  *    em silêncio e nunca apaga a única cópia antes da confirmação.
  */
 export class PassageService {
+  private historyAnchorCache = new Map<string, HistoryAnchorRecord>();
+
   constructor(
     private state: PassageStateStore,
     private files: PassageFileStore,
@@ -103,35 +108,65 @@ export class PassageService {
 
 
   /** Âncora de histórico por grupo (chave da mensagem mais recente/mais antiga conhecida). */
-  async getHistoryAnchor(groupJid: string, kind: 'newest' | 'oldest'): Promise<{ id: string; fromMe: boolean; participant?: string; timestampSec: number } | undefined> {
+  async getHistoryAnchor(
+    groupJid: string,
+    kind: 'newest' | 'oldest'
+  ): Promise<HistoryAnchorRecord | undefined> {
+    const cacheKey = `${kind}:${groupJid}`;
+    const cached = this.historyAnchorCache.get(cacheKey);
+    if (cached) return cached;
+
     const raw = await this.state.getMeta(`history_anchor_${kind}:${groupJid}`);
-    if (raw) { try { return JSON.parse(raw); } catch { /* cai para fallback */ } }
-    // Fallback Neon: qualquer registro do grupo (fila em qualquer status
-    // ou relatório de atendimento) semeia a âncora, newest e oldest.
-    const queue = (await this.state.listQueueItems().catch(() => []))
-      .filter((i) => i.groupJid === groupJid)
-      .map((i) => ({ id: i.messageId, participant: i.senderId || undefined, at: +new Date(i.receivedAt) }));
-    const reports = typeof (this.state as any).listServiceReports === 'function'
-      ? ((await (this.state as any).listServiceReports().catch(() => [])) as any[])
-          .filter((r) => r.groupJid === groupJid)
-          .map((r) => ({ id: r.messageId, participant: r.senderId || undefined, at: +new Date(r.receivedAt) }))
-      : [];
-    const all = [...queue, ...reports].filter((x) => x.id && x.at > 0)
-      .sort((a, b) => a.at - b.at);
-    if (all.length) {
-      const it = kind === 'newest' ? all[all.length - 1] : all[0];
-      return { id: it.id, fromMe: false, participant: it.participant, timestampSec: Math.floor(it.at / 1000) };
+    if (raw) {
+      try {
+        const anchor = JSON.parse(raw) as HistoryAnchorRecord;
+        this.historyAnchorCache.set(cacheKey, anchor);
+        return anchor;
+      } catch { /* cai para fallback */ }
     }
-    return undefined;
+
+    // Neon: uma consulta filtrada por grupo, LIMIT 1, sem raw/payload.
+    // O fallback em memória só resta para stores de teste/legados.
+    let anchor: HistoryAnchorRecord | undefined;
+    if (typeof this.state.findHistoryAnchor === 'function') {
+      anchor = await this.state.findHistoryAnchor(groupJid, kind).catch(() => undefined);
+    } else {
+      const queue = (await this.state.listQueueItems().catch(() => []))
+        .filter((i) => i.groupJid === groupJid)
+        .map((i) => ({ id: i.messageId, participant: i.senderId || undefined, at: +new Date(i.receivedAt) }));
+      const reports = typeof (this.state as any).listServiceReports === 'function'
+        ? ((await (this.state as any).listServiceReports().catch(() => [])) as any[])
+            .filter((r) => r.groupJid === groupJid)
+            .map((r) => ({ id: r.messageId, participant: r.senderId || undefined, at: +new Date(r.receivedAt) }))
+        : [];
+      const all = [...queue, ...reports].filter((x) => x.id && x.at > 0)
+        .sort((a, b) => a.at - b.at);
+      if (all.length) {
+        const it = kind === 'newest' ? all[all.length - 1] : all[0];
+        anchor = {
+          id: it.id,
+          fromMe: false,
+          participant: it.participant,
+          timestampSec: Math.floor(it.at / 1000),
+        };
+      }
+    }
+    if (anchor) this.historyAnchorCache.set(cacheKey, anchor);
+    return anchor;
   }
 
-  async setHistoryAnchor(groupJid: string, kind: 'newest' | 'oldest', anchor: { id: string; fromMe: boolean; participant?: string; timestampSec: number }): Promise<void> {
+  async setHistoryAnchor(
+    groupJid: string,
+    kind: 'newest' | 'oldest',
+    anchor: HistoryAnchorRecord
+  ): Promise<void> {
     const cur = await this.getHistoryAnchor(groupJid, kind).catch(() => undefined);
     if (cur) {
       if (kind === 'newest' && cur.timestampSec >= anchor.timestampSec) return;
       if (kind === 'oldest' && cur.timestampSec <= anchor.timestampSec) return;
     }
     await this.state.setMeta(`history_anchor_${kind}:${groupJid}`, JSON.stringify(anchor));
+    this.historyAnchorCache.set(`${kind}:${groupJid}`, anchor);
   }
 
   async processMedia(
@@ -323,16 +358,24 @@ export class PassageService {
     if (typeof store.listServiceReports !== 'function') {
       throw new Error('Estado externo sem suporte a registros de texto (ServiceReportStore).');
     }
-    const pending = await store.listServiceReports('PENDENTE_ENVIO');
-    const review = await store.listServiceReports('REVISAO');
-    const records = [...pending, ...review].sort((a, b) =>
-      a.receivedAt.localeCompare(b.receivedAt)
-    );
+    const records = (
+      typeof store.listServiceReportsForPackage === 'function'
+        ? await store.listServiceReportsForPackage()
+        : [
+            ...(await store.listServiceReports('PENDENTE_ENVIO')),
+            ...(await store.listServiceReports('REVISAO')),
+          ]
+    ).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
     return buildServiceReportPackage(records);
   }
 
   /** Contagem dos textos aguardando a Passagem (sem expor conteúdo). */
-  async serviceReportCounts(): Promise<{ pendenteEnvio: number; revisao: number; total: number }> {
+  async serviceReportCounts(): Promise<ServiceReportCounts> {
+    const store = this.state as Partial<ServiceReportStore>;
+    if (typeof store.countServiceReports === 'function') {
+      return store.countServiceReports();
+    }
+    // Fallback só para stores de teste/legados; Neon usa COUNT SQL.
     const pkg = await this.exportServiceReportPackage();
     return { ...pkg.counts, total: pkg.count };
   }
@@ -395,9 +438,41 @@ export class PassageService {
     return this.state.getQueueItem(messageId);
   }
 
-  /** Arquivos já arquivados no destino definitivo (para a aba de capturados). */
-  async listArchivedDocuments(): Promise<PassageQueueItem[]> {
-    return this.state.listQueueItems('ARQUIVADO');
+  /** Arquivos já arquivados no destino definitivo (página recente da tela). */
+  async listArchivedDocuments(limit = 200, offset = 0): Promise<PassageQueueItem[]> {
+    if (typeof this.state.listArchivedDocuments === 'function') {
+      return this.state.listArchivedDocuments(limit, offset);
+    }
+    return this.state.listQueueItems('ARQUIVADO', { limit, offset });
+  }
+
+  async countArchivedDocuments(
+    excludeMessageIds: string[] = []
+  ): Promise<ArchivedDocumentCounts> {
+    if (typeof this.state.countArchivedDocuments === 'function') {
+      return this.state.countArchivedDocuments(excludeMessageIds);
+    }
+    const excluded = new Set(excludeMessageIds);
+    const archived = (await this.state.listQueueItems('ARQUIVADO', { limit: 1000 }))
+      .filter((item) => !excluded.has(item.messageId));
+    const byGroup: Record<string, number> = {};
+    for (const item of archived) byGroup[item.groupJid] = (byGroup[item.groupJid] || 0) + 1;
+    return { total: archived.length, byGroup };
+  }
+
+  async getArchivedDocument(messageId: string): Promise<PassageQueueItem | undefined> {
+    if (typeof this.state.getArchivedDocument === 'function') {
+      return this.state.getArchivedDocument(messageId);
+    }
+    const item = await this.state.getQueueItem(messageId);
+    return item?.status === 'ARQUIVADO' ? item : undefined;
+  }
+
+  async isArchived(messageId: string): Promise<boolean> {
+    if (typeof this.state.isArchived === 'function') {
+      return this.state.isArchived(messageId);
+    }
+    return (await this.state.getQueueItem(messageId))?.status === 'ARQUIVADO';
   }
 
   async restoreSession(authDir: string, keyBase64: string | undefined): Promise<boolean> {
@@ -412,11 +487,14 @@ export class PassageService {
     await this.state.setMeta(SESSION_SNAPSHOT_META_KEY, '');
   }
 
-  async pendingItems(): Promise<PassageQueueItem[]> {
-    const pending = await this.state.listQueueItems('PENDENTE');
-    const received = await this.state.listQueueItems('RECEBIDO');
-    const downloading = await this.state.listQueueItems('BAIXANDO');
-    return [...pending, ...received, ...downloading];
+  async pendingItems(limit = 1000): Promise<PassageQueueItem[]> {
+    if (typeof this.state.listPendingQueueItems === 'function') {
+      return this.state.listPendingQueueItems(limit);
+    }
+    const pending = await this.state.listQueueItems('PENDENTE', { limit });
+    const received = await this.state.listQueueItems('RECEBIDO', { limit });
+    const downloading = await this.state.listQueueItems('BAIXANDO', { limit });
+    return [...pending, ...received, ...downloading].slice(0, limit);
   }
 }
 
@@ -436,6 +514,20 @@ function sessionKeyFromEnv(raw: string | undefined): Buffer {
     throw new Error('QUALIARCHIVE_SESSION_KEY deve ser base64 de exatamente 32 bytes (AES-256).');
   }
   return key;
+}
+
+/** Hash determinístico do conteúdo da sessão; ciphertext muda a cada IV. */
+export function sessionSnapshotFingerprint(authDir: string): string {
+  const hash = crypto.createHash('sha256');
+  for (const name of fs.readdirSync(authDir).sort()) {
+    const full = path.join(authDir, name);
+    if (!fs.statSync(full).isFile()) continue;
+    hash.update(name);
+    hash.update('\0');
+    hash.update(fs.readFileSync(full));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
 }
 
 export function encryptSessionSnapshot(authDir: string, keyBase64: string | undefined): string {

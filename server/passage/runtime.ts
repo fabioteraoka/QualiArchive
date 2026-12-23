@@ -3,8 +3,21 @@ import path from 'path';
 import { CONFIG } from '../config';
 import { DriveFileStore } from './driveFileStore';
 import { NeonStateStore } from './neonStateStore';
-import { IncomingMedia, PassageService, SESSION_SNAPSHOT_META_KEY } from './passageService';
-import { PassageQueueItem, PassageResult } from './types';
+import {
+  IncomingMedia,
+  PassageService,
+  SESSION_SNAPSHOT_META_KEY,
+  sessionSnapshotFingerprint,
+} from './passageService';
+import {
+  ArchivedDocumentCounts,
+  PassageQueueItem,
+  PassageResult,
+} from './types';
+
+export const ARCHIVED_CACHE_TTL_MS = 5 * 60_000;
+export const SESSION_SNAPSHOT_DEBOUNCE_MS = 10_000;
+export const PACKAGE_SAVE_DEBOUNCE_MS = 120_000;
 
 /**
  * Ligação do núcleo de passagem ao servidor/conector.
@@ -74,6 +87,7 @@ export class PassageRuntime {
   private snapshotTimer: NodeJS.Timeout | null = null;
   private snapshotInFlight = false;
   private snapshotDirtyDir: string | null = null;
+  private lastSavedSessionFingerprint: string | null = null;
   public lastInitError: string | null = null;
 
   constructor(
@@ -181,34 +195,101 @@ export class PassageRuntime {
    * upload não depende de a mídia ainda existir no WhatsApp).
    */
   async archive(media: IncomingMedia, download: () => Promise<Buffer>): Promise<PassageResult> {
-    return this.service.processMedia(media, download);
+    const result = await this.service.processMedia(media, download);
+    // Recém-arquivado não fica escondido pelo cache de 5 minutos.
+    if (result.status === 'ARQUIVADO') this.invalidateArchivedCache();
+    return result;
   }
 
   /** true se a mensagem já está arquivada fora — reenvio não rebaixa nem duplica. */
   async isArchived(messageId: string): Promise<boolean> {
-    const item = await this.service.getQueueItem(messageId);
-    return item?.status === 'ARQUIVADO';
+    return this.service.isArchived(messageId);
   }
 
   async pendingItems(): Promise<PassageQueueItem[]> {
     return this.service.pendingItems();
   }
 
-  private archivedCache: { at: number; items: PassageQueueItem[] } | null = null;
+  private archivedCache = new Map<
+    string,
+    { at: number; items: PassageQueueItem[] }
+  >();
+  private archivedInFlight = new Map<string, Promise<PassageQueueItem[]>>();
+  private archivedCountsCache: {
+    at: number;
+    key: string;
+    counts: ArchivedDocumentCounts;
+  } | null = null;
+  private archivedCountsInFlight: {
+    key: string;
+    promise: Promise<ArchivedDocumentCounts>;
+  } | null = null;
+
+  invalidateArchivedCache(): void {
+    this.archivedCache.clear();
+    this.archivedCountsCache = null;
+  }
 
   /**
-   * Arquivados no Drive (Neon) para a aba de capturados. A tela consulta
-   * a cada poucos segundos; cache curto evita martelar o Neon — arquivo
-   * recém-arquivado aparece em até ~20s.
+   * Página recente de arquivados para a tela. Cache de 5 minutos +
+   * invalidação imediata ao arquivar: polling da UI não martela o Neon,
+   * mas arquivo novo aparece na próxima consulta após o arquivamento.
    */
-  async archivedDocuments(): Promise<PassageQueueItem[]> {
-    const now = Date.now();
-    if (this.archivedCache && now - this.archivedCache.at < 20_000) {
-      return this.archivedCache.items;
+  async archivedDocuments(limit = 200, offset = 0): Promise<PassageQueueItem[]> {
+    const safeLimit = Math.min(500, Math.max(1, Math.floor(limit) || 200));
+    const safeOffset = Math.max(0, Math.floor(offset) || 0);
+    const key = `${safeLimit}:${safeOffset}`;
+    const cached = this.archivedCache.get(key);
+    if (cached && Date.now() - cached.at < ARCHIVED_CACHE_TTL_MS) {
+      return cached.items;
     }
-    const items = await this.service.listArchivedDocuments();
-    this.archivedCache = { at: now, items };
-    return items;
+    const inFlight = this.archivedInFlight.get(key);
+    if (inFlight) return inFlight;
+    const promise = this.service
+      .listArchivedDocuments(safeLimit, safeOffset)
+      .then((items) => {
+        this.archivedCache.set(key, { at: Date.now(), items });
+        return items;
+      })
+      .finally(() => this.archivedInFlight.delete(key));
+    this.archivedInFlight.set(key, promise);
+    return promise;
+  }
+
+  /** Totais SQL por grupo; resposta pequena, cache igual ao da lista. */
+  async archivedCounts(
+    excludeMessageIds: string[] = []
+  ): Promise<ArchivedDocumentCounts> {
+    const excluded = [...new Set(excludeMessageIds.filter(Boolean))].sort();
+    const key = JSON.stringify(excluded);
+    if (
+      this.archivedCountsCache?.key === key &&
+      Date.now() - this.archivedCountsCache.at < ARCHIVED_CACHE_TTL_MS
+    ) {
+      return this.archivedCountsCache.counts;
+    }
+    if (this.archivedCountsInFlight?.key === key) {
+      return this.archivedCountsInFlight.promise;
+    }
+    const promise = this.service
+      .countArchivedDocuments(excluded)
+      .then((counts) => {
+        this.archivedCountsCache = { at: Date.now(), key, counts };
+        return counts;
+      })
+      .finally(() => {
+        if (this.archivedCountsInFlight?.key === key) {
+          this.archivedCountsInFlight = null;
+        }
+      });
+    this.archivedCountsInFlight = { key, promise };
+    return promise;
+  }
+
+  async archivedDocument(
+    messageId: string
+  ): Promise<PassageQueueItem | undefined> {
+    return this.service.getArchivedDocument(messageId);
   }
 
   /** Texto de atendimento -> registro normalizado na fila da Passagem. */
@@ -248,7 +329,8 @@ export class PassageRuntime {
 
   /**
    * Texto novo capturado -> pacote salvo no Drive sozinho (debounce de
-   * 15s para agrupar rajada), sem conferência do Fabio: quem verifica é
+   * 2 min para agrupar rajada e não reler o pacote cumulativo no Neon a
+   * cada texto), sem conferência do Fabio: quem verifica é
    * o PCP na Passagem. Falha fica visível no log e o botão manual tenta
    * de novo; nada é marcado como enviado sem recibo da Passagem.
    */
@@ -274,18 +356,21 @@ export class PassageRuntime {
             level: 'ERROR',
           });
         });
-    }, 15_000);
+    }, PACKAGE_SAVE_DEBOUNCE_MS);
     this.packageSaveTimer.unref?.();
   }
 
-  /** Snapshot da sessão com debounce: creds.update dispara muitas vezes. */
+  /**
+   * Snapshot da sessão com debounce de 10s: creds.update dispara muitas
+   * vezes. O timer não é adiado indefinidamente; saveSessionNow força.
+   */
   scheduleSessionSnapshot(authDir: string): void {
     this.snapshotDirtyDir = authDir;
     if (this.snapshotTimer) return;
     this.snapshotTimer = setTimeout(() => {
       this.snapshotTimer = null;
       this.flushSessionSnapshot().catch(() => {});
-    }, 1_500);
+    }, SESSION_SNAPSHOT_DEBOUNCE_MS);
     this.snapshotTimer.unref?.();
   }
 
@@ -295,7 +380,11 @@ export class PassageRuntime {
     this.snapshotDirtyDir = null;
     this.snapshotInFlight = true;
     try {
-      await this.service.saveSession(authDir, this.sessionKey);
+      const fingerprint = sessionSnapshotFingerprint(authDir);
+      if (fingerprint !== this.lastSavedSessionFingerprint) {
+        await this.service.saveSession(authDir, this.sessionKey);
+        this.lastSavedSessionFingerprint = fingerprint;
+      }
     } catch (err: any) {
       console.warn('[Passagem] Falha ao salvar snapshot da sessão (sessão local intacta):', err?.message || err);
     } finally {
@@ -305,6 +394,10 @@ export class PassageRuntime {
   }
 
   async saveSessionNow(authDir: string): Promise<void> {
+    if (this.snapshotTimer) {
+      clearTimeout(this.snapshotTimer);
+      this.snapshotTimer = null;
+    }
     this.snapshotDirtyDir = authDir;
     await this.flushSessionSnapshot();
   }
@@ -313,10 +406,12 @@ export class PassageRuntime {
   async clearSessionSnapshot(): Promise<void> {
     try {
       await this.service.clearSession();
+      this.lastSavedSessionFingerprint = null;
     } catch (err: any) {
       console.warn('[Passagem] Falha ao limpar snapshot da sessão no logout:', err?.message || err);
     }
   }
+
 }
 
 export type PassageState =

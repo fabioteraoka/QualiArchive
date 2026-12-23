@@ -43,10 +43,17 @@ export const DiagnosticView: React.FC = () => {
   useEffect(() => {
     const controller = new AbortController();
     fetchDiagnostic(controller.signal);
-    const interval = setInterval(() => fetchDiagnostic(controller.signal), 5000);
+    const interval = setInterval(() => {
+      if (!document.hidden) fetchDiagnostic(controller.signal);
+    }, 30_000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) fetchDiagnostic(controller.signal);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       controller.abort();
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 

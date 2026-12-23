@@ -102,12 +102,17 @@ export default function App() {
     fetchZipConfig();
 
     const interval = setInterval(() => {
-      fetchData(controller.signal);
-    }, 3000);
+      if (!document.hidden) fetchData(controller.signal);
+    }, 30_000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) fetchData(controller.signal);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       controller.abort();
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [fetchData]);
 

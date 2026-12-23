@@ -44,6 +44,24 @@ export interface PassageQueueItem {
   updatedAt: string;
 }
 
+export interface HistoryAnchorRecord {
+  id: string;
+  fromMe: boolean;
+  participant?: string;
+  timestampSec: number;
+}
+
+export interface ArchivedDocumentCounts {
+  total: number;
+  byGroup: Record<string, number>;
+}
+
+export interface ServiceReportCounts {
+  pendenteEnvio: number;
+  revisao: number;
+  total: number;
+}
+
 /** Estado que sobrevive ao restart/hibernação do Render. */
 export interface PassageStateStore {
   init(): Promise<void>;
@@ -53,7 +71,20 @@ export interface PassageStateStore {
   registerReceived(item: PassageQueueItem): Promise<PassageQueueItem>;
   getQueueItem(messageId: string): Promise<PassageQueueItem | undefined>;
   updateQueueItem(messageId: string, updates: Partial<PassageQueueItem>): Promise<void>;
-  listQueueItems(status?: PassageStatus): Promise<PassageQueueItem[]>;
+  listQueueItems(
+    status?: PassageStatus,
+    options?: { limit?: number; offset?: number }
+  ): Promise<PassageQueueItem[]>;
+  /** Consultas leves opcionais (Neon): evitam baixar listas/campos pesados. */
+  listArchivedDocuments?(limit: number, offset: number): Promise<PassageQueueItem[]>;
+  countArchivedDocuments?(excludeMessageIds?: string[]): Promise<ArchivedDocumentCounts>;
+  getArchivedDocument?(messageId: string): Promise<PassageQueueItem | undefined>;
+  isArchived?(messageId: string): Promise<boolean>;
+  listPendingQueueItems?(limit: number): Promise<PassageQueueItem[]>;
+  findHistoryAnchor?(
+    groupJid: string,
+    kind: 'newest' | 'oldest'
+  ): Promise<HistoryAnchorRecord | undefined>;
   getMeta(key: string): Promise<string | undefined>;
   setMeta(key: string, value: string): Promise<void>;
 }
@@ -120,6 +151,10 @@ export interface ServiceReportStore {
     record: ServiceReportRecord
   ): Promise<{ record: ServiceReportRecord; deduplicated: boolean }>;
   listServiceReports(status?: ServiceReportRecord['status']): Promise<ServiceReportRecord[]>;
+  /** Pacote completo em uma consulta; payload/rawText só neste caminho. */
+  listServiceReportsForPackage?(): Promise<ServiceReportRecord[]>;
+  /** Contagem SQL, sem montar pacote nem baixar payload/rawText. */
+  countServiceReports?(): Promise<ServiceReportCounts>;
   /** Arquivos arquivados cujo nome contém algum termo (OS/HIL), mesmo grupo. */
   findArchivedDocuments(
     groupJid: string,

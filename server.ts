@@ -22,7 +22,7 @@ import {
   archivedMessageIdFromDocumentId,
   mergeCapturedDocuments,
   passageItemToDocumentRecord,
-  withArchivedCapturedCounts,
+  withArchivedGroupCounts,
 } from './server/passage/archivedDocuments';
 import type { DocumentRecord } from './src/types';
 
@@ -155,8 +155,12 @@ async function startServer() {
       return;
     }
     try {
-      const archived = await passage.runtime.archivedDocuments();
-      res.json(withArchivedCapturedCounts(groups, db.getAllDocuments(), archived));
+      const local = db.getAllDocuments();
+      const localMessageIds = local
+        .map((doc) => doc.whatsappMessageId)
+        .filter(Boolean) as string[];
+      const counts = await passage.runtime.archivedCounts(localMessageIds);
+      res.json(withArchivedGroupCounts(groups, local, counts.byGroup));
     } catch (err: any) {
       console.warn('[Passagem] Falha ao contar arquivados por grupo; mostrando contador local:', err?.message || err);
       res.json(groups);
@@ -298,15 +302,21 @@ async function startServer() {
   // Capturados = banco local + arquivados no Drive (Neon). No modo
   // passagem o local fica vazio de propósito; sem mesclar, a aba mostrava
   // zero. Falha no Neon não apaga a tela: devolve o local e avisa no log.
-  const listCapturedDocuments = async (): Promise<DocumentRecord[]> => {
+  const listCapturedDocuments = async (
+    limit = 200,
+    offset = 0
+  ): Promise<DocumentRecord[]> => {
     const local = db.getAllDocuments();
     const passage = getPassageState(db);
     if (passage.mode !== 'on') return local;
     try {
-      return mergeCapturedDocuments(local, await passage.runtime.archivedDocuments());
+      const archived = await passage.runtime.archivedDocuments(limit, offset);
+      // Documentos locais legados entram só na primeira página; páginas
+      // seguintes são a continuação dos arquivados no Drive/Neon.
+      return mergeCapturedDocuments(offset === 0 ? local : [], archived);
     } catch (err: any) {
       console.warn('[Passagem] Falha ao listar arquivados do Neon; mostrando só o local:', err?.message || err);
-      return local;
+      return offset === 0 ? local : [];
     }
   };
 
@@ -316,14 +326,21 @@ async function startServer() {
     const messageId = archivedMessageIdFromDocumentId(id);
     const passage = getPassageState(db);
     if (!messageId || passage.mode !== 'on') return undefined;
-    const item = (await passage.runtime.archivedDocuments().catch(() => []))
-      .find((i) => i.messageId === messageId);
+    const item = await passage.runtime.archivedDocument(messageId).catch(() => undefined);
     return item ? passageItemToDocumentRecord(item) : undefined;
   };
 
   // 3. GET /documents & /api/documents
   const handleGetDocuments = async (req: Request, res: Response) => {
-    res.json(await listCapturedDocuments());
+    const rawLimit = Number(req.query.limit);
+    const rawOffset = Number(req.query.offset);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(500, Math.max(1, Math.floor(rawLimit)))
+      : 200;
+    const offset = Number.isFinite(rawOffset)
+      ? Math.max(0, Math.floor(rawOffset))
+      : 0;
+    res.json(await listCapturedDocuments(limit, offset));
   };
   app.get('/documents', handleGetDocuments);
   app.get('/api/documents', handleGetDocuments);
@@ -648,10 +665,22 @@ async function startServer() {
     const baileysStatus = baileysConnector.getStatus();
     // Contador da aba/badge inclui os arquivados no Drive (Neon), senão
     // fica zerado no modo passagem mesmo com a lista cheia.
-    const documents = await listCapturedDocuments();
-    const totalCaptured = documents.filter(
+    const localDocuments = db.getAllDocuments();
+    let totalCaptured = localDocuments.filter(
       (d) => d.status === 'CAPTURADO' || d.status === 'DUPLICADO'
     ).length;
+    const passage = getPassageState(db);
+    if (passage.mode === 'on') {
+      try {
+        const localMessageIds = localDocuments
+          .map((doc) => doc.whatsappMessageId)
+          .filter(Boolean) as string[];
+        const counts = await passage.runtime.archivedCounts(localMessageIds);
+        totalCaptured += counts.total;
+      } catch (err: any) {
+        console.warn('[Passagem] Falha ao contar arquivados no Neon; status mostra só o local:', err?.message || err);
+      }
+    }
     res.json({
       ...baseStatus,
       totalCaptured,

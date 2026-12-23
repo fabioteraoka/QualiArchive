@@ -266,14 +266,18 @@ export const BaileysLocalManager: React.FC<BaileysLocalManagerProps> = ({
     fetchQueue();
     fetchAutoAuthorize();
     fetchZipConfig();
-    const interval = setInterval(() => {
+    const refresh = () => {
+      if (document.hidden) return;
       fetchStatus(controller.signal);
       fetchStoredFiles();
       fetchQueue();
-    }, 4000);
+    };
+    const interval = setInterval(refresh, 30_000);
+    document.addEventListener('visibilitychange', refresh);
     return () => {
       controller.abort();
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
     };
   }, []);
 

@@ -130,3 +130,28 @@ export function archivedMessageIdFromDocumentId(id: string): string | null {
     ? id.slice(ARCHIVED_DOCUMENT_ID_PREFIX.length)
     : null;
 }
+
+/**
+ * Mesma contagem por grupo, mas recebendo só os totais SQL do Neon.
+ * `archivedByGroup` já deve excluir messageIds presentes no banco local
+ * para não duplicar a mesma mensagem.
+ */
+export function withArchivedGroupCounts(
+  groups: WhitelistGroup[],
+  local: DocumentRecord[],
+  archivedByGroup: Record<string, number>
+): WhitelistGroup[] {
+  const localByKey = new Map<string, number>();
+  for (const doc of local) {
+    if (!doc.groupId) continue;
+    localByKey.set(doc.groupId, (localByKey.get(doc.groupId) || 0) + 1);
+  }
+  return groups.map((group) => {
+    const keys = new Set([group.id, group.jid, ...(group.knownJids || [])].filter(Boolean));
+    let computed = 0;
+    for (const key of keys) {
+      computed += (localByKey.get(key) || 0) + (archivedByGroup[key] || 0);
+    }
+    return { ...group, capturedCount: Math.max(group.capturedCount || 0, computed) };
+  });
+}
