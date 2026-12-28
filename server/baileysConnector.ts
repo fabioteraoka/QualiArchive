@@ -39,6 +39,7 @@ import {
   nextSweepCursor,
 } from './passage/historyAnchor';
 import { boundedEnvInt, setBounded } from './memoryLimits';
+import { planHistorySweep, applyHistoryRequestResult } from './historySweep';
 
 // Resolução de compatibilidade de makeWASocket para CJS (esbuild bundle em produção) e ESM (tsx em dev)
 function resolveMakeWASocket(): typeof rawMakeWASocket {
@@ -271,6 +272,8 @@ class BaileysConnector {
   private captureLockHeld = false;
   private captureLockRenewTimer: NodeJS.Timeout | null = null;
   private lastCaptureWindowOutcome: CaptureWindowOutcome | null = null;
+  private captureWindowInFlight: Promise<CaptureWindowOutcome> | null = null;
+  private anchorRetryTimer: NodeJS.Timeout | null = null;
 
   /**
    * Processa lotes um por vez: 16 grupos respondendo histórico juntos
@@ -412,6 +415,19 @@ class BaileysConnector {
    * dispensa nova conexão, registro capture_window por grupo no Neon.
    */
   public async requestCaptureWindow(fullHistory = false): Promise<CaptureWindowOutcome> {
+    // Boot sweep e wake simultâneos compartilham a mesma janela:
+    // sem isso, duas varreduras disputariam páginas/fila no mesmo processo.
+    if (this.captureWindowInFlight) return this.captureWindowInFlight;
+    const run = this.runCaptureWindowOnce(fullHistory);
+    this.captureWindowInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this.captureWindowInFlight === run) this.captureWindowInFlight = null;
+    }
+  }
+
+  private async runCaptureWindowOnce(fullHistory = false): Promise<CaptureWindowOutcome> {
     const owner = resolveCaptureOwner();
     const outcome = await runCaptureWindow(owner, {
       lock: this.captureLock(),
@@ -436,13 +452,15 @@ class BaileysConnector {
         preservationQueue.resumePending(this.sock).catch(() => {});
         const groups: Record<string, unknown> = {};
         for (const g of sync.perGroup) {
-          groups[g.jid] = { name: g.name, historyRequested: g.historyRequested };
+          groups[g.jid] = { name: g.name, historyRequested: g.historyRequested, historyInFlight: !!g.historyInFlight };
         }
         return {
           connected: true,
           groups,
           groupsCount: sync.groupsCount,
           historyRequestsSent: sync.historyRequestsSent,
+          historyInFlight: sync.historyInFlight,
+          groupsWithoutAnchor: sync.groupsWithoutAnchor,
           enqueuedFromBuffer: sync.enqueuedFromBuffer,
           requeuedFailed: sync.requeuedFailed,
         };
@@ -988,7 +1006,9 @@ class BaileysConnector {
     enqueuedFromBuffer: number;
     requeuedFailed: number;
     historyRequestsSent: number;
-    perGroup: { jid: string; name: string; historyRequested: boolean }[];
+    historyInFlight: number;
+    groupsWithoutAnchor: number;
+    perGroup: { jid: string; name: string; historyRequested: boolean; historyInFlight?: boolean }[];
     message: string;
   }> {
     const authorizedGroups = db.getGroups().filter((g) => g.status === 'ATIVO' && g.authorized);
@@ -1013,12 +1033,22 @@ class BaileysConnector {
     let historyRequestsSent = 0;
     const perGroup = authorizedGroups
       .filter((g) => g.jid && g.jid.endsWith('@g.us'))
-      .map((g) => ({ jid: g.jid as string, name: g.name, historyRequested: false }));
+      .map((g) => ({ jid: g.jid as string, name: g.name, historyRequested: false, historyInFlight: false }));
     const perGroupByJid = new Map(perGroup.map((g) => [g.jid, g]));
+    const groupsWithoutAnchor: { jid: string; name: string }[] = [];
+    // Grupo já paginando não é reiniciado (progresso preservado);
+    // só fullHistory explícito reinicia a varredura de todos.
+    const plan = planHistorySweep(
+      perGroup.map((g) => ({ jid: g.jid, name: g.name })),
+      this.historySweepPagesLeft,
+      { fullHistory }
+    );
+    for (const group of plan.inFlight) {
+      const entry = perGroupByJid.get(group.jid);
+      if (entry) { entry.historyRequested = true; entry.historyInFlight = true; }
+    }
     if (this.sock && this.status === 'CONECTADO') {
-      for (const group of authorizedGroups) {
-        if (!group.jid || !group.jid.endsWith('@g.us')) continue;
-
+      for (const group of plan.toRequest) {
         try {
           // Atualiza metadados do grupo
           try {
@@ -1031,12 +1061,17 @@ class BaileysConnector {
             console.warn(`[Baileys] Aviso ao buscar metadata de ${group.jid}:`, mErr?.message || mErr);
           }
 
-          this.historySweepPagesLeft.set(group.jid, BaileysConnector.HISTORY_MAX_PAGES);
           if (fullHistory) this.historyFullSweep.add(group.jid); else this.historyFullSweep.delete(group.jid);
-          if (await this.requestHistoryPage(group.jid, group.name, true)) {
+          const requested = await this.requestHistoryPage(group.jid, group.name, true);
+          // Sem âncora não entra como "em andamento": não infla páginas
+          // nem bloqueia o retry mirado abaixo.
+          applyHistoryRequestResult(this.historySweepPagesLeft, group.jid, requested, BaileysConnector.HISTORY_MAX_PAGES);
+          if (requested) {
             historyRequestsSent++;
             const entry = perGroupByJid.get(group.jid);
             if (entry) entry.historyRequested = true;
+          } else {
+            groupsWithoutAnchor.push(group);
           }
         } catch (pdoErr: any) {
           console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
@@ -1044,9 +1079,12 @@ class BaileysConnector {
       }
     }
 
-    db.addLog({ step: 'HISTORICO_COBERTURA', message: `Cobertura: ${historyRequestsSent}/${authorizedGroups.length} grupos com pedido de histórico; ${authorizedGroups.length-historyRequestsSent} sem âncora/zerados aguardando semeadura ou mensagem nova.`, level: historyRequestsSent<authorizedGroups.length?'WARN':'INFO' });
-    if (historyRequestsSent < authorizedGroups.length && this.status==='CONECTADO') {
-      setTimeout(()=>{ if(this.status==='CONECTADO') this.syncAllAuthorizedGroups().catch(()=>{}); }, 10*60*1000).unref?.();
+    const covered = historyRequestsSent + plan.inFlight.length;
+    db.addLog({ step: 'HISTORICO_COBERTURA', message: `Cobertura: ${covered}/${authorizedGroups.length} grupos com histórico pedido ou em andamento (${plan.inFlight.length} já paginando, progresso preservado); ${groupsWithoutAnchor.length} sem âncora aguardando semeadura ou mensagem nova.`, level: groupsWithoutAnchor.length?'WARN':'INFO' });
+    // Retry de 10 min mira SÓ os sem âncora — nunca a varredura completa
+    // (era o loop que reiniciava pagesLeft de todos e queimava banda).
+    if (groupsWithoutAnchor.length && this.status === 'CONECTADO') {
+      this.scheduleAnchorRetry(groupsWithoutAnchor);
     }
     // 4. Reenfileira itens que falharam para nova tentativa
     const requeuedFailed = await preservationQueue.retryFailed();
@@ -1065,9 +1103,37 @@ class BaileysConnector {
       enqueuedFromBuffer,
       requeuedFailed,
       historyRequestsSent,
+      historyInFlight: plan.inFlight.length,
+      groupsWithoutAnchor: groupsWithoutAnchor.length,
       perGroup,
       message: `Varredura concluída em ${authorizedGroups.length} grupo(s) autorizados! ${enqueuedFromBuffer} arquivo(s) enfileirados, ${historyRequestsSent} requisições de histórico disparadas e ${requeuedFailed} downloads reenfileirados.`,
     };
+  }
+
+  /**
+   * Retry mirado dos grupos sem âncora: tenta só pedir a página deles
+   * (âncora pode ter sido semeada por chats.upsert/mensagem nova).
+   * Não varre os demais, não reinicia pagesLeft de quem pagina.
+   */
+  private scheduleAnchorRetry(groups: { jid: string; name: string }[]): void {
+    if (this.anchorRetryTimer) return; // um retry pendente basta
+    this.anchorRetryTimer = setTimeout(() => {
+      this.anchorRetryTimer = null;
+      if (this.status !== 'CONECTADO' || !this.sock) return;
+      void (async () => {
+        const stillWithout: { jid: string; name: string }[] = [];
+        const plan = planHistorySweep(groups, this.historySweepPagesLeft);
+        for (const group of plan.toRequest) {
+          const requested = await this.requestHistoryPage(group.jid, group.name, true).catch(() => false);
+          applyHistoryRequestResult(this.historySweepPagesLeft, group.jid, requested, BaileysConnector.HISTORY_MAX_PAGES);
+          if (!requested) stillWithout.push(group);
+        }
+        if (stillWithout.length && this.status === 'CONECTADO') {
+          this.scheduleAnchorRetry(stillWithout);
+        }
+      })().catch((e: any) => console.warn('[Baileys] Retry de grupos sem âncora falhou:', e?.message || e));
+    }, 10 * 60 * 1000);
+    this.anchorRetryTimer.unref?.();
   }
 
   /**
@@ -1110,9 +1176,13 @@ class BaileysConnector {
             }
           } catch (_) {}
 
-          this.historySweepPagesLeft.set(group.jid, BaileysConnector.HISTORY_MAX_PAGES);
+          // Seleção manual é varredura completa, mas grupo já paginando
+          // não perde o progresso por um segundo clique.
+          if ((this.historySweepPagesLeft.get(group.jid) || 0) > 0) { historyRequestsSent++; continue; }
           this.historyFullSweep.add(group.jid);
-          if (await this.requestHistoryPage(group.jid, group.name, true)) historyRequestsSent++;
+          const requested = await this.requestHistoryPage(group.jid, group.name, true);
+          applyHistoryRequestResult(this.historySweepPagesLeft, group.jid, requested, BaileysConnector.HISTORY_MAX_PAGES);
+          if (requested) historyRequestsSent++;
         } catch (pdoErr: any) {
           console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
         }
@@ -1293,11 +1363,12 @@ class BaileysConnector {
       // do Render não pode deixar o passado para trás sem ninguém apertar botão).
       if (!this.autoSweepDone) {
         this.autoSweepDone = true;
-        this.captureWindowStartedAt = new Date().toISOString();
-        this.lastCaptureWindowAt = this.captureWindowStartedAt;
+        // Boot passa pela janela registrada: outcome com fim observável
+        // na health e no capture_window, igual ao wake. Direto no
+        // syncAll, a janela nunca registrava conclusão (lastOutcome null).
         setTimeout(() => {
-          this.syncAllAuthorizedGroups().catch((e: any) =>
-            console.warn('[Baileys] Varredura automática de histórico falhou:', e?.message || e));
+          this.requestCaptureWindow(false).catch((e: any) =>
+            console.warn('[Baileys] Janela automática de boot falhou:', e?.message || e));
         }, 20000);
       }
 

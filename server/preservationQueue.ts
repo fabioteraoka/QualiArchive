@@ -13,7 +13,58 @@ import { getPassageState } from './passage/runtime';
 import { downloadMediaWithRecovery, normalizeMediaMessageBytes, describeMediaForLog, isMediaMacMismatchError, withTimeout } from './mediaDownload';
 
 // 512 MB: um download por vez; mídia grande não dobra Buffer/cópias.
+// Concorrência 2 avaliada em 2026-12-28 e mantida em 1: no modo local o
+// item inteiro vira Buffer e, na passagem, download+upload disputariam
+// CPU/banda do plano gratuito; o gargalo é retry/reupload, não o slot.
+// Quem quiser testar sobe QUALIARCHIVE_MAX_CONCURRENT_DOWNLOADS=2 (teto).
 export const MAX_CONCURRENT_DOWNLOADS = boundedEnvInt('QUALIARCHIVE_MAX_CONCURRENT_DOWNLOADS', 1, 1, 2);
+
+/** Resumo agregado da fila para a health (sem ids nem nomes). */
+export function summarizePreservationQueue(
+  items: PreservationQueueItem[],
+  activeDownloads = 0
+): {
+  total: number;
+  queued: number;
+  downloading: number;
+  preserved: number;
+  failed: number;
+  pendingRetry: number;
+  activeDownloads: number;
+  lastArchivedAt: string | null;
+} {
+  let lastArchivedAt: string | null = null;
+  for (const item of items) {
+    if (item.status !== 'PRESERVED') continue;
+    const at = item.updatedAt || item.receivedAt;
+    if (at && (!lastArchivedAt || at > lastArchivedAt)) lastArchivedAt = at;
+  }
+  return {
+    total: items.length,
+    queued: items.filter((q) => q.status === 'QUEUED').length,
+    downloading: items.filter((q) => q.status === 'DOWNLOADING').length,
+    preserved: items.filter((q) => q.status === 'PRESERVED').length,
+    failed: items.filter((q) => q.status === 'FAILED').length,
+    pendingRetry: items.filter((q) => q.status === 'QUEUED' && q.lastError).length,
+    activeDownloads,
+    lastArchivedAt,
+  };
+}
+
+/**
+ * Próximo item da fila: mídia mais recente primeiro (CDN do WhatsApp
+ * expira; arquivo novo tem mais chance de baixar e é o operacional).
+ * Itens antigos não são descartados — drenam depois, com retry/reupload.
+ */
+export function pickNextQueuedItem(
+  queuedItems: PreservationQueueItem[],
+  active: ReadonlySet<string> | ReadonlyMap<string, unknown>,
+  retryDelays: ReadonlySet<string>
+): PreservationQueueItem | undefined {
+  return [...queuedItems]
+    .filter((q) => !active.has(q.whatsappMessageId) && !retryDelays.has(q.whatsappMessageId))
+    .sort((a, b) => String(b.receivedAt || '').localeCompare(String(a.receivedAt || '')))[0];
+}
 export const MAX_ATTEMPTS = 3;
 export const BACKOFF_DELAYS_MS = [2000, 5000, 10000]; // 2s, 5s, 10s
 export const DISK_RETRY_DELAYS_MS = [5000, 15000, 30000, 60000, 120000, 300000];
@@ -197,9 +248,7 @@ export class PreservationQueueService {
 
       while (this.activeDownloads.size < MAX_CONCURRENT_DOWNLOADS) {
         const queuedItems = db.getQueueItems('QUEUED');
-        const availableItem = queuedItems.find(
-          (q) => !this.activeDownloads.has(q.whatsappMessageId) && !this.retryDelays.has(q.whatsappMessageId)
-        );
+        const availableItem = pickNextQueuedItem(queuedItems, this.activeDownloads, this.retryDelays);
 
         if (!availableItem) {
           break; // Não há mais itens prontos para download
@@ -673,6 +722,11 @@ export class PreservationQueueService {
 
   public getActiveDownloadsCount(): number {
     return this.activeDownloads.size;
+  }
+
+  /** Fila agregada para /api/health: prova se julga por isto, não por totalCaptured. */
+  public getQueueSummary() {
+    return summarizePreservationQueue(db.getQueueItems(), this.activeDownloads.size);
   }
 
   /**

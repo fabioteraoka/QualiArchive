@@ -212,8 +212,12 @@ export interface CaptureWindowOutcome {
   windowId?: number;
   groupsCount?: number;
   historyRequestsSent?: number;
+  historyInFlight?: number;
+  groupsWithoutAnchor?: number;
   enqueuedFromBuffer?: number;
   requeuedFailed?: number;
+  /** Fim observável da janela (health/prova), ISO. */
+  finishedAt?: string;
 }
 
 export interface RunCaptureWindowDeps {
@@ -225,6 +229,8 @@ export interface RunCaptureWindowDeps {
     groups?: Record<string, unknown>;
     groupsCount?: number;
     historyRequestsSent?: number;
+    historyInFlight?: number;
+    groupsWithoutAnchor?: number;
     enqueuedFromBuffer?: number;
     requeuedFailed?: number;
   }>;
@@ -259,7 +265,7 @@ export async function runCaptureWindow(
 
   if (!deps.lock) {
     const result = await deps.capture();
-    return { started: true, connected: result.connected, owner, ...counts(result) };
+    return { started: true, connected: result.connected, owner, finishedAt: new Date(now()).toISOString(), ...counts(result) };
   }
 
   let window: CaptureWindowRecord | null = null;
@@ -280,11 +286,11 @@ export async function runCaptureWindow(
     // Sem confirmar a trava no Neon, conectar arrisca dois sockets na
     // mesma sessão. Falha fechada: próxima janela tenta de novo.
     console.warn('[CaptureLock] Neon inacessível ao pegar a trava; janela pulada:', err?.message || err);
-    return { started: false, connected: false, skipped: 'lock-unavailable', owner };
+    return { started: false, connected: false, skipped: 'lock-unavailable', owner, finishedAt: new Date(now()).toISOString() };
   }
   if (!acquired) {
     const windowId = await recordSkip('lock-held');
-    return { started: false, connected: false, skipped: 'lock-held', owner, windowId };
+    return { started: false, connected: false, skipped: 'lock-held', owner, windowId, finishedAt: new Date(now()).toISOString() };
   }
 
   try {
@@ -299,7 +305,7 @@ export async function runCaptureWindow(
         // Não vai conectar: libera sempre, senão a trava adquirida aqui
         // bloquearia o outro motor até expirar.
         await deps.lock.release(owner).catch(() => {});
-        return { started: false, connected: false, skipped: 'recent-other-owner', owner, windowId };
+        return { started: false, connected: false, skipped: 'recent-other-owner', owner, windowId, finishedAt: new Date(now()).toISOString() };
       }
     }
 
@@ -314,6 +320,7 @@ export async function runCaptureWindow(
       connected: result.connected,
       owner,
       windowId: window.id,
+      finishedAt: new Date(now()).toISOString(),
       ...counts(result),
     };
   } catch (err: any) {
@@ -332,12 +339,16 @@ export async function runCaptureWindow(
 function counts(result: {
   groupsCount?: number;
   historyRequestsSent?: number;
+  historyInFlight?: number;
+  groupsWithoutAnchor?: number;
   enqueuedFromBuffer?: number;
   requeuedFailed?: number;
 }) {
   return {
     groupsCount: result.groupsCount,
     historyRequestsSent: result.historyRequestsSent,
+    historyInFlight: result.historyInFlight,
+    groupsWithoutAnchor: result.groupsWithoutAnchor,
     enqueuedFromBuffer: result.enqueuedFromBuffer,
     requeuedFailed: result.requeuedFailed,
   };

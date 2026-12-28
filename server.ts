@@ -150,6 +150,7 @@ async function startServer() {
       memory: memorySnapshot(),
       captureWindow: baileysConnector.getCaptureWindowStatus(),
       activeDownloads: preservationQueue.getActiveDownloadsCount(),
+      queue: preservationQueue.getQueueSummary(),
       timestamp: new Date().toISOString(),
     });
   };
