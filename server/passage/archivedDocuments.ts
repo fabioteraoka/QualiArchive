@@ -1,5 +1,5 @@
 import type { DocumentRecord, WhitelistGroup } from '../../src/types';
-import type { PassageQueueItem } from './types';
+import type { ArchivedDocumentSort, PassageQueueItem } from './types';
 
 /**
  * Exibição dos arquivos arquivados pelo fluxo de passagem.
@@ -51,6 +51,7 @@ export function passageItemToDocumentRecord(item: PassageQueueItem): DocumentRec
     identificationConfidence: 0,
     createdAt: item.createdAt || item.receivedAt,
     lastError: null,
+    sameContentOtherGroup: item.sameContentOtherGroup === true,
     archivedInDrive: true,
     remotePath: item.remotePath ?? null,
     remoteId: item.remoteId ?? null,
@@ -67,7 +68,8 @@ export function passageItemToDocumentRecord(item: PassageQueueItem): DocumentRec
  */
 export function mergeCapturedDocuments(
   local: DocumentRecord[],
-  archived: PassageQueueItem[]
+  archived: PassageQueueItem[],
+  sort: ArchivedDocumentSort = 'message'
 ): DocumentRecord[] {
   const localMessageIds = new Set(
     local.map((d) => d.whatsappMessageId).filter(Boolean) as string[]
@@ -80,9 +82,23 @@ export function mergeCapturedDocuments(
     seenArchived.add(item.messageId);
     merged.push(passageItemToDocumentRecord(item));
   }
-  return merged.sort(
-    (a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt)
-  );
+  // Selo de mesmo conteúdo em outro grupo dentro do conjunto mesclado
+  // (arquivados do Neon já trazem a flag calculada sobre a base toda).
+  const groupsBySha = new Map<string, Set<string>>();
+  for (const doc of merged) {
+    if (!doc.sha256) continue;
+    const groups = groupsBySha.get(doc.sha256) || new Set<string>();
+    groups.add(doc.groupId);
+    groupsBySha.set(doc.sha256, groups);
+  }
+  for (const doc of merged) {
+    if (doc.sha256 && (groupsBySha.get(doc.sha256)?.size || 0) > 1) {
+      doc.sameContentOtherGroup = true;
+    }
+  }
+  const key = (d: DocumentRecord) =>
+    sort === 'capture' ? d.capturedAt || d.receivedAt : d.receivedAt;
+  return merged.sort((a, b) => +new Date(key(b)) - +new Date(key(a)));
 }
 
 /**

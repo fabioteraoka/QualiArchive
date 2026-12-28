@@ -151,4 +151,46 @@ assert.strictEqual(counted[0].capturedCount, 2); // 1 local + 1 arquivado novo
 assert.strictEqual(counted[1].capturedCount, 1);
 assert.strictEqual(counted[2].capturedCount, 50); // nunca reduz
 
-console.log('test-archived-documents: OK (6 cenários)');
+// 7. Ordenação por captura usa updatedAt/capturedAt, não a data da
+// mensagem (captura em lote de histórico antigo não parece recente).
+const byCapture = mergeCapturedDocuments(
+  [localDoc()],
+  [
+    archivedItem({
+      messageId: 'MSG-OLD-MSG-NEW-CAPTURE',
+      receivedAt: '2026-11-23T12:00:00.000Z',
+      updatedAt: '2026-12-23T12:00:00.000Z',
+    }),
+  ],
+  'capture'
+);
+assert.strictEqual(byCapture[0].whatsappMessageId, 'MSG-OLD-MSG-NEW-CAPTURE');
+const byMessage = mergeCapturedDocuments(
+  [localDoc()],
+  [
+    archivedItem({
+      messageId: 'MSG-OLD-MSG-NEW-CAPTURE',
+      receivedAt: '2026-11-23T12:00:00.000Z',
+      updatedAt: '2026-12-23T12:00:00.000Z',
+    }),
+  ],
+  'message'
+);
+assert.strictEqual(byMessage[0].whatsappMessageId, 'MSG-LOCAL');
+
+// 8. Mesmo conteúdo em outro grupo ganha selo; mesmo grupo, não.
+const sameContent = mergeCapturedDocuments([], [
+  archivedItem(),
+  archivedItem({ messageId: 'MSG-OTHER-GROUP', groupJid: '999@g.us', groupName: 'Outro' }),
+  archivedItem({ messageId: 'MSG-UNIQUE', sha256: 'c'.repeat(64) }),
+]);
+assert.strictEqual(
+  sameContent.find((d) => d.whatsappMessageId === 'MSG1')?.sameContentOtherGroup,
+  true
+);
+assert.strictEqual(
+  sameContent.find((d) => d.whatsappMessageId === 'MSG-UNIQUE')?.sameContentOtherGroup,
+  false
+);
+
+console.log('test-archived-documents: OK (8 cenários)');

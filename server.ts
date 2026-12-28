@@ -347,19 +347,42 @@ async function startServer() {
   // zero. Falha no Neon não apaga a tela: devolve o local e avisa no log.
   const listCapturedDocuments = async (
     limit = 200,
-    offset = 0
-  ): Promise<DocumentRecord[]> => {
+    offset = 0,
+    sort: 'message' | 'capture' = 'message'
+  ): Promise<{ documents: DocumentRecord[]; total: number }> => {
     const local = db.getAllDocuments();
     const passage = getPassageState(db);
-    if (passage.mode !== 'on') return local;
+    const sortLocal = (docs: DocumentRecord[]) =>
+      [...docs].sort((a, b) => {
+        const key = (d: DocumentRecord) =>
+          sort === 'capture' ? d.capturedAt || d.receivedAt : d.receivedAt;
+        return +new Date(key(b)) - +new Date(key(a));
+      });
+    if (passage.mode !== 'on') {
+      return { documents: sortLocal(local).slice(offset, offset + limit), total: local.length };
+    }
     try {
-      const archived = await passage.runtime.archivedDocuments(limit, offset);
+      const localMessageIds = local
+        .map((d) => d.whatsappMessageId)
+        .filter(Boolean) as string[];
+      const [archived, counts] = await Promise.all([
+        passage.runtime.archivedDocuments(limit, offset, sort),
+        passage.runtime.archivedCounts(localMessageIds),
+      ]);
       // Documentos locais legados entram só na primeira página; páginas
       // seguintes são a continuação dos arquivados no Drive/Neon.
-      return mergeCapturedDocuments(offset === 0 ? local : [], archived);
+      const documents = mergeCapturedDocuments(
+        offset === 0 ? local : [],
+        archived,
+        sort
+      );
+      return { documents, total: local.length + counts.total };
     } catch (err: any) {
       console.warn('[Passagem] Falha ao listar arquivados do Neon; mostrando só o local:', err?.message || err);
-      return offset === 0 ? local : [];
+      return {
+        documents: offset === 0 ? sortLocal(local).slice(0, limit) : [],
+        total: local.length,
+      };
     }
   };
 
@@ -383,7 +406,12 @@ async function startServer() {
     const offset = Number.isFinite(rawOffset)
       ? Math.max(0, Math.floor(rawOffset))
       : 0;
-    res.json(await listCapturedDocuments(limit, offset));
+    const sort = req.query.sort === 'capture' ? 'capture' : 'message';
+    const { documents, total } = await listCapturedDocuments(limit, offset, sort);
+    // Total/ordenação em header: corpo continua array (contrato atual).
+    res.setHeader('X-Total-Count', String(total));
+    res.setHeader('X-Documents-Sort', sort);
+    res.json(documents);
   };
   app.get('/documents', handleGetDocuments);
   app.get('/api/documents', handleGetDocuments);

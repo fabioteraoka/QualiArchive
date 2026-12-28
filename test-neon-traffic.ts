@@ -104,8 +104,14 @@ async function main() {
   queries.length = 0;
   const archived = await store.listArchivedDocuments(200, 400);
   assert.equal(archived.length, 1);
-  assert.deepEqual(queries[0].params, ['ARQUIVADO', 200, 400]);
-  assert.match(queries[0].sql, /LIMIT \$2 OFFSET \$3/);
+  assert.deepEqual(queries[0].params, [200, 400]);
+  assert.match(queries[0].sql, /LIMIT \$1 OFFSET \$2/);
+  assert.match(queries[0].sql, /ORDER BY q\.received_at DESC/);
+  assert.match(queries[0].sql, /same_content_other_group/);
+
+  queries.length = 0;
+  await store.listArchivedDocuments(200, 0, 'capture');
+  assert.match(queries[0].sql, /ORDER BY q\.updated_at DESC/);
   assert.doesNotMatch(queries[0].sql, /raw_message_data|SELECT \*/);
 
   queries.length = 0;

@@ -13,6 +13,9 @@
 
 export type PassageStatus = 'RECEBIDO' | 'BAIXANDO' | 'ARQUIVADO' | 'PENDENTE' | 'ERRO';
 
+/** Ordenação da tela de capturados: data da mensagem ou data de captura/arquivamento. */
+export type ArchivedDocumentSort = 'message' | 'capture';
+
 export interface PassageGroup {
   jid: string;
   name: string;
@@ -38,6 +41,8 @@ export interface PassageQueueItem {
   /** ID do arquivo no armazenamento definitivo (ex.: fileId do Drive). */
   remoteId?: string | null;
   lastError?: string | null;
+  /** Mesmo SHA-256 arquivado também em outro grupo. */
+  sameContentOtherGroup?: boolean;
   /** Dados mínimos para rebaixar a mídia se o processo cair no meio. */
   rawMessageData?: unknown;
   createdAt: string;
@@ -87,7 +92,7 @@ export interface PassageStateStore {
     options?: { limit?: number; offset?: number }
   ): Promise<PassageQueueItem[]>;
   /** Consultas leves opcionais (Neon): evitam baixar listas/campos pesados. */
-  listArchivedDocuments?(limit: number, offset: number): Promise<PassageQueueItem[]>;
+  listArchivedDocuments?(limit: number, offset: number, sort?: ArchivedDocumentSort): Promise<PassageQueueItem[]>;
   countArchivedDocuments?(excludeMessageIds?: string[]): Promise<ArchivedDocumentCounts>;
   getArchivedDocument?(messageId: string): Promise<PassageQueueItem | undefined>;
   isArchived?(messageId: string): Promise<boolean>;

@@ -39,6 +39,8 @@ export interface DocumentRecord {
   status: DocumentStatus;
   duplicateOf?: string | null; // ID of first document with same hash
   duplicateDetected?: boolean;
+  /** Mesmo SHA-256 arquivado também em outro grupo (não é duplicado da mesma mensagem). */
+  sameContentOtherGroup?: boolean;
   
   // Classificação Documental inicial (sem OCR ou IA)
   documentType: string; // e.g. 'ORDEM_SERVICO', 'RELATORIO', 'FOTO_CAMPO', 'OUTROS', 'NAO_CLASSIFICADO'

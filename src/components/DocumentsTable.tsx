@@ -20,6 +20,13 @@ import { DocumentRecord } from '../types';
 
 interface DocumentsTableProps {
   documents: DocumentRecord[];
+  /** Total geral (todas as páginas); sem ele, usa o tamanho da página. */
+  total?: number;
+  page?: number;
+  pageSize?: number;
+  onPageChange?: (page: number) => void;
+  sort?: 'message' | 'capture';
+  onSortChange?: (sort: 'message' | 'capture') => void;
   onSelectDocument: (doc: DocumentRecord) => void;
   onRefresh: () => void;
   onOpenStorageFolder?: () => void;
@@ -27,10 +34,18 @@ interface DocumentsTableProps {
 
 export const DocumentsTable: React.FC<DocumentsTableProps> = ({
   documents,
+  total,
+  page = 0,
+  pageSize = 200,
+  onPageChange,
+  sort = 'message',
+  onSortChange,
   onSelectDocument,
   onRefresh,
   onOpenStorageFolder,
 }) => {
+  const totalCount = total ?? documents.length;
+  const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
@@ -160,7 +175,8 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
           <div>
             <h2 className="text-base font-bold text-slate-900">Arquivos Capturados</h2>
             <p className="text-xs text-slate-500">
-              Mostrando {filtered.length} de {documents.length} documentos preservados intactos
+              Mostrando {filtered.length} nesta página de {totalCount} documentos preservados
+              {' '}· ordenado por {sort === 'capture' ? 'data de captura' : 'data da mensagem'}
             </p>
           </div>
           {onOpenStorageFolder && (
@@ -187,6 +203,19 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
               className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-800"
             />
           </div>
+
+          {/* Ordenação por data */}
+          {onSortChange && (
+            <select
+              value={sort}
+              onChange={(e) => onSortChange(e.target.value as 'message' | 'capture')}
+              aria-label="Ordenar por data"
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="message">Data da mensagem</option>
+              <option value="capture">Data de captura</option>
+            </select>
+          )}
 
           {/* Filter Status */}
           <select
@@ -239,7 +268,7 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
           <thead className="text-xs uppercase font-semibold text-slate-500 bg-slate-50 border-b border-slate-200">
             <tr>
               <th scope="col" className="px-4 py-3">
-                ID / Data & Hora
+                ID / Mensagem · Captura
               </th>
               <th scope="col" className="px-4 py-3">
                 Grupo
@@ -287,10 +316,15 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
                     <div className="font-mono text-xs font-bold text-slate-900 group-hover:text-emerald-700">
                       {doc.id}
                     </div>
-                    <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                      <span className="font-semibold text-slate-700">{formatTime(doc.receivedAt)}</span>
-                      <span>•</span>
-                      <span>{formatDate(doc.receivedAt)}</span>
+                    <div className="text-[11px] text-slate-500 mt-0.5 space-y-0.5">
+                      <div>
+                        <span className="font-semibold text-slate-500">Mensagem:</span>{' '}
+                        <span className="font-semibold text-slate-700">{formatDate(doc.receivedAt)} {formatTime(doc.receivedAt)}</span>
+                      </div>
+                      <div>
+                        <span className="font-semibold text-slate-500">Captura:</span>{' '}
+                        <span>{doc.capturedAt ? `${formatDate(doc.capturedAt)} ${formatTime(doc.capturedAt)}` : '—'}</span>
+                      </div>
                     </div>
                   </td>
 
@@ -375,6 +409,11 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
                       <span className="text-[9px] font-mono text-slate-400 truncate max-w-[120px]" title={doc.sha256}>
                         SHA: {doc.sha256 ? `${doc.sha256.substring(0, 8)}...` : 'N/A'}
                       </span>
+                      {doc.sameContentOtherGroup && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-amber-100 text-amber-800 border border-amber-200" title="Mesmo conteúdo (SHA-256) arquivado também em outro grupo; não é duplicado da mesma mensagem">
+                          mesmo conteúdo em outro grupo
+                        </span>
+                      )}
                       {doc.archivedInDrive && (
                         <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-sky-100 text-sky-700 border border-sky-200" title={doc.remotePath || 'Arquivado no Google Drive'}>
                           Drive
@@ -433,6 +472,30 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
           </tbody>
         </table>
       </div>
+
+      {onPageChange && pageCount > 1 && (
+        <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/50 flex items-center justify-between text-xs text-slate-600">
+          <span>
+            Página {page + 1} de {pageCount} · {totalCount} documentos no total
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => onPageChange(Math.max(0, page - 1))}
+              disabled={page <= 0}
+              className="px-3 py-1.5 font-semibold bg-white border border-slate-300 rounded-lg disabled:opacity-40 cursor-pointer"
+            >
+              Anterior
+            </button>
+            <button
+              onClick={() => onPageChange(Math.min(pageCount - 1, page + 1))}
+              disabled={page >= pageCount - 1}
+              className="px-3 py-1.5 font-semibold bg-white border border-slate-300 rounded-lg disabled:opacity-40 cursor-pointer"
+            >
+              Próxima
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

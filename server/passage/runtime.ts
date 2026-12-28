@@ -11,6 +11,7 @@ import {
 } from './passageService';
 import {
   ArchivedDocumentCounts,
+  ArchivedDocumentSort,
   PassageQueueItem,
   PassageResult,
 } from './types';
@@ -258,10 +259,14 @@ export class PassageRuntime {
    * invalidação imediata ao arquivar: polling da UI não martela o Neon,
    * mas arquivo novo aparece na próxima consulta após o arquivamento.
    */
-  async archivedDocuments(limit = 200, offset = 0): Promise<PassageQueueItem[]> {
+  async archivedDocuments(
+    limit = 200,
+    offset = 0,
+    sort: ArchivedDocumentSort = 'message'
+  ): Promise<PassageQueueItem[]> {
     const safeLimit = Math.min(500, Math.max(1, Math.floor(limit) || 200));
     const safeOffset = Math.max(0, Math.floor(offset) || 0);
-    const key = `${safeLimit}:${safeOffset}`;
+    const key = `${safeLimit}:${safeOffset}:${sort}`;
     const cached = this.archivedCache.get(key);
     if (cached && Date.now() - cached.at < ARCHIVED_CACHE_TTL_MS) {
       return cached.items;
@@ -269,7 +274,7 @@ export class PassageRuntime {
     const inFlight = this.archivedInFlight.get(key);
     if (inFlight) return inFlight;
     const promise = this.service
-      .listArchivedDocuments(safeLimit, safeOffset)
+      .listArchivedDocuments(safeLimit, safeOffset, sort)
       .then((items) => {
         setBounded(this.archivedCache, key, { at: Date.now(), items }, 4);
         return items;

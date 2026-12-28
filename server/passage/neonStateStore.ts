@@ -1,5 +1,6 @@
 import {
   ArchivedDocumentCounts,
+  ArchivedDocumentSort,
   HistoryAnchorRecord,
   PassageGroup,
   PassageQueueCounts,
@@ -248,8 +249,35 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
     return rows.map(rowToItem);
   }
 
-  async listArchivedDocuments(limit = 200, offset = 0): Promise<PassageQueueItem[]> {
-    return this.listQueueItems('ARQUIVADO', { limit, offset });
+  async listArchivedDocuments(
+    limit = 200,
+    offset = 0,
+    sort: ArchivedDocumentSort = 'message'
+  ): Promise<PassageQueueItem[]> {
+    const safeLimit = boundedLimit(limit, 200, 1000);
+    const safeOffset = boundedOffset(offset);
+    // Captura = updated_at do arquivamento; mensagem = received_at.
+    // A flag de mesmo conteúdo compara o SHA com arquivados de outro
+    // grupo na base toda, sem baixar a lista inteira.
+    const order =
+      sort === 'capture'
+        ? 'q.updated_at DESC, q.received_at DESC'
+        : 'q.received_at DESC, q.updated_at DESC';
+    const rows = await this.query<any>(
+      `SELECT ${QUEUE_COLUMNS.split(',').map((c) => `q.${c.trim()}`).join(', ')},
+              EXISTS (
+                SELECT 1 FROM qualiarchive_queue other
+                 WHERE other.status = 'ARQUIVADO'
+                   AND other.sha256 IS NOT NULL
+                   AND other.sha256 = q.sha256
+                   AND other.group_jid <> q.group_jid
+              ) AS same_content_other_group
+         FROM qualiarchive_queue q
+        WHERE q.status = 'ARQUIVADO'
+        ORDER BY ${order} LIMIT $1 OFFSET $2`,
+      [safeLimit, safeOffset]
+    );
+    return rows.map(rowToItem);
   }
 
   async countArchivedDocuments(
@@ -506,6 +534,7 @@ function rowToItem(r: any): PassageQueueItem {
     remotePath: r.remote_path ?? null,
     remoteId: r.remote_id ?? null,
     lastError: r.last_error ?? null,
+    sameContentOtherGroup: r.same_content_other_group === true,
     rawMessageData: r.raw_message_data ?? undefined,
     createdAt: new Date(r.created_at).toISOString(),
     updatedAt: new Date(r.updated_at).toISOString(),

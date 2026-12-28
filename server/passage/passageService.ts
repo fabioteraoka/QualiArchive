@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   ArchivedDocumentCounts,
+  ArchivedDocumentSort,
   HistoryAnchorRecord,
   PassageFileStore,
   PassageGroup,
@@ -483,11 +484,19 @@ export class PassageService {
   }
 
   /** Arquivos já arquivados no destino definitivo (página recente da tela). */
-  async listArchivedDocuments(limit = 200, offset = 0): Promise<PassageQueueItem[]> {
+  async listArchivedDocuments(
+    limit = 200,
+    offset = 0,
+    sort: ArchivedDocumentSort = 'message'
+  ): Promise<PassageQueueItem[]> {
     if (typeof this.state.listArchivedDocuments === 'function') {
-      return this.state.listArchivedDocuments(limit, offset);
+      return this.state.listArchivedDocuments(limit, offset, sort);
     }
-    return this.state.listQueueItems('ARQUIVADO', { limit, offset });
+    const items = await this.state.listQueueItems('ARQUIVADO', { limit: 1000 });
+    const key = (i: PassageQueueItem) => (sort === 'capture' ? i.updatedAt : i.receivedAt);
+    return items
+      .sort((a, b) => +new Date(key(b)) - +new Date(key(a)))
+      .slice(offset, offset + limit);
   }
 
   async countArchivedDocuments(

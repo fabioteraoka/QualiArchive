@@ -20,6 +20,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<string>('overview');
   const [status, setStatus] = useState<AgentStatusInfo | null>(null);
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
+  const [documentsTotal, setDocumentsTotal] = useState(0);
+  const [documentsPage, setDocumentsPage] = useState(0);
+  const [documentsSort, setDocumentsSort] = useState<'message' | 'capture'>('message');
+  const DOCUMENTS_PAGE_SIZE = 200;
   const [groups, setGroups] = useState<WhitelistGroup[]>([]);
   const [logs, setLogs] = useState<CaptureLogEntry[]>([]);
   const [selectedDoc, setSelectedDoc] = useState<DocumentRecord | null>(null);
@@ -50,7 +54,7 @@ export default function App() {
     try {
       const results = await Promise.allSettled([
         fetch('/api/status', { signal }),
-        fetch('/api/documents', { signal }),
+        fetch(`/api/documents?limit=${DOCUMENTS_PAGE_SIZE}&offset=${documentsPage * DOCUMENTS_PAGE_SIZE}&sort=${documentsSort}`, { signal }),
         fetch('/api/groups', { signal }),
         fetch('/api/logs?limit=100', { signal }),
       ]);
@@ -62,8 +66,12 @@ export default function App() {
         if (data) setStatus(data);
       }
       if (resDocs.status === 'fulfilled' && resDocs.value.ok) {
+        const totalHeader = Number(resDocs.value.headers.get('X-Total-Count'));
         const data = await parseJsonSafely<DocumentRecord[] | null>(resDocs.value, null);
-        if (data) setDocuments(data);
+        if (data) {
+          setDocuments(data);
+          setDocumentsTotal(Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : data.length);
+        }
       }
       if (resGroups.status === 'fulfilled' && resGroups.value.ok) {
         const data = await parseJsonSafely<WhitelistGroup[] | null>(resGroups.value, null);
@@ -80,7 +88,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [documentsPage, documentsSort]);
 
   const fetchZipConfig = async () => {
     try {
@@ -393,6 +401,12 @@ export default function App() {
               <div className="lg:col-span-8">
                 <DocumentsTable
                   documents={documents}
+                  total={documentsTotal}
+                  page={documentsPage}
+                  pageSize={DOCUMENTS_PAGE_SIZE}
+                  onPageChange={setDocumentsPage}
+                  sort={documentsSort}
+                  onSortChange={(s) => { setDocumentsSort(s); setDocumentsPage(0); }}
                   onSelectDocument={(doc) => setSelectedDoc(doc)}
                   onRefresh={fetchData}
                   onOpenStorageFolder={() => setIsStorageFolderOpen(true)}
@@ -419,6 +433,12 @@ export default function App() {
           <div className="space-y-4">
             <DocumentsTable
               documents={documents}
+              total={documentsTotal}
+              page={documentsPage}
+              pageSize={DOCUMENTS_PAGE_SIZE}
+              onPageChange={setDocumentsPage}
+              sort={documentsSort}
+              onSortChange={(s) => { setDocumentsSort(s); setDocumentsPage(0); }}
               onSelectDocument={(doc) => setSelectedDoc(doc)}
               onRefresh={fetchData}
               onOpenStorageFolder={() => setIsStorageFolderOpen(true)}
