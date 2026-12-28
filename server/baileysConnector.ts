@@ -20,7 +20,16 @@ import { preservationQueue } from './preservationQueue';
 import { BaileysStatusInfo, DetectedGroup, MinimalMediaMessageData } from '../src/types';
 import { resolveConfigPath } from './pathUtils';
 import { CONFIG } from './config';
-import { getPassageState } from './passage/runtime';
+import { getPassageState, isPassageModeOn } from './passage/runtime';
+import {
+  CaptureLock,
+  CaptureWindowOutcome,
+  NeonCaptureLock,
+  CAPTURE_LOCK_RENEW_MS,
+  resolveCaptureOwner,
+  resolveRecentCaptureHours,
+  runCaptureWindow,
+} from './captureLock';
 import {
   HistoryAnchor,
   anchorFromMessage,
@@ -256,6 +265,12 @@ class BaileysConnector {
   private messageBatchChain: Promise<void> = Promise.resolve();
   private captureWindowStartedAt: string | null = null;
   private lastCaptureWindowAt: string | null = null;
+  // Trava única Render/Railway: só o dono conecta. A trava acompanha a
+  // conexão viva (renovada a cada 10 min) e sai no disconnect.
+  private captureLockStore: CaptureLock | null | undefined = undefined;
+  private captureLockHeld = false;
+  private captureLockRenewTimer: NodeJS.Timeout | null = null;
+  private lastCaptureWindowOutcome: CaptureWindowOutcome | null = null;
 
   /**
    * Processa lotes um por vez: 16 grupos respondendo histórico juntos
@@ -293,23 +308,151 @@ class BaileysConnector {
       lastStartedAt: this.lastCaptureWindowAt,
       historyGroupsInFlight: this.historySweepPagesLeft.size,
       historyPagesLeft: [...this.historySweepPagesLeft.values()].reduce((a, b) => a + b, 0),
+      owner: resolveCaptureOwner(),
+      lockHeld: this.captureLockHeld,
+      lastOutcome: this.lastCaptureWindowOutcome,
     };
   }
 
-  /** Janela sob demanda: conecta se preciso e varre; cron mantém acordado. */
-  public async requestCaptureWindow(fullHistory = false): Promise<{ started: boolean; connected: boolean }> {
-    this.captureWindowStartedAt = new Date().toISOString();
-    this.lastCaptureWindowAt = this.captureWindowStartedAt;
-    if (this.status !== 'CONECTADO') {
-      await this.connect().catch((err) => console.warn('[Baileys] Janela de captura: conexão falhou:', err?.message || err));
+  /**
+   * Trava no Neon só no modo passagem com DATABASE_URL. Fora disso
+   * (local/sem Neon), retorna null e o fluxo segue como antes.
+   */
+  private captureLock(): CaptureLock | null {
+    if (this.captureLockStore !== undefined) return this.captureLockStore;
+    try {
+      this.captureLockStore =
+        isPassageModeOn() && (process.env.DATABASE_URL || '').trim()
+          ? NeonCaptureLock.fromEnv()
+          : null;
+    } catch (err: any) {
+      console.warn('[CaptureLock] Trava indisponível na configuração:', err?.message || err);
+      this.captureLockStore = null;
     }
-    if (this.status === 'CONECTADO') {
-      this.syncAllAuthorizedGroups(fullHistory).catch((err) =>
-        console.warn('[Baileys] Janela de captura: varredura falhou:', err?.message || err));
-      preservationQueue.resumePending(this.sock).catch(() => {});
-      return { started: true, connected: true };
+    return this.captureLockStore;
+  }
+
+  /**
+   * Garante a trava antes de conectar. false = outro motor detém (ou Neon
+   * inacessível): NÃO conectar, dois sockets na mesma sessão se derrubam.
+   */
+  private async ensureCaptureLock(): Promise<boolean> {
+    const lock = this.captureLock();
+    if (!lock) return true;
+    const owner = resolveCaptureOwner();
+    try {
+      const acquired = this.captureLockHeld
+        ? await lock.renew(owner)
+        : await lock.acquire(owner);
+      if (!acquired) {
+        this.captureLockHeld = false;
+        this.connectionNotice =
+          'Outro motor (Render/Railway) detém a trava de captura; este não conectou no WhatsApp.';
+        console.warn(`[CaptureLock] Trava detida por outro motor; ${owner} não conectou.`);
+        db.addLog({
+          step: 'CAPTURA_TRAVA_OUTRO_MOTOR',
+          message: `Trava de captura detida por outro motor; ${owner} não conectou no WhatsApp (sessão única preservada).`,
+          level: 'WARN',
+        });
+        return false;
+      }
+      this.captureLockHeld = true;
+      this.startCaptureLockRenewal();
+      return true;
+    } catch (err: any) {
+      // Falha fechada: sem confirmar a trava, não arriscar sessão dupla.
+      console.warn('[CaptureLock] Neon inacessível; não conectando:', err?.message || err);
+      this.connectionNotice = 'Neon inacessível para confirmar a trava de captura; conexão adiada.';
+      return false;
     }
-    return { started: true, connected: false };
+  }
+
+  private startCaptureLockRenewal(): void {
+    if (this.captureLockRenewTimer) return;
+    this.captureLockRenewTimer = setInterval(() => {
+      const lock = this.captureLock();
+      if (!lock || !this.captureLockHeld) return;
+      if (!this.desiredConnection || this.isManualDisconnect) {
+        // Sem conexão desejada, não segurar a trava do outro motor.
+        this.releaseCaptureLock().catch(() => {});
+        return;
+      }
+      lock
+        .renew(resolveCaptureOwner())
+        .then((ok) => {
+          if (!ok) {
+            // Trava perdida (expirou e outro pegou): sair para não
+            // manter dois sockets na mesma sessão.
+            console.warn('[CaptureLock] Trava perdida para outro motor; desconectando este.');
+            this.captureLockHeld = false;
+            this.disconnect().catch(() => {});
+          }
+        })
+        .catch((err: any) =>
+          console.warn('[CaptureLock] Renovação falhou (nova tentativa no próximo ciclo):', err?.message || err)
+        );
+    }, CAPTURE_LOCK_RENEW_MS);
+    this.captureLockRenewTimer.unref?.();
+  }
+
+  private async releaseCaptureLock(): Promise<void> {
+    if (this.captureLockRenewTimer) {
+      clearInterval(this.captureLockRenewTimer);
+      this.captureLockRenewTimer = null;
+    }
+    if (!this.captureLockHeld) return;
+    this.captureLockHeld = false;
+    const lock = this.captureLock();
+    if (lock) await lock.release(resolveCaptureOwner()).catch(() => {});
+  }
+
+  /**
+   * Janela sob demanda (Render e Railway chamam a mesma função pelo
+   * /api/capture/wake): trava única, captura recente de outro dono
+   * dispensa nova conexão, registro capture_window por grupo no Neon.
+   */
+  public async requestCaptureWindow(fullHistory = false): Promise<CaptureWindowOutcome> {
+    const owner = resolveCaptureOwner();
+    const outcome = await runCaptureWindow(owner, {
+      lock: this.captureLock(),
+      fullHistory,
+      alreadyConnected: this.status === 'CONECTADO',
+      recentHours: resolveRecentCaptureHours(),
+      // A trava acompanha a conexão viva; sai no disconnect.
+      releaseLockAfter: false,
+      keepLockOnError: () => this.status === 'CONECTADO' || this.isInitializing,
+      capture: async () => {
+        this.captureWindowStartedAt = new Date().toISOString();
+        this.lastCaptureWindowAt = this.captureWindowStartedAt;
+        if (this.status !== 'CONECTADO') {
+          await this.connect().catch((err) =>
+            console.warn('[Baileys] Janela de captura: conexão falhou:', err?.message || err)
+          );
+        }
+        if (this.status !== 'CONECTADO') {
+          return { connected: false, groups: {} };
+        }
+        const sync = await this.syncAllAuthorizedGroups(fullHistory);
+        preservationQueue.resumePending(this.sock).catch(() => {});
+        const groups: Record<string, unknown> = {};
+        for (const g of sync.perGroup) {
+          groups[g.jid] = { name: g.name, historyRequested: g.historyRequested };
+        }
+        return {
+          connected: true,
+          groups,
+          groupsCount: sync.groupsCount,
+          historyRequestsSent: sync.historyRequestsSent,
+          enqueuedFromBuffer: sync.enqueuedFromBuffer,
+          requeuedFailed: sync.requeuedFailed,
+        };
+      },
+    });
+    this.lastCaptureWindowOutcome = outcome;
+    if (outcome.skipped) {
+      console.log(`[CaptureLock] Janela pulada (${outcome.skipped}) por ${owner}; sem nova conexão.`);
+    }
+    return outcome;
   }
 
   /**
@@ -344,6 +487,16 @@ class BaileysConnector {
 
   public async connect(): Promise<void> {
     if (this.isInitializing || this.status === 'CONECTADO') {
+      return;
+    }
+
+    // Trava única Render/Railway: sem ela, não conecta (boot, manual ou
+    // reconexão). Quem já desejava conexão tenta de novo com backoff;
+    // boot/manual apenas registram e a próxima janela tenta.
+    const wasDesired = this.desiredConnection && !this.isManualDisconnect;
+    if (!(await this.ensureCaptureLock())) {
+      this.desiredConnection = wasDesired;
+      if (wasDesired) this.scheduleReconnect('trava de captura com outro motor');
       return;
     }
 
@@ -835,6 +988,7 @@ class BaileysConnector {
     enqueuedFromBuffer: number;
     requeuedFailed: number;
     historyRequestsSent: number;
+    perGroup: { jid: string; name: string; historyRequested: boolean }[];
     message: string;
   }> {
     const authorizedGroups = db.getGroups().filter((g) => g.status === 'ATIVO' && g.authorized);
@@ -857,6 +1011,10 @@ class BaileysConnector {
 
     // 3. Para cada grupo autorizado, dispara solicitação de histórico on-demand
     let historyRequestsSent = 0;
+    const perGroup = authorizedGroups
+      .filter((g) => g.jid && g.jid.endsWith('@g.us'))
+      .map((g) => ({ jid: g.jid as string, name: g.name, historyRequested: false }));
+    const perGroupByJid = new Map(perGroup.map((g) => [g.jid, g]));
     if (this.sock && this.status === 'CONECTADO') {
       for (const group of authorizedGroups) {
         if (!group.jid || !group.jid.endsWith('@g.us')) continue;
@@ -875,7 +1033,11 @@ class BaileysConnector {
 
           this.historySweepPagesLeft.set(group.jid, BaileysConnector.HISTORY_MAX_PAGES);
           if (fullHistory) this.historyFullSweep.add(group.jid); else this.historyFullSweep.delete(group.jid);
-          if (await this.requestHistoryPage(group.jid, group.name, true)) historyRequestsSent++;
+          if (await this.requestHistoryPage(group.jid, group.name, true)) {
+            historyRequestsSent++;
+            const entry = perGroupByJid.get(group.jid);
+            if (entry) entry.historyRequested = true;
+          }
         } catch (pdoErr: any) {
           console.warn(`[Baileys] Aviso ao solicitar histórico on-demand de ${group.jid}:`, pdoErr?.message || pdoErr);
         }
@@ -903,6 +1065,7 @@ class BaileysConnector {
       enqueuedFromBuffer,
       requeuedFailed,
       historyRequestsSent,
+      perGroup,
       message: `Varredura concluída em ${authorizedGroups.length} grupo(s) autorizados! ${enqueuedFromBuffer} arquivo(s) enfileirados, ${historyRequestsSent} requisições de histórico disparadas e ${requeuedFailed} downloads reenfileirados.`,
     };
   }
@@ -1269,6 +1432,8 @@ class BaileysConnector {
     this.qrCodeDataUrl = null;
     this.phoneNumber = null;
     this.connectedAt = null;
+    // Libera a trava para o outro motor poder capturar.
+    await this.releaseCaptureLock();
   }
 
   public async logout(): Promise<void> {
