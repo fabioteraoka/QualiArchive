@@ -6,6 +6,7 @@ import {
   HistoryAnchorRecord,
   PassageFileStore,
   PassageGroup,
+  PassageQueueCounts,
   PassageQueueItem,
   PassageResult,
   PassageStateStore,
@@ -528,6 +529,29 @@ export class PassageService {
 
   async clearSession(): Promise<void> {
     await this.state.setMeta(SESSION_SNAPSHOT_META_KEY, '');
+  }
+
+  /** Fila agregada; SQL no Neon, fallback por lista limitada em teste/local. */
+  async queueCounts(): Promise<PassageQueueCounts> {
+    if (typeof this.state.queueCounts === 'function') return this.state.queueCounts();
+    const items = await this.state.listQueueItems(undefined, { limit: 1000 });
+    let lastArchivedAt: string | null = null;
+    for (const item of items) {
+      if (item.status === 'ARQUIVADO' && (!lastArchivedAt || item.updatedAt > lastArchivedAt)) {
+        lastArchivedAt = item.updatedAt;
+      }
+    }
+    return {
+      total: items.length,
+      queued: items.filter((i) => i.status === 'RECEBIDO' || i.status === 'PENDENTE').length,
+      downloading: items.filter((i) => i.status === 'BAIXANDO').length,
+      preserved: items.filter((i) => i.status === 'ARQUIVADO').length,
+      failed: items.filter((i) => i.status === 'ERRO').length,
+      pendingRetry: items.filter(
+        (i) => (i.status === 'RECEBIDO' || i.status === 'PENDENTE') && i.lastError
+      ).length,
+      lastArchivedAt,
+    };
   }
 
   async pendingItems(limit = 1000): Promise<PassageQueueItem[]> {

@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import { planHistorySweep, applyHistoryRequestResult } from './server/historySweep';
+import { NeonStateStore } from './server/passage/neonStateStore';
 import {
   summarizePreservationQueue,
   pickNextQueuedItem,
@@ -105,5 +106,37 @@ const g = (n: string) => ({ jid: `${n}@g.us`, name: n });
 
 // 8. Concorrência segue 1 por padrão (0,5 GB; teto env = 2)
 assert.strictEqual(MAX_CONCURRENT_DOWNLOADS, 1);
+
+// 9. Fila da passagem agregada em SQL (health não baixa itens nem raw)
+{
+  const queries: string[] = [];
+  const fetchMock = async (_url: string, init: any) => {
+    queries.push(JSON.parse(init.body).query);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        rows: [{
+          total: 1327, queued: 1300, downloading: 0, preserved: 26,
+          failed: 0, pending_retry: 133,
+          last_archived_at: '2026-12-28T15:00:00.000Z',
+        }],
+      }),
+      text: async () => '',
+    } as Response;
+  };
+  const store = new NeonStateStore(
+    'postgresql://user:pass@example.neon.tech/db?sslmode=require',
+    fetchMock as any
+  );
+  const counts = await store.queueCounts();
+  assert.deepStrictEqual(counts, {
+    total: 1327, queued: 1300, downloading: 0, preserved: 26,
+    failed: 0, pendingRetry: 133,
+    lastArchivedAt: '2026-12-28T15:00:00.000Z',
+  });
+  assert.strictEqual(queries.length, 1);
+  assert.ok(!/raw_message_data|file_name/.test(queries[0]));
+}
 
 console.log('test-history-sweep-queue OK');

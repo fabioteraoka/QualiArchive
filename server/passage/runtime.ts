@@ -221,6 +221,18 @@ export class PassageRuntime {
     return this.service.pendingItems();
   }
 
+  private queueCountsCache: { at: number; counts: Awaited<ReturnType<PassageService['queueCounts']>> } | null = null;
+
+  /** Fila agregada com cache de 60s: health frequente não martela o Neon. */
+  async queueCounts() {
+    if (this.queueCountsCache && Date.now() - this.queueCountsCache.at < 60_000) {
+      return this.queueCountsCache.counts;
+    }
+    const counts = await this.service.queueCounts();
+    this.queueCountsCache = { at: Date.now(), counts };
+    return counts;
+  }
+
   private archivedCache = new Map<
     string,
     { at: number; items: PassageQueueItem[] }

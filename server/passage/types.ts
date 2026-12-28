@@ -56,6 +56,17 @@ export interface ArchivedDocumentCounts {
   byGroup: Record<string, number>;
 }
 
+/** Fila da passagem agregada (health/prova), sem ids nem nomes. */
+export interface PassageQueueCounts {
+  total: number;
+  queued: number;
+  downloading: number;
+  preserved: number;
+  failed: number;
+  pendingRetry: number;
+  lastArchivedAt: string | null;
+}
+
 export interface ServiceReportCounts {
   pendenteEnvio: number;
   revisao: number;
@@ -81,6 +92,7 @@ export interface PassageStateStore {
   getArchivedDocument?(messageId: string): Promise<PassageQueueItem | undefined>;
   isArchived?(messageId: string): Promise<boolean>;
   listPendingQueueItems?(limit: number): Promise<PassageQueueItem[]>;
+  queueCounts?(): Promise<PassageQueueCounts>;
   findHistoryAnchor?(
     groupJid: string,
     kind: 'newest' | 'oldest'

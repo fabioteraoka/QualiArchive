@@ -136,8 +136,18 @@ async function startServer() {
   // ==========================================
 
   // 1. GET /health & /api/health (Público - Render Healthcheck)
-  const handleHealth = (req: Request, res: Response) => {
+  const handleHealth = async (req: Request, res: Response) => {
     const status = db.getAgentStatus();
+    // Fila real mora no Neon (passagem): container novo zera a local e a
+    // health mentiria 0. Agregado com cache de 60s no runtime.
+    let queue: Record<string, unknown> = { ...preservationQueue.getQueueSummary(), source: 'local' };
+    const passageForHealth = getPassageState(db);
+    if (passageForHealth.mode === 'on') {
+      try {
+        const counts = await passageForHealth.runtime.queueCounts();
+        queue = { ...counts, activeDownloads: preservationQueue.getActiveDownloadsCount(), source: 'passage' };
+      } catch { /* health nunca cai por causa do Neon: fica a fila local */ }
+    }
     res.json({
       status: 'ok',
       service: 'QualiArchive WhatsApp Capture Agent',
@@ -150,7 +160,7 @@ async function startServer() {
       memory: memorySnapshot(),
       captureWindow: baileysConnector.getCaptureWindowStatus(),
       activeDownloads: preservationQueue.getActiveDownloadsCount(),
-      queue: preservationQueue.getQueueSummary(),
+      queue,
       timestamp: new Date().toISOString(),
     });
   };

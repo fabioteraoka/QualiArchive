@@ -2,6 +2,7 @@ import {
   ArchivedDocumentCounts,
   HistoryAnchorRecord,
   PassageGroup,
+  PassageQueueCounts,
   PassageQueueItem,
   PassageStateStore,
   PassageStatus,
@@ -293,6 +294,31 @@ export class NeonStateStore implements PassageStateStore, ServiceReportStore {
       [messageId]
     );
     return rows.length > 0;
+  }
+
+  /** Agregado SQL da fila: uma linha, sem baixar itens (health/prova). */
+  async queueCounts(): Promise<PassageQueueCounts> {
+    const rows = await this.query<any>(
+      `SELECT
+         COUNT(*)::int AS total,
+         COUNT(*) FILTER (WHERE status IN ('RECEBIDO', 'PENDENTE'))::int AS queued,
+         COUNT(*) FILTER (WHERE status = 'BAIXANDO')::int AS downloading,
+         COUNT(*) FILTER (WHERE status = 'ARQUIVADO')::int AS preserved,
+         COUNT(*) FILTER (WHERE status = 'ERRO')::int AS failed,
+         COUNT(*) FILTER (WHERE status IN ('RECEBIDO', 'PENDENTE') AND last_error IS NOT NULL)::int AS pending_retry,
+         MAX(updated_at) FILTER (WHERE status = 'ARQUIVADO') AS last_archived_at
+       FROM qualiarchive_queue`
+    );
+    const row = rows[0] || {};
+    return {
+      total: Number(row.total || 0),
+      queued: Number(row.queued || 0),
+      downloading: Number(row.downloading || 0),
+      preserved: Number(row.preserved || 0),
+      failed: Number(row.failed || 0),
+      pendingRetry: Number(row.pending_retry || 0),
+      lastArchivedAt: row.last_archived_at ? new Date(row.last_archived_at).toISOString() : null,
+    };
   }
 
   async listPendingQueueItems(limit = 1000): Promise<PassageQueueItem[]> {
